@@ -3,43 +3,78 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: ranka-release
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      SOURCE_BRANCH: ${{ github.event.repository.default_branch }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify package and expand reviewed source
+        with:
+          fetch-depth: 0
+      - name: Verify and stage release inputs
         run: |
           sha256sum -c SHA256SUMS.txt
-          cp latest.zip "$RUNNER_TEMP/latest.zip"
-          python3 - <<'PY'
-          import json, os, pathlib, re, zipfile
-          plugins = json.loads(pathlib.Path('pluginmaster.json').read_text(encoding='utf-8'))
-          version = next(plugin['AssemblyVersion'] for plugin in plugins if plugin['InternalName'] == 'RankA helper')
-          if not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', version):
-              raise RuntimeError('Invalid release version')
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write(f'VERSION={version}\n')
-          with zipfile.ZipFile('source.zip') as z:
-              for name in z.namelist():
-                  p = pathlib.PurePosixPath(name)
-                  if p.is_absolute() or '..' in p.parts or '.git' in p.parts:
-                      raise RuntimeError('Unsafe source archive path')
-              z.extractall('.')
-          PY
-          git restore --source=HEAD -- .github/workflows
-          cp README-CN.md README.md
-      - name: Commit published source
+          cp latest.zip SHA256SUMS.txt source.zip "$RUNNER_TEMP/"
+          jq -e '[.[] | select(.InternalName == "RankA helper")] | select(length == 1) | .[0]' \
+            pluginmaster.json > "$RUNNER_TEMP/ranka.json"
+          version=$(jq -er '.AssemblyVersion | select(test("^[0-9]+(\\.[0-9]+){3}$"))' "$RUNNER_TEMP/ranka.json")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publish reviewed source
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git rm source.zip latest.zip
+          git fetch origin "$SOURCE_BRANCH"
+          staged_commit=$(git rev-parse HEAD)
+          git switch --detach FETCH_HEAD
+          python3 - <<'PY'
+          import os
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          source_paths = {"Directory.Build.props", "HuntHelper.sln", "HuntHelper", "Images", "lib", "tests", "Translate"}
+          with ZipFile(Path(os.environ["RUNNER_TEMP"]) / "source.zip") as archive:
+              for entry in archive.infolist():
+                  path = PurePosixPath(entry.filename)
+                  if not path.parts or path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+                      raise ValueError(f"Unsafe archive path: {entry.filename!r}")
+                  if path.parts[0] in source_paths:
+                      archive.extract(entry)
+          PY
           git add -A
-          git commit -m "Publish RankA helper $VERSION source and index"
-          git push origin HEAD:main
+          if ! git diff --cached --quiet; then
+            git merge-base --is-ancestor HEAD "$staged_commit"
+            git commit -m 'Update RankA helper source'
+            git push origin "HEAD:$SOURCE_BRANCH"
+          fi
       - name: Publish release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          plugin_name=$(jq -er '.[] | select(.InternalName == "RankA helper") | .Name' pluginmaster.json)
-          gh release create "v$VERSION" "$RUNNER_TEMP/latest.zip" SHA256SUMS.txt --title "$plugin_name $VERSION" --latest --notes-file release-notes.zh-CN.md --target "$(git rev-parse HEAD)"
+          if gh release view "v$VERSION" --json tagName > /dev/null 2>&1; then
+            gh release download "v$VERSION" --pattern latest.zip --dir "$RUNNER_TEMP/published"
+            cmp "$RUNNER_TEMP/latest.zip" "$RUNNER_TEMP/published/latest.zip"
+          else
+            gh release create "v$VERSION" "$RUNNER_TEMP/latest.zip" "$RUNNER_TEMP/SHA256SUMS.txt" \
+              --title "RankA helper $VERSION" --latest \
+              --notes "[安装与使用指南]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/HEAD/USER_GUIDE.zh-CN.md)" \
+              --target "$(git rev-parse HEAD)"
+          fi
+      - name: Update the existing Dalamud subscription
+        run: |
+          git fetch origin main
+          git switch --detach FETCH_HEAD
+          github_repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          download="$github_repo/releases/download/v$VERSION/latest.zip"
+          jq --slurpfile ranka "$RUNNER_TEMP/ranka.json" --arg repo "$github_repo" --arg download "$download" '
+            [$ranka[0] | .Changelog = "" | .RepoUrl = $repo | .DownloadLinkInstall = $download |
+              .DownloadLinkUpdate = $download | .DownloadLinkTesting = $download]
+            + [.[] | select(.InternalName != "RankA helper" and .InternalName != "HuntHelperCN")]
+          ' pluginmaster.json > "$RUNNER_TEMP/pluginmaster.json"
+          cp "$RUNNER_TEMP/pluginmaster.json" pluginmaster.json
+          git add pluginmaster.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update the RankA helper subscription'
+            git push origin HEAD:main
+          fi
