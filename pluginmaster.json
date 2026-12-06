@@ -61,7 +61,7 @@
     "LoadPriority": 0,
     "Punchline": "原生窗口与条件倒计时，三大区手动查询公开熊站。",
     "AcceptsFeedback": true,
-    "Changelog": "修复天气预报机器人自动触发时提前下坐骑的问题。巡点途中保持坐骑，抵达绿点并确认落点高度后再下骑、切青魔法师并施放「狂风暴雪」。",
+    "Changelog": "",
     "DownloadLinkInstall": "https://github.com/Laficia/MagicBucket/releases/download/v1.2.14.8/SrankFlag.zip",
     "DownloadLinkUpdate": "https://github.com/Laficia/MagicBucket/releases/download/v1.2.14.8/SrankFlag.zip",
     "DownloadLinkTesting": "https://github.com/Laficia/MagicBucket/releases/download/v1.2.14.8/SrankFlag.zip",
@@ -96,7 +96,7 @@
     "IsTestingExclusive": false,
     "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/luckystarmogai-v0.0.0.13/latest.zip",
     "IsHide": false,
-    "Changelog": "0.0.0.13：农怪中死亡时自动返回复活点，再传送回原农怪地图并继续。红玉海回图后保留本轮计数。回图前核对服务器及分线，恢复期间继续接受原会话的S怪停止信号。"
+    "Changelog": ""
   },
   {
     "Author": "PartyFinderScheduleCN",
@@ -124,6 +124,6 @@
     "LastUpdate": 1796471168,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "原生编辑窗新增「保存到预设」和「一键锁驯兽师」。预设仅保存留言及游戏图标、分类、招募范围、最低平均品级和驯兽师锁位，可在 /zm 的「预设招募」载入。修复游戏其他招募条件阻止保存的问题。"
+    "Changelog": ""
   }
 ]
