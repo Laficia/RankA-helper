@@ -22,6 +22,7 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntImportOrder.cs" Link="Production\HuntImportOrder.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntWorldCatalog.cs" Link="Production\HuntWorldCatalog.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntFinderWorldCatalog.cs" Link="Production\HuntFinderWorldCatalog.cs" />
     <None Include="..\Fixtures\CnWorldCatalog.json" Link="CnWorldCatalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolTravelPlanner.cs" Link="Production\PatrolTravelPlanner.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\DRPatrolRoutes.cs" Link="Production\DRPatrolRoutes.cs" />

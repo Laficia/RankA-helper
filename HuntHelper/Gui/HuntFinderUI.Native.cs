@@ -10,8 +10,6 @@ namespace HuntHelper.Gui;
 
 public sealed partial class HuntFinderUI
 {
-    private string? _nativeDataCenter;
-
     internal NativeFormSnapshot NativeSnapshot()
     {
         if (!_open || !NativePresentation) return NativeFormSnapshot.Hidden;
@@ -45,21 +43,13 @@ public sealed partial class HuntFinderUI
         rows.Add(new("multi", "多服找怪（按勾选顺序）", NativeFormKind.Check, _config.HuntFinderMultiWorld.ToString(), !active));
         if (_config.HuntFinderMultiWorld)
         {
-            RefreshNativeWorlds();
-            var groups = _worldCatalog.Select(w => w.DataCenterName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
-            _nativeDataCenter ??= _worldCatalog.FirstOrDefault(w => w.WorldID == _automation.Context.World)?.DataCenterName ?? "";
-            if (_nativeDataCenter.Length > 0 && !groups.Contains(_nativeDataCenter)) _nativeDataCenter = "";
+            RefreshWorlds();
             var order = _config.HuntFinderWorlds ??= new();
-            rows.Add(new("world-info", "DR 快捷跨服 · 跨大区需 DCTravelerX", NativeFormKind.Label, Tooltip: _automation.WorldTravelError));
+            rows.Add(new("world-info", "DR 快捷跨服 · 跨游戏数据中心需 DCTravelerX", NativeFormKind.Label, Tooltip: _automation.WorldTravelError));
             rows.Add(new("world-actions", "", NativeFormKind.Buttons, Enabled: !active, Choices: new[] {
                 new NativeFormChoice("world-refresh", "刷新列表"), new NativeFormChoice("world-clear", "清空服务器"),
                 new NativeFormChoice("dr-travel", "下载说明") }));
-            rows.Add(new("dc", "大区", NativeFormKind.Choice, _nativeDataCenter, !active,
-                new[] { new NativeFormChoice("", "全部大区") }.Concat(groups.Select(g => new NativeFormChoice(g, g))).ToArray()));
-            rows.Add(new("world", "服务器", NativeFormKind.CheckList, Enabled: !active, Choices:
-                _worldCatalog.Where(w => _nativeDataCenter.Length == 0 || w.DataCenterName == _nativeDataCenter)
-                    .Select(w => new NativeFormChoice(w.WorldID.ToString(), (order.IndexOf(w.WorldID) is var i && i >= 0 ? $"{i + 1}. " : "") + w.WorldName, order.Contains(w.WorldID))).ToArray()));
-            rows.Add(new("queue", "执行顺序：" + (order.Count == 0 ? "请勾选服务器" : string.Join(" → ", order.Select(id => _worldCatalog.FirstOrDefault(w => w.WorldID == id)?.WorldName ?? $"区服{id}"))), NativeFormKind.Label));
+            _worldPicker.AddNativeRows(rows, _worldCatalog, _automation.Context.World, order, !active);
             if (MapHelpers.WorldCatalogError.Length > 0) rows.Add(new("world-error", MapHelpers.WorldCatalogError, NativeFormKind.Label));
         }
         rows.Add(new("version", "版本", NativeFormKind.Choice, _expansion.ToString(), !active,
@@ -76,19 +66,12 @@ public sealed partial class HuntFinderUI
             new NativeFormChoice("start", active ? "停止找怪" : "开始找怪"));
     }
 
-    private void RefreshNativeWorlds()
-    {
-        var current = _automation.Context.World; var now = Environment.TickCount64;
-        if (current == 0 || now < _nextCatalogRefresh || _catalogWorld == current && _worldCatalog.Count > 0) return;
-        _worldCatalog = MapHelpers.GetImportableWorlds(current); _catalogWorld = current; _nextCatalogRefresh = now + 3000;
-    }
-
     internal void NativeDispatch(NativeFormRequest request)
     {
         if (request.Key == "close") { _open = false; return; }
         if (request.Key == "settings") { _compactOptions = !_compactOptions; return; }
         if (request.Key == "legacy") { _config.SetNativeHuntWindows(false); return; }
-        if (request.Key == "start") { if (_automation.Session.Active) _automation.Session.Stop(); else { RefreshNativeWorlds(); StartPatrol(); } return; }
+        if (request.Key == "start") { if (_automation.Session.Active) _automation.Session.Stop(); else { RefreshWorlds(); StartPatrol(); } return; }
         if (request.Key == "monitor") { _config.HuntDeathMonitoring = request.Value == "True"; _config.Save(); return; }
         if (_automation.Session.Active) return;
         var value = request.Value == "True";
@@ -97,16 +80,16 @@ public sealed partial class HuntFinderUI
         {
             case "mode": SetRouteMode(request.Value == "dr" ? PatrolRouteMode.DRCoverage : PatrolRouteMode.Preset); break;
             case "version": _expansion = number; break;
-            case "dc": _nativeDataCenter = request.Value; break;
+            case "dc": _worldPicker.DataCenter = request.Value; break;
             case "map": if (uint.TryParse(request.Value, out var map) && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == map)) { if (!_selectedMaps.Add(map)) _selectedMaps.Remove(map); } break;
             case "maps-all": foreach (var route in _automation.GetMaps(_options.RouteMode).Where(m => _expansion < 0 || m.Expansion == _expansion)) _selectedMaps.Add(route.TerritoryId); break;
             case "maps-clear": _selectedMaps.Clear(); break;
             case "multi": _config.HuntFinderMultiWorld = value; _config.Save(); break;
             case "world":
-                if (uint.TryParse(request.Value, out var world) && _worldCatalog.Any(w => w.WorldID == world))
+                if (uint.TryParse(request.Value, out var world) && _worldCatalog.Find(world) != null)
                 { var list = _config.HuntFinderWorlds ??= new(); if (!list.Remove(world)) list.Add(world); _config.Save(); } break;
             case "world-clear": (_config.HuntFinderWorlds ??= new()).Clear(); _config.Save(); break;
-            case "world-refresh": _catalogWorld = 0; _nextCatalogRefresh = 0; RefreshNativeWorlds(); break;
+            case "world-refresh": _catalogWorld = 0; _nextCatalogRefresh = 0; RefreshWorlds(); break;
             case "dr-travel": System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Dalamud-DailyRoutines/DailyRoutines") { UseShellExecute = true }); break;
             case "recorded": _options.UseRecordedHunts = _config.HuntFinderUseRecordedHunts = value; _config.Save(); break;
             case "rankA": _options.RankA = value; break;

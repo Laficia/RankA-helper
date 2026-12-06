@@ -21,7 +21,7 @@ public sealed partial class HuntFinderUI
     private bool _open;
     private int _expansion = -1;
     private string _feedback = string.Empty;
-    private IReadOnlyList<HuntTrainWorld> _worldCatalog = Array.Empty<HuntTrainWorld>();
+    private HuntFinderWorldCatalog _worldCatalog = HuntFinderWorldCatalog.Empty;
     private uint _catalogWorld;
     private readonly HuntWorldPicker _worldPicker = new();
     private long _nextCatalogRefresh;
@@ -52,7 +52,7 @@ public sealed partial class HuntFinderUI
         var routes = _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
             .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
         _options.Worlds = _config.HuntFinderMultiWorld
-            ? (_config.HuntFinderWorlds ??= new()).Select(id => _worldCatalog.FirstOrDefault(w => w.WorldID == id)).OfType<HuntTrainWorld>().ToList() : new();
+            ? (_config.HuntFinderWorlds ??= new()).Select(_worldCatalog.Find).OfType<HuntTrainWorld>().ToList() : new();
         if (_options.RouteMode == PatrolRouteMode.DRCoverage && _automation.CoverageDataError.Length > 0) _feedback = _automation.CoverageDataError;
         else if (_config.HuntFinderMultiWorld && _options.Worlds.Count != _config.HuntFinderWorlds.Distinct().Count())
             _feedback = "部分已选服务器已不可用，请清空后重新勾选";
@@ -76,26 +76,31 @@ public sealed partial class HuntFinderUI
         _config.Save();
     }
 
+    private void RefreshWorlds()
+    {
+        var current = _automation.Context.World;
+        var now = Environment.TickCount64;
+        if (current == 0 || now < _nextCatalogRefresh || (_catalogWorld == current && _worldCatalog.Worlds.Count > 0)) return;
+        var worlds = MapHelpers.GetImportableWorlds(current, out var chineseRegion);
+        _worldCatalog = new HuntFinderWorldCatalog(worlds, chineseRegion);
+        _catalogWorld = current;
+        _nextCatalogRefresh = now + 3000;
+    }
+
     private void DrawWorldSelection()
     {
         var enabled = _config.HuntFinderMultiWorld;
         if (ImGui.Checkbox("多服找怪（按勾选顺序）", ref enabled))
         { _config.HuntFinderMultiWorld = enabled; _config.Save(); }
         if (!enabled) return;
-        ImGui.TextWrapped("需启用 DR「快捷跨服」；跨大区还需 DCTravelerX。");
+        ImGui.TextWrapped("需启用 DR「快捷跨服」。跨游戏数据中心还需 DCTravelerX。");
         if (ImGui.SmallButton("下载说明"))
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Dalamud-DailyRoutines/DailyRoutines") { UseShellExecute = true });
         if (_automation.WorldTravelError.Length != 0) ImGui.TextWrapped(_automation.WorldTravelError);
-        var current = _automation.Context.World;
-        var now = Environment.TickCount64;
-        if (current != 0 && (_catalogWorld != current || _worldCatalog.Count == 0) && now >= _nextCatalogRefresh)
-        {
-            _worldCatalog = MapHelpers.GetImportableWorlds(current); _catalogWorld = current;
-            _nextCatalogRefresh = now + 3000;
-        }
         if (ImGui.SmallButton("刷新服务器列表")) { _catalogWorld = 0; _nextCatalogRefresh = 0; }
+        RefreshWorlds();
         if (MapHelpers.WorldCatalogError.Length != 0) ImGui.TextWrapped(MapHelpers.WorldCatalogError);
         var order = _config.HuntFinderWorlds ??= new();
-        if (_worldPicker.Draw(_worldCatalog,current,order,ImGuiHelpers.GlobalScale)) _config.Save();
+        if (_worldPicker.Draw(_worldCatalog,_automation.Context.World,order,ImGuiHelpers.GlobalScale)) _config.Save();
     }
 }

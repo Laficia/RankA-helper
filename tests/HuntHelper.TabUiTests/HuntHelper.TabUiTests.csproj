@@ -15,6 +15,7 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.cs" Link="Production\HuntPointMacroUI.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntWorldCatalog.cs" Link="Production\HuntWorldCatalog.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntFinderWorldCatalog.cs" Link="Production\HuntFinderWorldCatalog.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntWorldPicker.cs" Link="Production\HuntWorldPicker.cs" />
     <None Include="..\Fixtures\CnWorldCatalog.json" Link="CnWorldCatalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\HuntHelper\Gui\HuntRowDragGesture.cs" Link="Production\HuntRowDragGesture.cs" />

@@ -1,5 +1,7 @@
 using Dalamud.Bindings.ImGui;
+using HuntHelper.Gui.Native;
 using HuntHelper.Managers.Hunts.Models;
+using HuntHelper.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,37 +13,64 @@ namespace HuntHelper.Gui;
 internal sealed class HuntWorldPicker
 {
     private string? _dataCenter;
-    internal string DataCenter => _dataCenter ?? string.Empty;
+    internal string DataCenter { get => _dataCenter ?? string.Empty; set => _dataCenter = value; }
     internal (Vector2 Min, Vector2 Max) ComboBounds { get; private set; }
     internal readonly Dictionary<string,(Vector2 Min,Vector2 Max)> GroupBounds = new();
     internal readonly Dictionary<uint,(Vector2 Min,Vector2 Max)> WorldBounds = new();
     internal IReadOnlyList<HuntTrainWorld> VisibleWorlds { get; private set; } = Array.Empty<HuntTrainWorld>();
 
-    public bool Draw(IReadOnlyList<HuntTrainWorld> worlds, uint current, List<uint> order, float scale = 1)
+    private void UpdateDataCenter(HuntFinderWorldCatalog catalog, uint current)
+    {
+        if (catalog.Worlds.Count == 0) return;
+        _dataCenter ??= catalog.CurrentGroup(current);
+        if (_dataCenter.Length > 0 && !catalog.DataCenters.Contains(_dataCenter)) _dataCenter = string.Empty;
+    }
+
+    internal void AddNativeRows(List<NativeFormRow> rows, HuntFinderWorldCatalog catalog, uint current, List<uint> order, bool enabled)
+    {
+        UpdateDataCenter(catalog, current);
+        var groups = new List<NativeFormChoice> { new("", "全部大区") };
+        groups.AddRange(catalog.DataCenters.Select(name => new NativeFormChoice(name, name)));
+        rows.Add(new("dc", "大区", NativeFormKind.Choice, DataCenter, enabled, groups));
+
+        var servers = new List<NativeFormChoice>();
+        foreach (var world in catalog.VisibleWorlds(DataCenter))
+        {
+            var index = order.IndexOf(world.WorldID);
+            var label = index >= 0 ? $"{index + 1}. {world.WorldName}" : world.WorldName;
+            servers.Add(new(world.WorldID.ToString(), label, index >= 0));
+        }
+        rows.Add(new("world", "服务器", NativeFormKind.CheckList, Enabled: enabled, Choices: servers));
+        if (servers.Count == 0 && catalog.Worlds.Count > 0)
+            rows.Add(new("world-empty", "该大区暂无可选服务器", NativeFormKind.Label));
+        var queue = order.Select(id => catalog.Find(id)?.WorldName ?? $"区服{id}");
+        rows.Add(new("queue", "执行顺序：" + (order.Count == 0 ? "请勾选服务器" : string.Join(" → ", queue)), NativeFormKind.Label));
+    }
+
+    public bool Draw(HuntFinderWorldCatalog catalog, uint current, List<uint> order, float scale = 1)
     {
         var changed = false;
-        var groups = worlds.Select(w => w.DataCenterName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
-        _dataCenter ??= worlds.FirstOrDefault(w => w.WorldID == current)?.DataCenterName ?? string.Empty;
-        if (_dataCenter.Length > 0 && !groups.Contains(_dataCenter)) _dataCenter = string.Empty;
+        UpdateDataCenter(catalog, current);
+        var groups = catalog.DataCenters;
         ImGui.TextUnformatted("大区"); ImGui.SameLine();
         ImGui.SetNextItemWidth(Math.Min(ImGui.GetContentRegionAvail().X, 280 * scale));
         GroupBounds.Clear(); WorldBounds.Clear();
-        var preview = _dataCenter.Length == 0 ? $"全部大区（{worlds.Count}服）" : $"{_dataCenter}（{worlds.Count(w => w.DataCenterName == _dataCenter)}服）";
+        var preview = $"{(DataCenter.Length == 0 ? "全部大区" : DataCenter)}（{catalog.VisibleWorlds(DataCenter).Count}服）";
         if (ImGui.BeginCombo("##FinderDataCenter", preview))
         {
-            if (ImGui.Selectable($"全部大区（{worlds.Count}服）", _dataCenter.Length == 0)) _dataCenter = string.Empty;
+            if (ImGui.Selectable($"全部大区（{catalog.Worlds.Count}服）", DataCenter.Length == 0)) DataCenter = string.Empty;
             GroupBounds[""] = (ImGui.GetItemRectMin(),ImGui.GetItemRectMax());
             foreach (var group in groups)
             {
-                if (ImGui.Selectable($"{group}（{worlds.Count(w => w.DataCenterName == group)}服）", _dataCenter == group)) _dataCenter = group;
+                if (ImGui.Selectable($"{group}（{catalog.VisibleWorlds(group).Count}服）", DataCenter == group)) DataCenter = group;
                 GroupBounds[group] = (ImGui.GetItemRectMin(),ImGui.GetItemRectMax());
             }
             ImGui.EndCombo();
         }
         ComboBounds = (ImGui.GetItemRectMin(),ImGui.GetItemRectMax());
-        VisibleWorlds = worlds.Where(w => _dataCenter.Length == 0 || w.DataCenterName == _dataCenter).ToList();
-        ImGui.TextDisabled($"已加载 {groups.Count} 个大区 · {worlds.Count} 个服务器");
-        if (VisibleWorlds.Count == 0) ImGui.TextWrapped("服务器名单暂未加载，请稍后刷新");
+        VisibleWorlds = catalog.VisibleWorlds(DataCenter);
+        ImGui.TextDisabled($"已加载 {groups.Count} 个大区 · {catalog.Worlds.Count} 个服务器");
+        if (VisibleWorlds.Count == 0) ImGui.TextWrapped(catalog.Worlds.Count == 0 ? "服务器名单暂未加载，请稍后刷新" : "该大区暂无可选服务器");
         else
         {
             var columns = ImGui.GetContentRegionAvail().X >= 380 * scale ? 2 : 1;
@@ -65,7 +94,7 @@ internal sealed class HuntWorldPicker
             ImGui.EndChild();
         }
         ImGui.Spacing(); ImGui.TextUnformatted($"执行顺序（{order.Count}服）");
-        var names = order.Select((id,i) => $"{i+1}. {worlds.FirstOrDefault(w => w.WorldID == id)?.WorldName ?? $"区服{id}"}");
+        var names = order.Select((id,i) => $"{i+1}. {catalog.Find(id)?.WorldName ?? $"区服{id}"}");
         ImGui.TextWrapped(order.Count == 0 ? "请按执行先后勾选服务器" : string.Join("  →  ",names));
         if (ImGui.SmallButton("清空服务器选择")) { order.Clear(); changed = true; }
         return changed;

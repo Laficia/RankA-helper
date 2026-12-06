@@ -66,7 +66,11 @@ public class MapHelpers
 
     public static string WorldCatalogError { get; private set; } = string.Empty;
     public static IReadOnlyList<HuntTrainWorld> GetImportableWorlds(uint currentWorldId)
+        => GetImportableWorlds(currentWorldId, out _);
+
+    internal static IReadOnlyList<HuntTrainWorld> GetImportableWorlds(uint currentWorldId, out bool chineseRegion)
     {
+        chineseRegion = false;
         WorldCatalogError = string.Empty;
         if (DataManager == null) { WorldCatalogError = "游戏服务器数据尚未就绪，请稍后刷新"; return Array.Empty<HuntTrainWorld>(); }
         try
@@ -78,7 +82,7 @@ public class MapHelpers
                 rows.Add(new(world.RowId, world.Name.ToString(), world.DataCenter.RowId,
                     dc?.Name.ToString() ?? string.Empty, dc?.Region.RowId ?? 0, world.IsPublic));
             }
-            var worlds = HuntWorldCatalog.Select(rows, currentWorldId, _clientState?.ClientLanguage == (ClientLanguage)4);
+            var worlds = HuntWorldCatalog.Select(rows, currentWorldId, _clientState?.ClientLanguage == (ClientLanguage)4, out chineseRegion);
             if (worlds.Count == 0) WorldCatalogError = "暂未读取到可选服务器，请等待角色加载完成后刷新";
             return worlds;
         }
