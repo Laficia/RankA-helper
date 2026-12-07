@@ -170,6 +170,7 @@ namespace HuntHelper.Gui
         private bool _showDatabaseListWindow = false;
 
         private bool _mapVisible = false;
+        private bool _focusMapOnOpen;
         public bool MapVisible
         {
             get => _mapVisible;
@@ -177,6 +178,13 @@ namespace HuntHelper.Gui
         }
 
         private bool _settingsVisible = false;
+
+        internal void OpenWindow()
+        {
+            MapVisible = _configuration.MapWindowVisible = true;
+            _focusMapOnOpen = true;
+            CheckMapImageVer();
+        }
 
         public bool SettingsVisible
         {
@@ -281,6 +289,12 @@ namespace HuntHelper.Gui
             ImGui.SetNextWindowSize(new Vector2(_currentWindowSize, _currentWindowSize), ImGuiCond.Always);
             ImGui.SetNextWindowSizeConstraints(new Vector2(512, -1), new Vector2(float.MaxValue, -1)); //disable manual resize vertical
             ImGui.SetNextWindowPos(_mapWindowPos, ImGuiCond.Appearing);
+            if (_focusMapOnOpen)
+            {
+                ImGui.SetNextWindowCollapsed(false);
+                ImGui.SetNextWindowFocus();
+                _focusMapOnOpen = false;
+            }
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(0, 0));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(_mapWindowColour.X, _mapWindowColour.Y, _mapWindowColour.Z, _mapWindowOpacityAsPercentage / 100f));

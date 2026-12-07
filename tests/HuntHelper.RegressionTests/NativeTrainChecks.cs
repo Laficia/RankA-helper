@@ -30,7 +30,8 @@ internal static class NativeTrainChecks
         {
             var slots = NativeTrainToolbar.Arrange(width, finder);
             Require(slots.Last().Key == "legacy" && slots[^2].Key == "more");
-            Require(slots.Count == (finder ? 5 : 4));
+            Require(slots.Count == (finder ? 6 : 5));
+            Require(slots[finder ? 1 : 0].Key == "huntMap");
             Require(slots.All(s => s.Position.X >= 0 && s.Position.X + s.Width <= width));
             for (int i = 0; i < slots.Count; i++) for (int j = i + 1; j < slots.Count; j++)
                 Require(slots[i].Position.Y != slots[j].Position.Y || slots[i].Position.X + slots[i].Width <= slots[j].Position.X);
@@ -51,6 +52,7 @@ internal static class NativeTrainChecks
         now = 350; gesture.Move(new(120, 100)); Require(gesture.Dragging);
         Require(!gesture.Release(new(120, 100), true));
         gesture.Begin(new(100, 100), 350); now += 400; Require(gesture.Release(new(100, 100), true));
+        gesture.Begin(new(100, 100), 350); now += 400; Require(gesture.Held && !gesture.Release(new(100, 100), true, clickAfterHold: false));
         gesture.Begin(new(100, 100), 350); now += 100; Require(!gesture.Release(new(120, 100), false) && !gesture.Dragging);
     }
     private static void PressDrag()
@@ -70,14 +72,19 @@ internal static class NativeTrainChecks
     }
     private static void GroupOrder()
     {
-        var groups = Snapshot(Row("B1", 2), Row("A1", 1), Row("B2", 2)).Groups;
-        Require(groups.Select(g => g.Territory).SequenceEqual(new uint[] { 2, 1 }));
-        Require(groups[0].Rows.Select(r => r.Key).SequenceEqual(new[] { "B1", "B2" }));
+        var train = Snapshot(Row("B1", 2), Row("A1", 1), Row("B2", 2), Row("B3", 2));
+        var groups = train.Groups;
+        Require(groups.Select(g => g.Territory).SequenceEqual(new uint[] { 2, 1, 2 }));
+        Require(groups.SelectMany(g => g.Rows).SequenceEqual(train.Rows));
+        Require(groups[2].Rows.Select(r => r.Key).SequenceEqual(new[] { "B2", "B3" }));
+        Require(train.SameRowOrder(train with { Status = "updated" }));
+        Require(!train.SameRowOrder(train with { Versions = [new(6, "6A", true)] }));
+        Require(!train.SameRowOrder(train with { Rows = train.Rows.Reverse().ToArray() }));
     }
     private static void InstanceIsolation()
     {
         var groups = Snapshot(Row("1", 7, 1), Row("2", 7, 2), Row("3", 7, 1)).Groups;
-        Require(groups.Count == 2 && groups[0].Rows.Count == 2 && groups[1].Rows.Count == 1);
+        Require(groups.Select(g => g.Instance).SequenceEqual(new uint[] { 1, 2, 1 }) && groups.All(g => g.Rows.Count == 1));
         Require(groups[0].Title.EndsWith("1 线") && groups[1].Title.EndsWith("2 线"));
     }
     private static void Placeholders()
@@ -85,6 +92,10 @@ internal static class NativeTrainChecks
         var snapshot = Snapshot(Row("alive", 1), Row("dead", 1, dead: true), Row("", 1, missing: true));
         Require(snapshot.Rows.Count(r => !r.Missing) == 2 && snapshot.Groups[0].Rows.Count == 3);
         Require(!snapshot.Rows[2].CanMove && !snapshot.Rows[2].CanTeleport && !snapshot.Rows[2].Dead);
+        var runs = Snapshot(Row("a", 1), Row("b", 2), Row("c", 1), Row("", 2, missing: true), Row("", 1, missing: true), Row("", 3, missing: true)).Groups;
+        Require(runs.Select(g => g.Territory).SequenceEqual(new uint[] { 1, 2, 1, 3 }));
+        Require(runs.SelectMany(g => g.Rows).Where(r => !r.Missing).Select(r => r.Key).SequenceEqual(new[] { "a", "b", "c" }));
+        Require(runs[0].Rows.Count == 1 && runs[1].Rows.Count == 2 && runs[2].Rows.Count == 2);
     }
     private static void ScreenDrag()
     {

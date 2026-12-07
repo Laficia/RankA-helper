@@ -62,7 +62,7 @@ public partial class HuntTrainUI
             var teleportProblem = _automation.GetHuntTeleportProblem(mob);
             return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, MapHelpers.GetMapName(mob.TerritoryID),
                 mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
-                reason, $"{mob.WorldName} · {MapHelpers.GetMapName(mob.TerritoryID)} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}\n单击查看地图，拖动怪物名称调整顺序",
+                reason, $"{mob.WorldName} · {MapHelpers.GetMapName(mob.TerritoryID)} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}\n单击查看地图，长按怪名 0.35 秒后上下拖动排序",
                 TeleportTooltip(mob, teleportProblem));
         }).ToList();
         if (rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
@@ -98,6 +98,7 @@ public partial class HuntTrainUI
             return;
         }
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
+        if (request.Action == NativeTrainAction.OpenHuntMap) { _openHuntMap(); return; }
         // Discard stale row actions if the player changes tabs before a native click is processed.
         if (request.World != _trainManager.SelectedWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);
@@ -181,9 +182,10 @@ public partial class HuntTrainUI
                 }
                 break;
             case NativeTrainAction.ReorderRow when mob != null:
+                var currentVersion = _versions.Selected(request.World, _mobList);
+                if (request.VersionTab != (currentVersion.HasValue ? (uint)currentVersion.Value : uint.MaxValue)) break;
                 var target = _mobList.FirstOrDefault(m => NativeKey(m) == request.Target);
                 if (target == null || target == mob || !VisibleMobs.Contains(mob) || !VisibleMobs.Contains(target)) break;
-                if (_settings.NativeTrainGroupByMap && (target.TerritoryID != mob.TerritoryID || target.Instance != mob.Instance)) break;
                 var visible = VisibleMobs;
                 var reordered = visible.ToList(); reordered.Remove(mob);
                 reordered.Insert(reordered.IndexOf(target) + (request.Value ? 1 : 0), mob);

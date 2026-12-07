@@ -36,11 +36,12 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
     private ResNode? body;
     private ScrollingNode<ResNode>? scroll;
     private TextNode? worldLabel, nearbyPlayers, footer, emptyTitle, emptyHint;
-    private TextButtonNode? finder, recording, macros, more, legacy;
+    private TextButtonNode? finder, huntMap, recording, macros, more, legacy;
     private TextureButtonNode? resize;
     private bool showTools, setup, dragDone;
     private readonly NativePressGesture press = new();
     private NodeBase? pressNode;
+    private Item? pressedRow;
     private static readonly string BuildVersion = typeof(NativeTrainWindow).Assembly.GetName().Version?.ToString() ?? "";
     private ViewportEventListener? pointer;
     private Vector2 startMouse, startSize, lastSize;
@@ -57,12 +58,13 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
     private long lastAutoScroll;
     private float autoScrollRemainder;
 
-    internal NativeTrainWindow(Action<NativeTrainRequest> dispatch, Action<Vector2> saveSize, Func<bool> canInteract)
-        : base(() => dispatch(new(NativeTrainAction.Close)), canInteract)
+    internal NativeTrainWindow(Action<NativeTrainRequest> dispatch, Action<Vector2> saveSize, Func<uint> interactiveWorld)
+        : base(() => dispatch(new(NativeTrainAction.Close)), interactiveWorld)
     { this.dispatch = dispatch; this.saveSize = saveSize; }
 
     internal void Apply(NativeTrainSnapshot value)
     {
+        if (pointer != null && dragKind == "row" && snapshot != null && !snapshot.SameRowOrder(value)) EndPointer();
         if (setup && nearbyPlayers != null && snapshot?.NearbyPlayersText != value.NearbyPlayersText)
             nearbyPlayers.String = value.NearbyPlayersText;
         snapshot = value;
@@ -82,6 +84,8 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         worldButtons.Clear(); versionButtons.Clear(); tools.Clear(); items.Clear();
         body = new ResNode(); body.AttachNode(this);
         finder = Button(body, "找怪", () => Send(NativeTrainAction.Finder));
+        huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.OpenHuntMap));
+        huntMap.TextTooltip = "打开狩猎地图（/hh）";
         recording = Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
         macros = Button(body, "预设宏", () => Send(NativeTrainAction.Macros));
         more = Button(body, "更多", () => { showTools = !showTools; Layout(); });
@@ -200,7 +204,11 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             if (data == null || snapshot == null || item.Header || item.Row is not { Missing: false } row) return;
             if (data->MouseData.ButtonId == 1)
                 ShowContext(new(data->MouseData.PosX, data->MouseData.PosY), NativeTrainMenus.Row(snapshot.World, row.Key));
-            else BeginPointer("row", row.Key, item.Name.Hitbox, evt, data);
+            else if (data->MouseData.ButtonId == 0)
+            {
+                BeginPointer("row", row.Key, item.Name.Hitbox, evt, data);
+                pressedRow = item;
+            }
         });
         item.Map.Hitbox.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) => {
             if (data != null && data->MouseData.ButtonId == 1 && snapshot != null && item.Row is { Missing: false } row)
@@ -226,7 +234,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         var toolbar = NativeTrainToolbar.Arrange(width, finder.IsVisible);
         foreach (var slot in toolbar)
         {
-            var node = slot.Key switch { "finder" => finder, "recording" => recording, "macros" => macros, "more" => more, _ => legacy };
+            var node = slot.Key switch { "finder" => finder, "huntMap" => huntMap, "recording" => recording, "macros" => macros, "more" => more, _ => legacy };
             Place(node!, slot.Position.X, slot.Position.Y, slot.Width);
         }
         legacy!.TextTooltip = "切换为紧凑原版界面；也可使用 /hht legacy";
@@ -257,7 +265,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         int used = 0; float rowY = 0;
         foreach (var group in grouped)
         {
-            var key = $"{snapshot.World}/{group.Territory}/{group.Instance}";
+            var key = $"{snapshot.World}/{group.Territory}/{group.Instance}/{(group.Rows.Count > 0 ? group.Rows[0].Key : "")}";
             Item item;
             if (snapshot.GroupByMap)
             {
@@ -385,7 +393,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         EndPointer();
         dragKind = kind; dragKey = source is TextButtonNode tab && kind != "row" && tabKeys.TryGetValue(tab, out var tabId) ? tabId : key;
         dragWorld = snapshot.World; startMouse = new(data->MouseData.PosX, data->MouseData.PosY); startSize = Size;
-        pressNode = source; press.Begin(startMouse, kind is "world" or "version" ? 350 : 0);
+        pressNode = source; press.Begin(startMouse, kind == "resize" ? 0 : 350);
         pointerPosition = startMouse; lastAutoScroll = Environment.TickCount64; autoScrollRemainder = 0;
         pointer = new ViewportEventListener(OnPointer);
         pointer.AddEvent(AtkEventType.MouseMove, source); pointer.AddEvent(AtkEventType.MouseUp, source);
@@ -413,7 +421,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         if (dragWorld != snapshot.World) { press.Cancel(); return; }
         var nativeScale = InternalAddon == null ? 1 : MathF.Max(.1f, InternalAddon->Scale);
         if (type == AtkEventType.MouseUp && press.Release(mouse, pressNode != null &&
-            NativeDragGeometry.Contains(mouse, pressNode.ScreenPosition, pressNode.Size, nativeScale)))
+            NativeDragGeometry.Contains(mouse, pressNode.ScreenPosition, pressNode.Size, nativeScale), clickAfterHold: dragKind != "row"))
         {
             if (dragKind == "world" && uint.TryParse(dragKey, out var world)) dispatch(new(NativeTrainAction.World, world));
             else dispatch(new(dragKind == "row" ? NativeTrainAction.Select : NativeTrainAction.Version, dragWorld, dragKey));
@@ -442,15 +450,22 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             }
             if (type != AtkEventType.MouseUp) break;
             dispatch(new(dragKind == "row" ? NativeTrainAction.ReorderRow : dragKind == "world" ? NativeTrainAction.ReorderWorld : NativeTrainAction.ReorderVersion,
-                dragWorld, dragKey, key, after)); break;
+                dragWorld, dragKey, key, after, snapshot.SelectedVersion)); break;
         }
     }
 
-    private void EndPointer() { pointer?.Dispose(); pointer = null; pressNode = null; press.Cancel(); dragDone = false; if (dropCue != null) dropCue.IsVisible = false; }
+    private void EndPointer()
+    {
+        pointer?.Dispose(); pointer = null; pressNode = null; press.Cancel(); dragDone = false;
+        if (pressedRow != null) pressedRow.Name.IsChecked = pressedRow.Row?.Selected == true;
+        pressedRow = null;
+        if (dropCue != null) dropCue.IsVisible = false;
+    }
     protected override unsafe void OnUpdate(AtkUnitBase* addon)
     {
         base.OnUpdate(addon); if (dragDone) EndPointer(); if (setup && Size != lastSize) Layout();
         if (pointer != null) press.Move(pointerPosition);
+        if (pressedRow != null && press.Held) pressedRow.Name.IsChecked = true;
         if (contextClosePending) { if (contextPanel != null) contextPanel.IsVisible = false; contextPointer?.Dispose(); contextPointer = null; contextClosePending = false; }
         if (setup) foreach (var item in items) { item.Name.Animate(); item.Map.Animate(); }
         if (pointer != null && press.Dragging && dragKind == "row" && scroll != null && InternalAddon != null)

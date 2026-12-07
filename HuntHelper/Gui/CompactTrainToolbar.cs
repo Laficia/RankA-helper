@@ -11,7 +11,7 @@ internal sealed class CompactTrainToolbar
 {
     private static readonly uint[] DefaultOrder =
     [
-        (uint)NativeTrainAction.ClearDead, (uint)NativeTrainAction.Revive, (uint)NativeTrainAction.Backups, (uint)NativeTrainAction.Recording,
+        (uint)NativeTrainAction.ClearDead, (uint)NativeTrainAction.Revive, (uint)NativeTrainAction.Backups, (uint)NativeTrainAction.OpenHuntMap, (uint)NativeTrainAction.Recording,
         (uint)NativeTrainAction.Clear, (uint)NativeTrainAction.Export, (uint)NativeTrainAction.Import,
     ];
     private const float ButtonHeight = 28;
@@ -23,6 +23,9 @@ internal sealed class CompactTrainToolbar
     public NativeTrainAction? Draw(List<uint> order, float scale, Func<NativeTrainAction, Vector2, bool> drawButton, out bool reordered)
     {
         if (ImGui.IsKeyPressed(ImGuiKey.Escape)) drag.Cancel();
+        var backupIndex = order.IndexOf((uint)NativeTrainAction.Backups);
+        bool addMapToSavedOrder = backupIndex >= 0 && !order.Contains((uint)NativeTrainAction.OpenHuntMap);
+        if (addMapToSavedOrder) order.Insert(backupIndex + 1, (uint)NativeTrainAction.OpenHuntMap);
         WorldTabOrder.Synchronize(order, DefaultOrder);
         bounds.Clear();
         var size = new Vector2(34, ButtonHeight) * scale;
@@ -32,9 +35,9 @@ internal sealed class CompactTrainToolbar
 
         for (int index = 0; index < order.Count; index++)
         {
-            if (index != 0 && index != 4) ImGui.SameLine();
-            if (index == 3) ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - size.X));
-            if (index == 5) ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - 2 * size.X - spacing));
+            if (index != 0 && index != 5) ImGui.SameLine();
+            if (index == 4) ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - size.X));
+            if (index == 6) ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - 2 * size.X - spacing));
             var id = order[index];
             var action = (NativeTrainAction)id;
             var activated = drawButton(action, size);
@@ -43,7 +46,7 @@ internal sealed class CompactTrainToolbar
             if (activated && !drag.SuppressClick) clicked = action;
         }
 
-        reordered = drag.Finish(order, bounds, scale);
+        reordered = drag.Finish(order, bounds, scale) || addMapToSavedOrder;
         return clicked;
     }
 

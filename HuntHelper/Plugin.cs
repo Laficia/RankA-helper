@@ -170,22 +170,24 @@ namespace HuntHelper
                 rank => (rank == "S" ? SRankUI : HuntTrainUI)?.SelectedMacroMob is { } mob
                     ? $"使用当前选中怪物：{mob.WorldName} · {mob.Name}（{(rank == "S" ? "HHS" : "HHT")}）"
                     : $"来源 {(rank == "S" ? "HHS" : "HHT")} 暂无选中怪物；可发送不含怪物变量的文字宏");
-            HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.Open, () => Automation.Session.Active,
+            HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.Open, OpenMapUI, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
                 () => { var c = Automation.Context; return (c.World, c.Territory, c.Instance, c.Ready && c.LoggedIn); },
                 relayStatus:()=>SonarRecorder.AStatus,openOther:()=>{if(SRankUI is { } ui) ui.HuntTrainWindowVisible=true;}, macros: PointMacros, openMacros: () => PointMacroUI.Open("A"));
-            SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},()=>Automation.Session.Active,
+            SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},OpenMapUI,()=>Automation.Session.Active,
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster,
                 ()=>{var c=Automation.Context;return(c.World,c.Territory,c.Instance,c.Ready&&c.LoggedIn);},"S",
                 ()=>SonarRecorder.SStatus,()=>HuntTrainUI.HuntTrainWindowVisible=true, PointMacros, () => PointMacroUI.Open("S"));
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
+            bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
+                playerState.CurrentWorld.RowId != 0 && clientState.TerritoryType != 0 && !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51] &&
+                !condition[ConditionFlag.LoggingOut] && !gameGui.GameUiHidden;
             NativeTrains = new NativeTrainRuntime(pluginInterface, framework, pluginLog,
                 Configuration.NativeTrainWindowSize, Configuration.SRankTrain.NativeTrainWindowSize,
                 Configuration.NativeFinderWindowSize, Configuration.NativeMacroWindowSize,
-                () => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
-                    clientState.TerritoryType != 0 && !condition[ConditionFlag.BetweenAreas] &&
-                    !condition[ConditionFlag.BetweenAreas51] && !gameGui.GameUiHidden);
+                GameReadyForWindows, () => GameReadyForWindows() && !condition[ConditionFlag.ReadyingVisitOtherWorld] &&
+                    !condition[ConditionFlag.WaitingToVisitOtherWorld] ? playerState.CurrentWorld.RowId : 0, () => Automation.Session.Active);
             CounterUI = new CounterUI(clientState, chatGui, gameGui, Configuration, objectTable, fateTable);
             SpawnPointFinderUI = new SpawnPointFinderUI(MapDataManager, Configuration);
             PointerUI = new PointerUI(HuntManager, Configuration, gameGui);
@@ -286,12 +288,7 @@ namespace HuntHelper
             //todo idk delete this or comment out after dawntrail maps done
             if (MapUi.MapVisible) MapUi.CheckMapImageVer();
         }
-        private void OpenMapUI()
-        {
-            MapUi.MapVisible = true;
-            Configuration.MapWindowVisible = true;
-            MapUi.CheckMapImageVer();
-        }
+        private void OpenMapUI() => MapUi.OpenWindow();
 
         private void OpenHuntTrainUI() => HuntTrainUI.HuntTrainWindowVisible = true;
 
@@ -383,7 +380,7 @@ namespace HuntHelper
                 MapUi.Draw();
                 HuntTrainUI.Draw();
                 SRankUI.Draw();
-                if (!NativeTrains.Failed && Environment.TickCount64 >= _nextNativeSnapshot)
+                if (!NativeTrains.Failed && Environment.TickCount64 >= _nextNativeSnapshot && (!native || NativeTrains.GameReady))
                 {
                     _nextNativeSnapshot = Environment.TickCount64 + 160;
                     NativeTrains.Publish(HuntTrainUI.NativeSnapshot(), SRankUI.NativeSnapshot(), HuntFinderUI.NativeSnapshot(), PointMacroUI.NativeSnapshot());
@@ -409,7 +406,7 @@ namespace HuntHelper
                 if (e.StackTrace != null) PluginLog.Error(e.StackTrace);
                 MapUi.MapVisible = false;
                 Configuration.MapWindowVisible = false;
-                HuntTrainUI.HuntTrainWindowVisible = false;
+                if (!native) HuntTrainUI.HuntTrainWindowVisible = false;
                 CounterUI.WindowVisible = false;
                 SpawnPointFinderUI.WindowVisible = false;
             }

@@ -60,11 +60,14 @@ internal static class CompactToolbarChecks
         }
 
         Frame(); Frame();
-        Check(order.SequenceEqual(new uint[] { 19, 20, 17, 2, 21, 16, 15 }), "stored toolbar action IDs changed");
+        uint mapId = (uint)NativeTrainAction.OpenHuntMap;
+        Check(order.SequenceEqual(new uint[] { 19, 20, 17, mapId, 2, 21, 16, 15 }), "stored toolbar action IDs changed");
         var record = bounds[NativeTrainAction.Recording];
         var import = bounds[NativeTrainAction.Import];
-        Check(order.Count == 7 && record.Min.Y == bounds[NativeTrainAction.ClearDead].Min.Y &&
+        Check(order.Count == 8 && record.Min.Y == bounds[NativeTrainAction.ClearDead].Min.Y &&
             record.Max.X == import.Max.X && record.Min.Y < import.Min.Y, "recording defaults to the first row on the right");
+        Check(bounds[NativeTrainAction.OpenHuntMap].Min.X > bounds[NativeTrainAction.Backups].Max.X &&
+            bounds[NativeTrainAction.OpenHuntMap].Max.X < record.Min.X, "hunt map fits between backup and recording");
         Aim(NativeTrainAction.Recording); Mouse(true); Mouse(false);
         Check(clicks.SequenceEqual(new[] { NativeTrainAction.Recording }) && saves == 0, "short click activates exactly once");
         Hold(NativeTrainAction.Clear); Mouse(false);
@@ -129,5 +132,10 @@ internal static class CompactToolbarChecks
         Aim(NativeTrainAction.Export); Mouse(true); Mouse(false); Frame(); Frame();
         Check(exportWindow.IsOpen && window.Size.Y < heightWithCode, "a new export session kept the closed session's code");
         Console.WriteLine("PASS A second Export click retains the generated code and leaves the clipboard untouched until Copy is clicked");
+        order = new List<uint> { 16, 2, 20, 15, 19, 17, 21 };
+        var beforeMigration = saves;
+        Frame(); Frame();
+        Check(order.SequenceEqual(new uint[] { 16, 2, 20, 15, 19, 17, mapId, 21 }) && saves == beforeMigration + 1,
+            "upgrading a custom toolbar keeps all old positions relative to each other");
     }
 }

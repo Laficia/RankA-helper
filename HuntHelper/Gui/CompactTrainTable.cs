@@ -9,9 +9,10 @@ internal static class CompactTrainTable
     private const float PreferredActionWidth = 50;
     private const int ActionCount = 3;
     private const float DeathWidth = 34;
-    private const float ActionHeight = 28;
+    private const float ActionHeight = 24;
 
-    public static float RowHeight(float scale) => ActionHeight * scale + 2 * ImGui.GetStyle().CellPadding.Y;
+    private static float ButtonHeight(float scale) => Math.Max(ActionHeight * scale, ImGui.GetFrameHeight());
+    public static float RowHeight(float scale) => ButtonHeight(scale) + 2 * ImGui.GetStyle().CellPadding.Y;
 
     public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount)
     {
@@ -60,7 +61,7 @@ internal static class CompactTrainTable
     public static Vector2 ActionButtonSize(float scale)
     {
         var width = (ImGui.GetContentRegionAvail().X - (ActionCount - 1) * ImGui.GetStyle().ItemSpacing.X) / ActionCount;
-        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ActionHeight * scale);
+        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ButtonHeight(scale));
     }
 
     private static float MinimumActionWidth()

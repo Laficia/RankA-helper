@@ -17,7 +17,7 @@ internal sealed class NativeTrainRuntime : IDisposable
     {
         internal NativeTrainSnapshot? Snapshot;
         internal NativeTrainWindow? Window;
-        internal bool UserClosed;
+        internal volatile bool UserClosed;
         internal NativeClearWindow? ClearWindow;
         internal string? ClearToken;
         internal bool ClearClosed;
@@ -25,13 +25,18 @@ internal sealed class NativeTrainRuntime : IDisposable
     private readonly IFramework framework;
     private readonly IPluginLog log;
     private readonly Func<bool> canShow;
+    private readonly Func<uint> readInteractiveWorld;
+    private readonly Func<bool> patrolActive;
+    private readonly NativeWindowTravel travel = new();
+    internal bool GameReady => canShow();
+    private uint InteractiveWorld() => travel.Observe(readInteractiveWorld(), Environment.TickCount64);
     private readonly Task init;
     private readonly Slot a = new(), s = new();
     private sealed class FormSlot
     {
         internal NativeFormSnapshot Snapshot = NativeFormSnapshot.Hidden;
         internal NativeFormWindow? Window;
-        internal bool UserClosed;
+        internal volatile bool UserClosed;
     }
     private readonly FormSlot finder = new(), macro = new();
     private readonly ConcurrentQueue<(string Kind, NativeFormRequest Request)> forms = new();
@@ -45,11 +50,13 @@ internal sealed class NativeTrainRuntime : IDisposable
     internal bool Failed { get; private set; }
     internal bool IsTrainCloseLocked(bool sRank) => !Failed && (sRank ? s : a).Window?.CloseLocked == true;
 
-    internal NativeTrainRuntime(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Vector2 aSize, Vector2 sSize, Vector2 finderSize, Vector2 macroSize, Func<bool> canShow)
+    internal NativeTrainRuntime(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Vector2 aSize, Vector2 sSize, Vector2 finderSize, Vector2 macroSize, Func<bool> canShow, Func<uint> readInteractiveWorld, Func<bool> patrolActive)
     {
         this.framework = framework; this.log = log; this.aSize = aSize; this.sSize = sSize;
         this.finderSize = finderSize; this.macroSize = macroSize;
         this.canShow = canShow;
+        this.readInteractiveWorld = readInteractiveWorld;
+        this.patrolActive = patrolActive;
         init = KamiToolKitLibrary.InitializeAsync(pi);
         framework.Update += OnUpdate;
     }
@@ -63,34 +70,61 @@ internal sealed class NativeTrainRuntime : IDisposable
     internal void Drain(HuntTrainUI aUi, HuntTrainUI sUi, HuntFinderUI finderUi, HuntPointMacroUI macroUi, Action<string, Vector2> saveSize)
     {
         for (int i = 0; i < 64 && requests.TryDequeue(out var next); i++)
+        {
             (next.Rank == "S" ? sUi : aUi).NativeDispatch(next.Request);
+            if (next.Request.Action != NativeTrainAction.Close) continue;
+            // A player can reopen the window before the next 160 ms snapshot.
+            // Retire the stale open snapshot when the model acknowledges the close.
+            var slot = next.Rank == "S" ? s : a;
+            if (Volatile.Read(ref slot.Snapshot) is { } previous)
+                Volatile.Write(ref slot.Snapshot, previous with { Visible = false, Clear = null });
+            slot.UserClosed = false;
+        }
         for (int i = 0; i < 128 && forms.TryDequeue(out var next); i++)
+        {
             if (next.Kind == "Finder") finderUi.NativeDispatch(next.Request); else macroUi.NativeDispatch(next.Request);
+            if (next.Request.Key != "close") continue;
+            var slot = next.Kind == "Finder" ? finder : macro;
+            Volatile.Write(ref slot.Snapshot, NativeFormSnapshot.Hidden);
+            slot.UserClosed = false;
+        }
         while (sizes.TryDequeue(out var next)) saveSize(next.Rank, next.Size);
     }
 
     private void OnUpdate(IFramework unused)
     {
-        if (disposed || Failed || !init.IsCompleted || Environment.TickCount64 < nextUpdate) return;
-        nextUpdate = Environment.TickCount64 + 160;
+        if (disposed || Failed || !init.IsCompleted) return;
         if (!init.IsCompletedSuccessfully)
         { Failed = true; log.Error(init.Exception!, "[HHT Native] KamiToolKit 初始化失败，恢复原窗口"); return; }
-        try { RefreshTheme(); Tick(a, "A", aSize); Tick(s, "S", sSize); TickForm(finder, "Finder", finderSize); TickForm(macro, "Macro", macroSize); }
+        try
+        {
+            // A loading flag can begin and end between two 160 ms layout updates.
+            if (a.Snapshot?.Visible == true || s.Snapshot?.Visible == true || finder.Snapshot.Visible || macro.Snapshot.Visible)
+                InteractiveWorld();
+            var active = patrolActive();
+            a.Window?.SetPatrolInput(active);
+            finder.Window?.SetPatrolInput(active);
+            if (Environment.TickCount64 < nextUpdate) return;
+            nextUpdate = Environment.TickCount64 + 160;
+            RefreshTheme();
+            Tick(a, "A", aSize); Tick(s, "S", sSize);
+            TickForm(finder, "Finder", finderSize); TickForm(macro, "Macro", macroSize);
+        }
         catch (Exception ex) { Failed = true; log.Error(ex, "[HHT Native] 原生窗口异常，恢复原窗口"); a.Window?.CloseFromModel(); s.Window?.CloseFromModel(); a.ClearWindow?.CloseFromModel(); s.ClearWindow?.CloseFromModel(); finder.Window?.CloseFromModel(); macro.Window?.CloseFromModel(); }
     }
 
     private void TickForm(FormSlot slot, string kind, Vector2 size)
     {
         var snapshot = Volatile.Read(ref slot.Snapshot);
-        if (!snapshot.Visible) slot.UserClosed = false;
         if (slot.Window == null && snapshot.Visible)
             slot.Window = new NativeFormWindow(request => {
                 if (request.Key == "close") slot.UserClosed = true;
                 forms.Enqueue((kind, request));
-            }, changed => sizes.Enqueue((kind, changed)), canShow) {
+            }, changed => sizes.Enqueue((kind, changed)), InteractiveWorld) {
                 InternalName = "HHTNative" + kind, Title = kind == "Finder" ? "A 怪找怪" : "预设宏",
                 Size = Vector2.Clamp(size, new(380, 380), new(1600, 1600)) };
         if (slot.Window == null) return;
+        slot.Window.SetPatrolInput(kind == "Finder" && patrolActive());
         slot.Window.Apply(snapshot);
         slot.Window.SyncVisibility(snapshot.Visible && !slot.UserClosed, canShow());
     }
@@ -106,7 +140,7 @@ internal sealed class NativeTrainRuntime : IDisposable
             }, token => {
                 slot.ClearClosed = true;
                 requests.Enqueue((rank, new(NativeTrainAction.ConfirmClear, Key: token)));
-            }, canShow) {
+            }, InteractiveWorld) {
                 InternalName = rank == "A" ? "HHTNativeClear" : "HHSNativeClear",
                 Title = "确认清除记录", Size = new(440, 230) };
         if (slot.ClearWindow == null) return;
@@ -130,16 +164,16 @@ internal sealed class NativeTrainRuntime : IDisposable
     {
         var snapshot = Volatile.Read(ref slot.Snapshot);
         if (snapshot == null) return;
-        if (!snapshot.Visible) slot.UserClosed = false;
         if (slot.Window == null && snapshot.Visible)
             slot.Window = new NativeTrainWindow(request => {
                 if (request.Action == NativeTrainAction.Close) slot.UserClosed = true;
                 requests.Enqueue((rank, request));
-            }, changed => sizes.Enqueue((rank, changed)), canShow) {
+            }, changed => sizes.Enqueue((rank, changed)), InteractiveWorld) {
                 InternalName = rank == "A" ? "HHTNativeTrain" : "HHSNativeTrain",
                 Title = rank == "A" ? "狩猎车" : "S怪记录",
                 Size = Vector2.Clamp(size, new(350, 300), new(1500, 1400)) };
         if (slot.Window == null) return;
+        slot.Window.SetPatrolInput(rank == "A" && patrolActive());
         slot.Window.Apply(snapshot);
         slot.Window.SyncVisibility(snapshot.Visible && !slot.UserClosed, canShow());
         TickClear(slot, rank, snapshot.Visible && !slot.UserClosed ? snapshot.Clear : null);

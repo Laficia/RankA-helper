@@ -24,7 +24,7 @@ internal abstract partial class NativePersistentAddon
             TexturePath = "ui/uld/WindowA_Button.tex",
             TextureCoordinates = Vector2.Zero,
             TextureSize = new(28, 28),
-            OnClick = Close,
+            OnClick = CloseByUser,
             TextTooltip = "关闭窗口"
         };
         titleCloseButton.AttachNode(window.HeaderContainerNode);

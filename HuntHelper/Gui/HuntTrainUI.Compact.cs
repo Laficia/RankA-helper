@@ -24,6 +24,7 @@ public partial class HuntTrainUI
     {
         if (!_huntTrainWindowVisible)
         {
+            _rowDrag.Cancel();
             _compactColumn.Cancel();
             _compactLocationColumn.Cancel();
             _compactToolbar.Cancel();
@@ -63,7 +64,7 @@ public partial class HuntTrainUI
             if (message.Length > 0) ImGui.TextWrapped(message);
             if (_trainManager.PersistenceError is { } error) ImGui.TextWrapped($"记录文件异常：{error}");
         }
-        else { _compactColumn.Cancel(); _compactLocationColumn.Cancel(); _compactToolbar.Cancel(); }
+        else { _rowDrag.Cancel(); _compactColumn.Cancel(); _compactLocationColumn.Cancel(); _compactToolbar.Cancel(); }
         HuntTrainWindowLayout.End(); ImGui.PopStyleVar(5);
         DrawNativeDialogs();
         SaveCompactWindowBounds();
@@ -156,10 +157,11 @@ public partial class HuntTrainUI
         bool showLocation = _settings.CompactShowLocationColumn;
         float? locationWidth = showLocation ? _compactLocationColumn.Width(_settings.CompactLocationColumnWidth) : null;
         int actionColumn = showLocation ? 4 : 2;
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 3) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 5) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 2) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 2) * scale);
         if (!CompactTrainTable.Begin(height, columnWidth, locationWidth, scale, visible.Count + missing.Count))
         {
+            _rowDrag.Cancel();
             _compactColumn.Cancel();
             _compactLocationColumn.Cancel();
             ImGui.PopStyleVar(2);
@@ -204,13 +206,14 @@ public partial class HuntTrainUI
             var index = visible[row]; var mob = _mobList[index]; ImGui.PushID(index);
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight); ImGui.TableSetColumnIndex(0);
             var rowY = ImGui.GetCursorPosY();
+            var rowTop = ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().CellPadding.Y;
             ImGui.SetCursorPosY(rowY + Math.Max(0, (buttonSize.Y - ImGui.GetTextLineHeight()) / 2));
             ImGui.PushStyleColor(ImGuiCol.Text, mob.Dead ? mutedText : text);
-            if (_rowDrag.Selectable(mob, mob.Name + " " + mob.Instance.GetInstanceGlyph(), _selectedIndex == index))
+            if (_rowDrag.Selectable(mob, mob.Name + " " + mob.Instance.GetInstanceGlyph(), _selectedIndex == index, rowTop, rowHeight))
                 SelectRecordAndOpenMap(index);
             ImGui.PopStyleColor();
             if (!_rowDrag.Dragging && ImGui.IsItemHovered())
-                ImGui.SetTooltip(MapHelpers.GetMapName(mob.TerritoryID) + "\n" + HuntRecordInfo.Describe(mob) + "\n单击查看地图，拖动排序，右键查看更多操作");
+                ImGui.SetTooltip(MapHelpers.GetMapName(mob.TerritoryID) + "\n" + HuntRecordInfo.Describe(mob) + "\n单击查看地图，长按怪名 0.35 秒后上下拖动排序，右键查看更多操作");
             if (ImGui.BeginPopupContextItem("CompactRowMenu"))
             {
                 if (ImGui.MenuItem("选择")) _selectedIndex = index;
@@ -290,6 +293,7 @@ public partial class HuntTrainUI
             NativeTrainAction.ClearDead => (FontAwesomeIcon.History, "清理死亡\n移除当前标签中已标记死亡的记录。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n查看操作前的备份，选择要恢复的记录。"),
+            NativeTrainAction.OpenHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n打开 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, "清空当前标签\n清除当前服务器、当前标签的记录，可从备份撤销。"),

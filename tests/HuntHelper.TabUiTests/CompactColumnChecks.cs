@@ -24,8 +24,8 @@ internal static class CompactColumnChecks
             ImGui.SetNextWindowSize(new(windowWidth, 300));
             ImGui.Begin("CompactWidth", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 8));
-            ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 3));
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 5));
+            ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 2));
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 2));
             if (CompactTrainTable.Begin(210, resize.Width(savedWidth), showLocation ? resizeLocation.Width(savedLocationWidth) : null, 1, rows))
             {
                 int actionsColumn = showLocation ? 4 : 2;
@@ -50,21 +50,33 @@ internal static class CompactColumnChecks
                 }
                 ImGui.TableSetColumnIndex(actionsColumn);
                 var buttonSize = CompactTrainTable.ActionButtonSize(1);
+                Check(buttonSize.Y == 24 && CompactTrainTable.RowHeight(1) == 28, "compact button/row height at normal font size");
                 actionWidth = buttonSize.X;
                 ImGui.TableHeader("操作");
                 actionsX = ImGui.GetItemRectMin().X;
                 ImGui.TableSetColumnIndex(actionsColumn + 1); ImGui.TableHeader("死亡");
                 deathRight = ImGui.GetItemRectMax().X;
+                float firstRowY = 0;
                 for (int row = 0; row < rows; row++)
                 {
                     ImGui.PushID(row);
                     ImGui.TableNextRow(ImGuiTableRowFlags.None, CompactTrainTable.RowHeight(1));
+                    ImGui.TableSetColumnIndex(0);
+                    var rowY = ImGui.GetCursorPosY();
+                    if (row == 0) firstRowY = rowY;
+                    if (row == 1) Check(Math.Abs(rowY - firstRowY - 28) < .5f, $"rendered row spacing {rowY - firstRowY}");
+                    ImGui.SetCursorPosY(rowY + (buttonSize.Y - ImGui.GetTextLineHeight()) / 2);
+                    ImGui.Selectable("怪物");
                     ImGui.TableSetColumnIndex(actionsColumn);
                     float right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
                     ImGui.Button("传送", buttonSize); ImGui.SameLine();
                     ImGui.Button("移动", buttonSize); ImGui.SameLine();
                     ImGui.Button("坐标", buttonSize);
                     lastButtonFits = ImGui.GetItemRectMax().X <= right + .5f;
+                    ImGui.TableSetColumnIndex(actionsColumn + 1);
+                    ImGui.SetCursorPosY(rowY + (buttonSize.Y - ImGui.GetFrameHeight()) / 2);
+                    var dead = false;
+                    ImGui.Checkbox("##dead", ref dead);
                     ImGui.PopID();
                 }
                 ImGui.EndTable();

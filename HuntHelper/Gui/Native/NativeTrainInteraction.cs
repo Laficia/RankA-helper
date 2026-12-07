@@ -13,7 +13,7 @@ internal static class NativeTrainToolbar
     {
         var result = new List<NativeToolbarSlot>();
         float x = 0, y = 0;
-        foreach (var (key, size) in new[] { ("finder", 78f), ("recording", 88f), ("macros", 88f), ("more", 60f), ("legacy", 104f) })
+        foreach (var (key, size) in new[] { ("finder", 74f), ("huntMap", 80f), ("recording", 84f), ("macros", 76f), ("more", 56f), ("legacy", 84f) })
         {
             if (key == "finder" && !finder) continue;
             if (x > 0 && x + size > width) { x = 0; y += 34; }
@@ -32,6 +32,7 @@ internal sealed class NativePressGesture(Func<long>? clock = null)
     private bool moved;
     private long started;
     private int holdMilliseconds;
+    internal bool Held => pressed && now() - started >= holdMilliseconds;
     internal bool Dragging { get; private set; }
     internal void Begin(Vector2 pointer, int hold = 0)
     { origin = pointer; pressed = true; moved = Dragging = false; started = now(); holdMilliseconds = hold; }
@@ -39,13 +40,15 @@ internal sealed class NativePressGesture(Func<long>? clock = null)
     {
         if (!pressed) return;
         moved |= Vector2.DistanceSquared(pointer, origin) >= 36;
-        Dragging |= moved && now() - started >= holdMilliseconds;
+        Dragging |= moved && Held;
     }
-    internal bool Release(Vector2 pointer, bool inside)
+    internal bool Release(Vector2 pointer, bool inside, bool clickAfterHold = true)
     {
         if (!pressed) return false;
-        Move(pointer); pressed = false;
-        return inside && !moved && !Dragging;
+        Move(pointer);
+        var click = inside && !moved && !Dragging && (clickAfterHold || !Held);
+        pressed = false;
+        return click;
     }
     internal void Cancel() { pressed = moved = Dragging = false; }
 }

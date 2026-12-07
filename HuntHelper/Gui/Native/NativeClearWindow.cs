@@ -6,8 +6,8 @@ using KamiToolKit.Nodes;
 namespace HuntHelper.Gui.Native;
 
 /// <summary>A fixed native confirmation; no scrolling or record mutation in event handlers.</summary>
-internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, Func<bool> canInteract)
-    : NativePersistentAddon(cancel, canInteract)
+internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, Func<uint> interactiveWorld)
+    : NativePersistentAddon(cancel, interactiveWorld)
 {
     private NativeClearSnapshot? snapshot;
     private TextNode? scope, count, boundary, recovery;
@@ -25,7 +25,7 @@ internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, F
             confirm(current.Token); CloseFromModel();
         } };
         accept.LabelNode.FontSize = 13; accept.AttachNode(this);
-        reject = new TextButtonNode { String = "取消", Size = new(88, 28), OnClick = Close };
+        reject = new TextButtonNode { String = "取消", Size = new(88, 28), OnClick = CloseByUser };
         reject.LabelNode.FontSize = 13; reject.AttachNode(this);
         Layout();
     }

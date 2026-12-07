@@ -37,13 +37,17 @@ internal static class RowDragChecks
     private static void Point(Vector2 p){ImGui.GetIO().AddMousePosEvent(p.X,p.Y);Frame();}
     private static Vector2 Center(string name){var b=Bounds[name];return(b.Min+b.Max)/2;}
     private static void Mouse(bool down){ImGui.GetIO().AddMouseButtonEvent(0,down);Frame();}
-    private static void Start(string name){var p=Center(name);Point(p);Mouse(true);Point(p+new Vector2(0,9));Check(Gesture.Dragging);}
+    private static void Hold(){for(var i=0;i<24;i++)Frame();}
+    private static void Start(string name){var p=Center(name);Point(p);Mouse(true);Hold();Point(p+new Vector2(0,9));Check(Gesture.Dragging);}
     private static void Drop(string name,bool after){var b=Bounds[name];Point(new((b.Min.X+b.Max.X)/2,after?b.Max.Y-1:b.Min.Y+1));Check(ImGui.GetDragDropPayload().IsNull);Mouse(false);Frame();}
     private static void Expect(params string[] names) { if(!_rows.Select(r=>r.Name).SequenceEqual(names)) throw new Exception("Expected "+string.Join(",",names)+" got "+string.Join(",",_rows.Select(r=>r.Name))+" commits "+_commits+" clicks "+_clicks); }
     public static void Run()
     {
         Frame();Frame();Point(Center("Alpha"));Mouse(true);Mouse(false);Check(_clicks==1 && _commits==0);
-        Console.WriteLine("PASS Native row click retains ordinary selection without a reorder");
+        Point(Center("Alpha"));Mouse(true);Point(Center("Beta"));Check(!Gesture.Dragging);
+        Point(Center("Alpha"));Mouse(false);Check(_clicks==1 && _commits==0);
+        Point(Center("Alpha"));Mouse(true);Hold();Mouse(false);Check(_clicks==1 && _commits==0);
+        Console.WriteLine("PASS A short click opens the row once; a quick swipe or stationary long press does not open the map");
         Start("Alpha");Drop("Gamma",true);Expect("Beta","Gamma","Alpha");Check(_commits==1 && _clicks==1);
         Start("Alpha");Drop("Beta",false);Expect("Alpha","Beta","Gamma");Check(_commits==2 && _clicks==1);
         Console.WriteLine("PASS Native forward and backward row drags commit once and never activate a clicked record");

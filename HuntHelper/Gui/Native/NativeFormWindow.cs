@@ -61,8 +61,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     private long suppressClickUntil, menuOpenedAt, lastScroll;
     private float scrollRemainder;
 
-    internal NativeFormWindow(Action<NativeFormRequest> dispatch, Action<Vector2> saveSize, Func<bool> canInteract)
-        : base(() => dispatch(new("close")), canInteract)
+    internal NativeFormWindow(Action<NativeFormRequest> dispatch, Action<Vector2> saveSize, Func<uint> interactiveWorld)
+        : base(() => dispatch(new("close")), interactiveWorld)
     { this.dispatch = dispatch; this.saveSize = saveSize; }
     internal void Apply(NativeFormSnapshot value)
     { snapshot = value; if (setup && pointer == null) Layout(); }

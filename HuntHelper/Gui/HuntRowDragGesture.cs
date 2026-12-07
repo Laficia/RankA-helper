@@ -8,31 +8,44 @@ namespace HuntHelper.Gui;
 /// <summary>Name-cell drag with the same blue feedback as server/version tabs.</summary>
 internal sealed class HuntRowDragGesture<T> where T : class
 {
-    private T? _source;
+    private T? _pressed;
+    private double _pressedAt;
+    private bool _moved;
     private bool _cancelled;
     private string? _scope;
     private List<T> _rows = new();
     private readonly List<(T Row, Vector2 Min, Vector2 Max)> _bounds = new();
-    internal bool Dragging => _source != null;
+    internal bool Dragging => _pressed != null && ImGui.GetTime() - _pressedAt >= .35;
 
     public void Begin(string scope, IReadOnlyList<T> rows)
     {
         // A scan, deletion, restore or tab change must never retarget an ongoing drag.
-        if (_scope != scope || !_rows.SequenceEqual(rows) || ImGui.IsKeyPressed(ImGuiKey.Escape))
+        if (_scope != scope || !_rows.SequenceEqual(rows))
+        {
             Cancel();
+            _scope = scope;
+            _rows = rows.ToList();
+        }
+        if (ImGui.IsKeyPressed(ImGuiKey.Escape)) Cancel();
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) && !ImGui.IsMouseReleased(ImGuiMouseButton.Left))
-        { _source = null; _cancelled = false; }
-        _scope = scope;
-        _rows = rows.ToList();
+        { _pressed = null; _cancelled = false; }
+        if (_pressed != null) _moved |= ImGui.IsMouseDragging(ImGuiMouseButton.Left);
         _bounds.Clear();
     }
 
-    public bool Selectable(T row, string label, bool selected)
+    public bool Selectable(T row, string label, bool selected, float? rowTop = null, float rowHeight = 0)
     {
-        var clicked = ImGui.Selectable(label, selected);
-        if (!_cancelled && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left)) _source = row;
-        if (ImGui.IsItemVisible()) _bounds.Add((row, ImGui.GetItemRectMin(), ImGui.GetItemRectMax()));
-        return clicked && !Dragging && !_cancelled;
+        var clicked = ImGui.Selectable(label, selected || (ReferenceEquals(_pressed, row) && Dragging));
+        if (!_cancelled && ImGui.IsItemClicked(ImGuiMouseButton.Left))
+        { _pressed = row; _pressedAt = ImGui.GetTime(); _moved = false; }
+        if (ImGui.IsItemVisible())
+        {
+            var min = ImGui.GetItemRectMin();
+            var max = ImGui.GetItemRectMax();
+            if (rowTop.HasValue) { min.Y = rowTop.Value; max.Y = min.Y + rowHeight; }
+            _bounds.Add((row, min, max));
+        }
+        return clicked && !Dragging && !_cancelled && (_pressed == null || !_moved);
     }
 
     public List<T>? Finish(float scale)
@@ -41,18 +54,24 @@ internal sealed class HuntRowDragGesture<T> where T : class
         // rather than the last action/death column rendered by the caller.
         ImGui.TableSetColumnIndex(0);
         List<T>? result = null;
-        if (_source is { } source && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
+        if (Dragging && _pressed is { } source && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
         {
             ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
+            var draw = ImGui.GetWindowDrawList();
+            var clipMin = draw.GetClipRectMin();
+            var clipMax = draw.GetClipRectMax();
+            var right = ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X;
+            var mouse = ImGui.GetMousePos();
             foreach (var target in _bounds)
             {
-                if (ReferenceEquals(source, target.Row) || !ImGui.IsMouseHoveringRect(target.Min, target.Max)) continue;
-                var after = ImGui.GetMousePos().Y >= (target.Min.Y + target.Max.Y) / 2;
+                if (!_moved || ReferenceEquals(source, target.Row) || mouse.Y < clipMin.Y || mouse.Y >= clipMax.Y ||
+                    !ImGui.IsMouseHoveringRect(target.Min, new(right, target.Max.Y), false)) continue;
+                var after = mouse.Y >= (target.Min.Y + target.Max.Y) / 2;
                 var cue = TrainTheme.DragColor(.65f);
-                var draw = ImGui.GetWindowDrawList();
-                draw.AddRect(target.Min, target.Max, cue, 4 * scale);
                 var y = after ? target.Max.Y : target.Min.Y;
-                draw.AddLine(new(target.Min.X, y), new(target.Max.X, y), cue, 2 * scale);
+                draw.PushClipRect(clipMin, new(right, clipMax.Y));
+                draw.AddLine(new(target.Min.X, y), new(right, y), cue, 2 * scale);
+                draw.PopClipRect();
                 if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
                 {
                     var order = _rows.ToList();
@@ -63,7 +82,7 @@ internal sealed class HuntRowDragGesture<T> where T : class
                 break;
             }
             // Scroll the table while holding a record near its top/bottom edge.
-            if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
+            if (_moved && ImGui.IsMouseDown(ImGuiMouseButton.Left))
             {
                 var mouseY = ImGui.GetMousePos().Y;
                 var top = ImGui.GetWindowPos().Y + 48 * scale;
@@ -72,9 +91,9 @@ internal sealed class HuntRowDragGesture<T> where T : class
                 else if (mouseY > bottom) ImGui.SetScrollY(ImGui.GetScrollY() + 360 * scale * ImGui.GetIO().DeltaTime);
             }
         }
-        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) { _source = null; _cancelled = false; }
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) { _pressed = null; _cancelled = false; }
         return result;
     }
 
-    public void Cancel() { _cancelled |= Dragging; _source = null; }
+    public void Cancel() { _cancelled |= _pressed != null; _pressed = null; }
 }
