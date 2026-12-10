@@ -8,69 +8,25 @@ internal enum TrainExportScope { Version, Server, AllServers }
 
 internal sealed class TrainExportWindow(string rank)
 {
-    private readonly string _title = $"{(rank == "S" ? "S 怪记录" : "狩猎车")} · 导出###HHTTrainExport{rank}";
-    private bool _open;
-    private bool _focus;
-    private bool _centerAfterLayout;
-    private Vector2 _lastPosition;
-    private Vector2 _lastSize;
+    private readonly TrainToolWindow _window = new(rank, "导出", "HHTTrainExport", 23);
     private string? _code;
     private string _status = string.Empty;
 
-    internal bool IsOpen => _open;
+    internal bool IsOpen => _window.IsOpen;
 
     internal void Open()
     {
-        if (!_open)
+        if (!_window.IsOpen)
         {
             _code = null;
             _status = string.Empty;
         }
-        _open = _focus = true;
+        _window.Open();
     }
 
     internal void Draw(string version, Func<TrainExportScope, string?> createCode, Func<string, bool> copyCode, bool singleServerSelected = true)
     {
-        var viewport = ImGui.GetMainViewport();
-        var style = ImGui.GetStyle();
-        var font = ImGui.GetFontSize();
-        var frame = ImGui.GetFrameHeight();
-        var margin = new Vector2(MathF.Ceiling(font * .5f));
-        var available = viewport.WorkSize - 2 * margin;
-        // The game can briefly report an empty work area when minimized or switching display modes.
-        if ((viewport.Flags & ImGuiViewportFlags.Minimized) != 0 ||
-            available.X < font * 8 || available.Y < frame * 2 + style.WindowPadding.Y * 2)
-        {
-            _lastSize = default;
-            return;
-        }
-
-        var width = MathF.Min(available.X, MathF.Ceiling(font * 23 + style.WindowPadding.X * 2));
-        var minHeight = MathF.Min(available.Y, MathF.Ceiling(frame * 4 + style.WindowPadding.Y * 2 + style.ItemSpacing.Y * 2));
-        ImGui.SetNextWindowSizeConstraints(new(width, minHeight), new(width, available.Y));
-        ImGui.SetNextWindowViewport(viewport.ID);
-        ImGui.SetNextWindowCollapsed(false, ImGuiCond.Always);
-        bool restore = _focus || _lastSize == Vector2.Zero;
-        if (restore || _centerAfterLayout)
-        {
-            ImGui.SetNextWindowDockID(0, ImGuiCond.Always);
-            ImGui.SetNextWindowPos(viewport.WorkPos + viewport.WorkSize * .5f, ImGuiCond.Always, new Vector2(.5f));
-            if (_focus) ImGui.SetNextWindowFocus();
-            // Auto-fit measures the contents in Begin and uses that height on the following frame.
-            _centerAfterLayout = restore;
-            _focus = false;
-        }
-        else if (!ImGui.IsMouseDown(ImGuiMouseButton.Left))
-        {
-            var size = new Vector2(width, Math.Clamp(_lastSize.Y, minHeight, available.Y));
-            var origin = viewport.WorkPos + margin;
-            var position = Vector2.Clamp(_lastPosition, origin, origin + (available - size));
-            if (position != _lastPosition) ImGui.SetNextWindowPos(position, ImGuiCond.Always);
-        }
-
-        const ImGuiWindowFlags flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse |
-            ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking;
-        if (ImGui.Begin(_title, ref _open, flags))
+        _window.Draw(() =>
         {
             DrawScope($"当前标签（{version}）###ExportVersion", TrainExportScope.Version);
             ImGui.BeginDisabled(!singleServerSelected);
@@ -101,10 +57,7 @@ internal sealed class TrainExportWindow(string rank)
             void Copy(string value) => _status = copyCode(value)
                 ? "导出代码已复制到剪贴板。"
                 : "导出代码已生成。剪贴板写入未确认，可重新复制或选中下方代码手动复制。";
-        }
-        _lastPosition = ImGui.GetWindowPos();
-        _lastSize = ImGui.GetWindowSize();
-        ImGui.End();
-        if (!_open) _code = null;
+        });
+        if (!_window.IsOpen) _code = null;
     }
 }

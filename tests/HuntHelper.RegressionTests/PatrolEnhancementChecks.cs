@@ -13,6 +13,7 @@ internal static class PatrolEnhancementChecks
 {
     public static readonly (string Name, Action Run)[] Tests =
     [
+        ("finder owns A recording from successful start through stop and failure", FinderRecordingLifecycle),
         ("recorded living hunts skip complete maps before teleporting regardless of source or age", SkipCompleteMapsBeforeTeleport),
         ("dead records do not count as complete and multi-world skips completely recorded servers", DeadRecordsAndWorldSkip),
         ("recorded living hunt rule respects instance isolation when inside vs outside a zone", RecordedHuntInstanceRule),
@@ -56,6 +57,41 @@ internal static class PatrolEnhancementChecks
         UseRecordedHunts = true,
         RecheckMissingOnce = recheck,
     };
+
+    private static void FinderRecordingLifecycle()
+    {
+        var host = new Host();
+        var session = new PatrolSession(host);
+        var route = Route(10, 100);
+        var options = PresetOptions(recheck: false);
+
+        foreach (var manuallyRecording in new[] { false, true })
+        {
+            host.Recording = manuallyRecording;
+            Check(!session.Start([], options, 0));
+            session.Stop();
+            Check(host.Recording == manuallyRecording && host.RecordingChanges.Count == 0);
+        }
+
+        Check(session.Start([route], options, 0) && host.Recording);
+        session.Stop();
+        Check(!host.Recording && host.RecordingChanges.SequenceEqual([true, false]));
+
+        host.RecordingChanges.Clear();
+        Check(session.Start([route], options, 1) && host.Recording);
+        host.Recording = false;
+        Check(!session.Start([route], options, 2));
+        session.Tick(2);
+        Check(session.Active && !host.Recording && host.RecordingChanges.SequenceEqual([true]));
+        host.Context = host.Context with { LoggedIn = false };
+        session.Tick(3);
+        Check(!session.Active && !host.Recording && host.RecordingChanges.SequenceEqual([true, false]));
+
+        host.Recording = true;
+        session.Tick(4);
+        session.Stop();
+        Check(host.Recording && host.RecordingChanges.SequenceEqual([true, false]));
+    }
 
     private static void SkipCompleteMapsBeforeTeleport()
     {
@@ -185,6 +221,7 @@ internal static class PatrolEnhancementChecks
             now += 1100;
         }
         Check(session.State == PatrolState.Completed);
+        Check(host.RecordingChanges.SequenceEqual([true, false]), "World travel and review must share one recording session");
         Check(host.MovesByWorld.GetValueOrDefault(101u) == 2 && host.MovesByWorld.GetValueOrDefault(102u) == 2,
             $"Each server must run initial + 1 recheck: A={host.MovesByWorld.GetValueOrDefault(101u)}, B={host.MovesByWorld.GetValueOrDefault(102u)}");
     }
@@ -213,6 +250,7 @@ internal static class PatrolEnhancementChecks
             now += 300;
         }
         Check(session.State == PatrolState.Completed && reviewSeen > 0 && host.Ends == 1);
+        Check(host.RecordingChanges.SequenceEqual([true, false]), "Completing a DR map must keep recording through the review pass");
     }
 
     private static void RecordedPatrolMarksMissingWithoutDeleting()
@@ -239,6 +277,7 @@ internal static class PatrolEnhancementChecks
         }
         Check(session.State == PatrolState.Completed);
         Check(session.PatrolAlive == 1 && session.PatrolMarkedDead == 2 && session.PatrolChecked == 3);
+        Check(host.RecordingChanges.SequenceEqual([true, false]), "Recorded-point patrol must close recording after its final map");
         Check(host.AliveConfirmed.SequenceEqual(new uint[] { 1001 }));
         Check(host.MarkedDead.Order().SequenceEqual(new uint[] { 1002, 1004 }));
         Check(!host.MarkedDead.Contains(1003), "Monster on a different instance must never be marked dead");
@@ -353,8 +392,13 @@ internal static class PatrolEnhancementChecks
             Check(manager.GetTrainRecords(101).Count == 1, "Marking missing patrol target dead must preserve the record without deleting");
             Check(manager.MarkPatrolMissingDead(101, 13400, 1190, 860, 0) == null, "Already-dead record should not be marked twice");
 
-            // Fresh live scan revives the record and updates coordinates
-            manager.RecordScannedLivingMob(new FakeNpc(13400, new(-400, 10, 290)), 1190, 860, 0, "夏劳尼荒野", 100);
+            var observed = new FakeNpc(13400, new(-400, 10, 290));
+            manager.RecordScannedLivingMob(observed, 1190, 860, 0, "夏劳尼荒野", 100);
+            manager.RecordScannedLivingMob(new FakeNpc(13401, new(-200, 10, 170)), 1190, 860, 0, "夏劳尼荒野", 100);
+            Check(manager.GetTrainRecords(101).Count == 1);
+            Check(marked!.Dead && marked.WorldPosition == new Vector3(-624, 30, -244));
+            manager.RecordTrain = true;
+            manager.RecordScannedLivingMob(observed, 1190, 860, 0, "夏劳尼荒野", 100);
             var revived = manager.GetTrainRecords(101).Single();
             Check(!revived.Dead && revived.WorldPosition == new Vector3(-400, 10, 290));
         }
@@ -424,6 +468,13 @@ internal static class PatrolEnhancementChecks
         public string NavigationMessage => "停止";
         public string WorldTravelError => string.Empty;
         public bool WorldTravelBusy { get; set; }
+        public bool Recording;
+        public List<bool> RecordingChanges { get; } = new();
+        public void SetPatrolRecording(bool enabled)
+        {
+            Recording = enabled;
+            RecordingChanges.Add(enabled);
+        }
         public int Stops, Ends;
         public Vector3 LastTarget;
         public List<uint> ChangedWorlds = new();

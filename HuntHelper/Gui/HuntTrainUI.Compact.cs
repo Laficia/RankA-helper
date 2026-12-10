@@ -55,7 +55,6 @@ public partial class HuntTrainUI
             DrawCompactRows(scale);
             DrawCompactToolbar(scale);
             if (_trainManager.RecordTrain) ImGui.TextColored(TrainTheme.Color(ImGuiCol.CheckMark), "● 正在录制");
-            else if (_isS && _settings.HuntTrainCaptureSonar) ImGui.TextColored(TrainTheme.Color(ImGuiCol.CheckMark), "● Sonar 自动录制");
             else ImGui.TextDisabled("○ 录制关闭");
             if (ImGui.IsItemHovered()) ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {VisibleMobs.Count} 条\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
             var mode = HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode);
@@ -305,13 +304,13 @@ public partial class HuntTrainUI
     {
         var (icon, description) = action switch
         {
-            NativeTrainAction.ClearDead => (FontAwesomeIcon.History, $"清理死亡\n清理所有服务器、所有版本中已标记死亡的 {_rankLabel} 怪记录，可撤销。"),
+            NativeTrainAction.ClearDead => (FontAwesomeIcon.History, $"清理死亡\n只删除所有服务器中「死亡」已勾选的 {_rankLabel} 怪，可撤销。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n查看操作前的备份，选择要恢复的记录。"),
             NativeTrainAction.ToggleHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n单击打开或关闭 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
-            NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n清除全部服务器中当前版本标签的记录，可从备份撤销。" : "清空当前标签\n清除当前服务器、当前标签的记录，可从备份撤销。"),
+            NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n删除全部服务器中当前版本标签的记录，包括未勾选死亡的记录。可撤销。" : "清空当前标签\n删除当前服务器、当前标签的记录，包括未勾选死亡的记录。可撤销。"),
             NativeTrainAction.Export => (FontAwesomeIcon.SignOutAlt, "导出\n选择要复制到剪贴板的车序范围。"),
             _ => (FontAwesomeIcon.SignInAlt, "导入\n从剪贴板读取狩猎车序代码。"),
         };

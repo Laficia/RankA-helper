@@ -50,7 +50,17 @@ public sealed class PatrolSession
     public HuntTrainWorld? TargetWorld => _worlds.Count > _worldIndex ? _worlds[_worldIndex] : null;
     public int WorldProgress => _worlds.Count == 0 ? 0 : _worldIndex + 1;
     public int WorldCount => _worlds.Count;
-    public PatrolState State { get; private set; }
+    private PatrolState _state;
+    public PatrolState State
+    {
+        get => _state;
+        private set
+        {
+            var wasActive = Active;
+            _state = value;
+            if (wasActive != Active) _host.SetPatrolRecording(Active);
+        }
+    }
     public string Message { get; private set; } = "未开始找怪";
     public bool Active => State is not (PatrolState.Stopped or PatrolState.Completed);
     public bool IsReviewPass => _worldReviewed;
@@ -204,6 +214,7 @@ public sealed class PatrolSession
 
     public void Stop(string reason = "已停止找怪")
     {
+        State = PatrolState.Stopped;
         _coverage?.Stop(); _coverage = null;
         if (_ownsNavigation) _host.StopNavigation();
         if (_ownsWorldTravel)
@@ -215,7 +226,7 @@ public sealed class PatrolSession
         _ownsNavigation = false;
         _resumeCoverage = false;
         _resumeState = PatrolState.Stopped;
-        State = PatrolState.Stopped; Message = reason;
+        Message = reason;
         ReleaseCoverageRange();
     }
 
@@ -257,10 +268,11 @@ public sealed class PatrolSession
                 if (Enough(route)) { NextMap(now, $"{route.Name} 已探测齐全，转往下一地图", mapCompleted: true); return; }
             }
             _coverage.Tick(c with { Ready = c.Ready && c.World != 0 }, now);
-            State = _coverage.State; Message = _coverage.Message; PointIndex = _coverage.Anchor;
+            Message = _coverage.Message; PointIndex = _coverage.Anchor;
             _deadline = now + 180001;
             if (_coverage.Failed) { Stop(Message); return; }
             if (_coverage.Finished) NextMap(now, "DR 预设点覆盖完成，结果已按实际所在服务器保存", mapCompleted: Enough(route));
+            else State = _coverage.State;
             return;
         }
         if (State == PatrolState.Teleporting) _teleportBusySeen |= !c.Ready || c.World == 0;

@@ -108,7 +108,13 @@ internal static class AutomationChecks
         Check(monitor.Update(C,new[]{m,b,line},new[]{Seen(0)},0)); Check(m.Dead && !b.Dead && !line.Dead);
     }
     private static void Revival()
-    { var m=Mob(); var d=new HuntDeathMonitor(); d.Update(C,new[]{m},new[]{Seen(0)},0); Check(m.Dead); d.Update(C,new[]{m},new[]{Seen()},1); Check(!m.Dead); }
+    {
+        var m = Mob();
+        var d = new HuntDeathMonitor();
+        Check(d.Update(C, new[] { m }, new[] { Seen(0) }, 0, allowRevival: false) && m.Dead);
+        Check(!d.Update(C, new[] { m }, new[] { Seen() }, 1, allowRevival: false) && m.Dead);
+        Check(d.Update(C, new[] { m }, new[] { Seen() }, 2, allowRevival: true) && !m.Dead);
+    }
     private static void ManualDeath()
     { var m=Mob(); m.Dead=true; var d=new HuntDeathMonitor(); d.ManualChange(m); d.Update(C,new[]{m},new[]{Seen()},0); Check(m.Dead); }
     private static void ManualRevival()

@@ -135,6 +135,10 @@ internal static class Program
         f.Manager.SelectWorld(102);
         f.VisitedWorld = WorldA;
         var scanned = new BattleNpc(1, new Vector3(100, 20, -200));
+        True(!f.Manager.UpdateLastSeen(scanned, 1, 100));
+        f.Manager.ObserveMob(scanned, true, 134, 30, 1, "地图", 100);
+        Equal(Seen, f.Manager.GetTrainRecords(101)[0].LastSeenUTC);
+        f.Manager.RecordTrain = true;
         True(f.Manager.UpdateLastSeen(scanned, 1, 100));
         f.Manager.AddMob(Mob(2));
         Equal(102u, f.Manager.SelectedWorldId);

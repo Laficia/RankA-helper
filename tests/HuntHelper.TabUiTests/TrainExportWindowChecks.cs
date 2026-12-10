@@ -14,23 +14,33 @@ internal static class TrainExportWindowChecks
         {
             io.ConfigFlags |= ImGuiConfigFlags.DockingEnable;
             foreach (var rank in new[] { "S", "A" })
+            foreach (var testBackups in new[] { false, true })
             {
-                var dialog = new TrainExportWindow(rank);
-                var title = $"###HHTTrainExport{rank}";
+                var export = new TrainExportWindow(rank);
+                var backups = TrainToolWindow.Backups(rank);
+                var title = testBackups ? $"###HHTTrainBackups{rank}" : $"###HHTTrainExport{rank}";
+                Action open = testBackups ? backups.Open : export.Open;
                 void Frame(Action? beforeDraw = null)
                 {
                     ImGui.NewFrame();
                     beforeDraw?.Invoke();
-                    dialog.Draw("7" + rank, _ => null, _ => false);
+                    if (testBackups)
+                    {
+                        backups.Draw(() =>
+                        {
+                            for (int i = 0; i < 10; ++i) ImGui.SmallButton($"Restore snapshot {i}");
+                        });
+                    }
+                    else export.Draw("7" + rank, _ => null, _ => false);
                     ImGui.Render();
                 }
                 void Require(bool ok, string message)
                 {
-                    if (!ok) throw new Exception($"{rank} export window: {message}");
+                    if (!ok) throw new Exception($"{title}: {message}");
                 }
 
                 io.DisplaySize = Vector2.One;
-                dialog.Open();
+                open();
                 Frame(); Frame();
                 io.DisplaySize = new(960, 540);
                 Frame(); Frame(); Frame();
@@ -43,7 +53,7 @@ internal static class TrainExportWindowChecks
                 Require(window.ViewportId == viewport.ID && window.DockId == 0 && window.Size.X >= 260 && window.Size.Y >= 90,
                     $"unusable bounds on the game viewport: {window.Pos}, {window.Size}");
 
-                var dragged = new Vector2(530, 300);
+                var dragged = Vector2.Min(new(530, 300), viewport.WorkSize - window.Size - new Vector2(15));
                 var grab = new Vector2(35, ImGui.GetFrameHeight() / 2);
                 io.AddMousePosEvent(window.Pos.X + grab.X, window.Pos.Y + grab.Y); Frame();
                 io.AddMouseButtonEvent(0, true); Frame();
@@ -58,7 +68,7 @@ internal static class TrainExportWindowChecks
                 Require(window.Pos.X >= viewport.WorkPos.X && window.Pos.Y >= viewport.WorkPos.Y &&
                     end.X <= viewport.WorkPos.X + viewport.WorkSize.X && end.Y <= viewport.WorkPos.Y + viewport.WorkSize.Y &&
                     window.Size.X >= 220, $"after shrinking the game the dialog extends off-screen: {window.Pos}, {window.Size}");
-                Require(window.ScrollbarY && window.ScrollMax.Y > 0, "export controls could not scroll in a short window");
+                Require(window.ScrollbarY && window.ScrollMax.Y > 0, "controls could not scroll in a short window");
 
                 io.DisplaySize = new(960, 540);
                 io.FontGlobalScale = fontScale;
@@ -74,12 +84,12 @@ internal static class TrainExportWindowChecks
                     ImGui.Begin("Export focus test", ImGuiWindowFlags.NoSavedSettings);
                     ImGui.SetWindowFocus();
                     ImGui.End();
-                    dialog.Open();
+                    open();
                 });
                 Frame(); Frame();
                 Require(!window.Collapsed && CenterOffset().Length() <= 3 && ImGui.GetCurrentContext().NavWindow == window,
                     $"reopen left collapsed={window.Collapsed}, offset={CenterOffset()}, focused={ImGui.GetCurrentContext().NavWindow == window}, size={window.Size}");
-                Console.WriteLine($"PASS {rank} export stays readable after minimize/resize, permits dragging and can always be brought back");
+                Console.WriteLine($"PASS {title} stays readable after minimize/resize, permits dragging and can always be brought back");
             }
         }
         finally

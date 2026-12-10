@@ -104,7 +104,9 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             ("原版窗口", NativeTrainAction.Legacy) })
         {
             var button = Button(body, label, () => Send(action));
-            if (action == NativeTrainAction.ClearDead) button.TextTooltip = "清理本车所有服务器中已标记死亡的记录";
+            if (action == NativeTrainAction.ClearDead) button.TextTooltip = "只删除本车所有服务器中「死亡」已勾选的记录，可撤销。";
+            if (action == NativeTrainAction.Clear) button.TextTooltip = "删除当前标签内的记录，包括未勾选死亡的记录。可撤销。";
+            if (action == NativeTrainAction.ClearAll) button.TextTooltip = "删除本车所有服务器的记录，包括未勾选死亡的记录。可撤销。";
             tools.Add(button);
         }
         scroll = new ScrollingNode<ResNode> { AutoHideScrollBar = true, ScrollSpeed = 34 };

@@ -1,5 +1,6 @@
 using Dalamud.Game.Chat;
 using Dalamud.Game.Text;
+using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using HuntHelper.Utilities;
@@ -14,23 +15,22 @@ internal sealed class EorzeaChatClock : IDisposable
     internal EorzeaChatClock(IChatGui chat)
     {
         this.chat = chat;
-        chat.ChatMessageUnhandled += OnChat;
+        chat.CheckMessageHandled += Annotate;
     }
 
-    private void OnChat(IChatMessage message)
+    private static void Annotate(IHandleableChatMessage message)
     {
-        if (!IsPlayerChat(message.LogKind)) return;
+        // Echo also lets a player try /echo ET12：00 privately.
+        if (message.IsHandled || (message.LogKind != XivChatType.Echo && !IsPlayerChat(message.LogKind))) return;
         var times = EorzeaChatTime.ParseMinutes(message.OriginalMessage.ExtractText());
         if (times.Count == 0) return;
 
-        long serverTime = Framework.GetServerTime();
+        long serverTime = message.Timestamp > 0 ? message.Timestamp : Framework.GetServerTime();
         var receivedAt = serverTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(serverTime) : DateTimeOffset.UtcNow;
-        chat.Print(new XivChatEntry
-        {
-            Type = XivChatType.Echo,
-            Silent = true,
-            Message = $"[狩猎助手] {EorzeaChatTime.Format(times, receivedAt, TimeZoneInfo.Local)}",
-        });
+        var current = message.Message;
+        var suffix = $" 〔{EorzeaChatTime.Format(times, receivedAt, TimeZoneInfo.Local)}〕";
+        if (current.TextValue.EndsWith(suffix, StringComparison.Ordinal)) return;
+        message.Message = new SeStringBuilder().Append(current).AddText(suffix).BuiltString;
     }
 
     private static bool IsPlayerChat(XivChatType type) => type is
@@ -40,5 +40,5 @@ internal sealed class EorzeaChatClock : IDisposable
         >= XivChatType.Ls1 and <= XivChatType.Ls8 or XivChatType.CrossLinkShell1 or
         >= XivChatType.CrossLinkShell2 and <= XivChatType.CrossLinkShell8;
 
-    public void Dispose() => chat.ChatMessageUnhandled -= OnChat;
+    public void Dispose() => chat.CheckMessageHandled -= Annotate;
 }

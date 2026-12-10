@@ -134,7 +134,7 @@ public partial class HuntTrainUI
                 _trainManager.Import(code); _nativePanel = "导入";
                 _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"; break;
             case NativeTrainAction.Export: _exportWindow.Open(); break;
-            case NativeTrainAction.Backups: _nativePanel = "备份与撤销"; break;
+            case NativeTrainAction.Backups: _backupWindow.Open(); break;
             case NativeTrainAction.Settings:
                 _nativePanel = "设置";
                 _focusTrainSettings = true;
@@ -270,11 +270,10 @@ public partial class HuntTrainUI
         if (ImGui.Begin($"{(_isS ? "S 怪记录" : "狩猎车")} · {_nativePanel}###NativeTrainTools{_rankLabel}", ref open, ImGuiWindowFlags.AlwaysAutoResize))
         {
             if (_nativePopup != null) { ImGui.OpenPopup(_nativePopup); _nativePopup = null; }
-            if (_nativePanel == "备份与撤销") DrawSnapshotSettings();
             if (_nativePanel == "设置") DrawTrainSettings();
             if (_nativePanel == "导入" && ImGui.Button("重新读取剪贴板"))
             { _trainManager.Import(ImGui.GetClipboardText()); ImGui.OpenPopup($"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"); }
-            DrawImportWindowModal(); DrawRestoreModal();
+            DrawImportWindowModal();
             if (_teleportManager.TeleportPluginNotFound) ImGui.OpenPopup($"{GuiResources.HuntTrainGuiText["TeleportWindowTitle"]}##ModalPopupWindowThingymajig");
             DrawTeleportPluginNotFoundModal();
         }

@@ -16,7 +16,7 @@ internal static class SonarEventChecks
         ("Untagged player text cannot spoof a Sonar killed announcement", () => Test(sender: "玩家")),
         ("S killed messages never mark an A record with the same numeric id", () => Test(rank: "S")),
         ("Sonar kill preserves other servers and reports an explicit world mismatch", () => Test(world: "水晶塔")),
-        ("Sonar S-rank message records into S train automatically without enabling S RecordTrain", TestSRankAutoCapture),
+        ("Sonar sightings require the recording switch of the matching rank", TestRankRecordingGate),
         ("Disabling SRankTrain HuntTrainCaptureSonar stops S-rank Sonar capture", TestSRankCaptureDisabled),
         ("Sonar S-rank killed message with Lifestream trailing line marks S dead without adding dead record", TestSRankKillSyncWithLifestream),
         ("Sonar A-rank killed message with Lifestream trailing line still marks A dead", TestARankKillSyncWithLifestream),
@@ -30,7 +30,7 @@ internal static class SonarEventChecks
         public void OpenMapWithMapLink(MapLinkPayload _) => throw new Exception("Unexpected map open");
     }
     private sealed record RelayMessage(SeString Sender, SeString MessageBody) : IHandleableChatMessage
-    { public SeString Message => MessageBody; }
+    { public SeString Message { get; set; } = MessageBody; }
     private sealed class Client : IClientState { public bool IsLoggedIn => true; }
     private sealed class Data : IDataManager
     { public TestSheet<T> GetExcelSheet<T>() where T : struct => new(); }
@@ -53,7 +53,7 @@ internal static class SonarEventChecks
         if (expected && !recorder.AStatus.Contains("已标记死亡")) throw new Exception("Missing kill sync status");
     }
 
-    private static void TestSRankAutoCapture()
+    private static void TestRankRecordingGate()
     {
         using var dir = new TemporaryDirectory(); var host = new Host();
         using var a = new TrainManager(host, host, Path.Combine(dir.Path, "a.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0));
@@ -64,11 +64,27 @@ internal static class SonarEventChecks
         message.Payloads.Add(new TextPayload("Rank S: 测试S "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 18.5f, 12.5f));
         message.Payloads.Add(new TextPayload(" <\uE05D银泪湖>\n乌尔达哈现世回廊 \uE06F 银泪湖 \uE06F \uE0BB烈士庵 [\uE0BBLifestream]"));
-        host.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, message));
+        var sonar = new SeString { TextValue = "Sonar" };
+        a.RecordTrain = true;
+        host.Raise(new RelayMessage(sonar, message));
+        if (s.GetAllTrainRecords().Count != 0 || a.GetAllTrainRecords().Count != 0)
+            throw new Exception("A recording must not capture S reports");
+        a.RecordTrain = false;
+        s.RecordTrain = true;
+        var aMessage = new SeString();
+        aMessage.Payloads.Add(new TextPayload("女王蜂 "));
+        aMessage.Payloads.Add(new MapLinkPayload(134, 30, 20, 20));
+        aMessage.Payloads.Add(new TextPayload(" <银泪湖>"));
+        host.Raise(new RelayMessage(sonar, aMessage));
+        host.Raise(new RelayMessage(sonar, message));
         var rows = s.GetTrainRecords(101);
         if (rows.Count != 1 || rows[0].MobID != 2 || rows[0].Dead || rows[0].Source != HuntRecordSource.Sonar ||
-            a.GetAllTrainRecords().Count != 0 || s.RecordTrain || !recorder.SStatus.Contains("已录入"))
-            throw new Exception($"S-rank Sonar auto capture failed: count={rows.Count}, status={recorder.SStatus}");
+            a.GetAllTrainRecords().Count != 0 || !recorder.SStatus.Contains("已录入"))
+            throw new Exception($"S recording must only capture S reports: count={rows.Count}, status={recorder.SStatus}");
+        a.RecordTrain = true;
+        host.Raise(new RelayMessage(sonar, aMessage));
+        if (a.GetTrainRecords(101).Single().MobID != 1)
+            throw new Exception("A recording must capture the same unprefixed Sonar report");
     }
 
     private static void TestSRankCaptureDisabled()
@@ -78,6 +94,7 @@ internal static class SonarEventChecks
         using var s = new TrainManager(host, host, Path.Combine(dir.Path, "s.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0), m => m.MobID == 2);
         var config = new Configuration();
         config.SRankTrain.HuntTrainCaptureSonar = false;
+        s.RecordTrain = true;
         using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
         var message = new SeString();
         message.Payloads.Add(new TextPayload("Rank S: 测试S "));
@@ -145,6 +162,10 @@ internal static class SonarEventChecks
         message.Payloads.Add(new TextPayload(" <\uE05D银泪湖>\n乌尔达哈现世回廊 \uE06F 银泪湖 \uE06F \uE0BB烈士庵 [\uE0BBLifestream]"));
         host.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, message));
         var row = s.GetTrainRecords(101).Single();
+        if (!row.Dead || row.Position != new System.Numerics.Vector2(10, 10) || row.SonarReceivedUtc.HasValue)
+            throw new Exception("A living Sonar report must not change an existing record when S recording is off");
+        s.RecordTrain = true;
+        host.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, message));
         if (row.Dead || row.SonarKilledUtc.HasValue || row.Position != new System.Numerics.Vector2(26.4f, 19.2f))
             throw new Exception("Stale dead S-rank record must revive and update coordinates on fresh Sonar spawn");
     }

@@ -49,6 +49,7 @@ public partial class HuntTrainUI : IDisposable
     internal string NearbyPlayersText { private get; set; } = NearbyPlayerCounter.Unavailable;
 
     private readonly TrainExportWindow _exportWindow;
+    private readonly TrainToolWindow _backupWindow;
     private string _trainActionMessage = string.Empty;
     private TrainSnapshot? _pendingRestore;
     private bool _openRestore;
@@ -111,6 +112,7 @@ public partial class HuntTrainUI : IDisposable
     {
         _isS = rankLabel == "S"; _rankLabel = rankLabel;
         _exportWindow = new TrainExportWindow(rankLabel);
+        _backupWindow = TrainToolWindow.Backups(rankLabel);
         _settings = _isS ? (config.SRankTrain ??= new()) : config;
         _relayStatus = relayStatus; _openOther = openOther; _macros = macros; _openMacros = openMacros;
         _trainManager = trainManager;
@@ -137,6 +139,7 @@ public partial class HuntTrainUI : IDisposable
         if (NativePresentation) DrawNativeDialogs();
         else DrawHuntTrainWindow();
         if (_exportWindow.IsOpen) _exportWindow.Draw(VersionLabel, CreateExportCode, CopyExportCode, !AllWorldsSelected);
+        if (_backupWindow.IsOpen) _backupWindow.Draw(DrawBackups);
     }
 
     public void Dispose()
@@ -355,9 +358,7 @@ public partial class HuntTrainUI : IDisposable
             var capture = _settings.HuntTrainCaptureSonar;
             if (ImGui.Checkbox($"录制 Sonar 聊天中的 {_rankLabel} 怪", ref capture))
             { _settings.HuntTrainCaptureSonar = capture; changed = true; }
-            ImGuiUtil.ImGui_HoveredToolTip(_isS
-                ? "开启后自动按 Sonar 消息中的区服和分线保存 S 怪位置，无需单独点击播放录制按钮。"
-                : "开启录制后，按 Sonar 消息中的区服和分线保存怪物位置。");
+            ImGuiUtil.ImGui_HoveredToolTip($"开始 {_rankLabel} 怪录制后，按 Sonar 消息中的区服和分线保存点位。");
 
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
             if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
@@ -655,15 +656,16 @@ public partial class HuntTrainUI : IDisposable
         return _trainManager.ImportTrainNew(_importUpdateTime);
     }
 
-    private void DrawSnapshotSettings()
+    private void DrawBackups()
     {
-        if (!ImGui.TreeNode("备份与撤销（最近10次）")) return;
-        ImGui.TextWrapped("手动删除、清空、导入、标死/恢复和调整车序前自动备份。仅含本模块怪物记录，不含路线或配置。A/S各自保存；恢复只替换涉及服务器。自动扫描不占用历史。");
-        foreach (var snapshot in _trainManager.Snapshots.List())
+        ImGui.TextWrapped("保留最近 10 次手动删除、清空、导入、标死、恢复或调整车序前的怪物记录。A 车和 S 车分别备份，恢复只替换涉及服务器的记录。");
+        var snapshots = _trainManager.Snapshots.List();
+        if (snapshots.Count == 0 && _trainManager.Snapshots.Error == null) ImGui.TextDisabled("暂无备份");
+        foreach (var snapshot in snapshots)
             if (ImGui.SmallButton($"恢复 {snapshot.CreatedUtc.ToLocalTime():MM-dd HH:mm:ss} · {snapshot.Operation} · {snapshot.Worlds.Length}服 {snapshot.Records.Count}条##{snapshot.Id}"))
                 RequestRestore(snapshot);
         if (_trainManager.Snapshots.Error != null) ImGui.TextWrapped(_trainManager.Snapshots.Error);
-        ImGui.TreePop();
+        DrawRestoreModal();
     }
 
     private void RequestRestore(TrainSnapshot snapshot)

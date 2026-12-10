@@ -383,9 +383,9 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
                 IReadOnlyList<HuntObservation> observations = hasInZone
                     ? _objects.OfType<IBattleNpc>().Select(n => new HuntObservation(n.NameId, n.Position, n.CurrentHp, n.MaxHp)).ToList()
                     : Array.Empty<HuntObservation>();
-                if (_config.HuntDeathMonitoring && _deaths.Update(context, aRecords, observations, now))
+                if (_config.HuntDeathMonitoring && _deaths.Update(context, aRecords, observations, now, _trains.RecordTrain))
                     _trains.SaveHuntTrainRecord();
-                if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(context, sRecords, observations, now))
+                if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(context, sRecords, observations, now, _sTrains.RecordTrain))
                     _sTrains.SaveHuntTrainRecord();
             }
             if (!_config.HuntDeathMonitoring) _deaths.Reset();
@@ -678,6 +678,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
 
     public void StopNavigation() => _navigation.Stop();
 
+    public void SetPatrolRecording(bool enabled) => _trains.RecordTrain = enabled;
+
     public IReadOnlyList<PatrolDetection> Scan(bool rankA, bool rankB)
     {
         var result = new List<PatrolDetection>();
@@ -687,7 +689,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             if (npc.CurrentHp == 0 || !_hunts.IsHunt(npc.NameId)) continue;
             var rank = _hunts.GetHuntRank(npc.NameId);
             if (!(rankA && rank == HuntRank.A) && !(rankB && rank == HuntRank.B)) continue;
-            _trains.RecordScannedLivingMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
+            if (_trains.RecordTrain)
+                _trains.RecordScannedLivingMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
             result.Add(new PatrolDetection(npc.NameId, rank == HuntRank.A, npc.Position));
         }
         return result;
@@ -709,8 +712,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         _disposed = true;
         _preview = null;
-        _crystalTravel.Cancel("插件已卸载");
         Session.Stop("插件已卸载");
+        _crystalTravel.Cancel("插件已卸载");
         EndCoverage();
         _gameConfig.SystemChanged -= OnSystemConfigChanged;
         _trains.ManualDeadStateChanged -= _deaths.ManualChange;

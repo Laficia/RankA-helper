@@ -33,7 +33,13 @@ namespace Dalamud.Game.Text.SeStringHandling
 {
     public sealed class SeString
     {
-        public string TextValue { get; init; } = string.Empty;
+        private readonly string? explicitText;
+        public string TextValue
+        {
+            get => explicitText ?? string.Concat(Payloads.OfType<TextPayload>().Select(p => p.Text));
+            init => explicitText = value;
+        }
+        public string ExtractText() => TextValue;
         public List<object> Payloads { get; } = new();
         public static SeString CreateMapLink(uint territory, uint map, float x, float y)
         {
@@ -48,9 +54,9 @@ namespace Dalamud.Game.Text.SeStringHandling
         public SeString BuiltString { get; } = new();
         public void AddUiForeground(ushort _) { }
         public void AddUiForegroundOff() { }
-        public void AddText(string _) { }
+        public SeStringBuilder AddText(string value) { BuiltString.Payloads.Add(new TextPayload(value)); return this; }
         public void AddIcon(BitmapFontIcon _) { }
-        public void Append(SeString _) { }
+        public SeStringBuilder Append(SeString value) { BuiltString.Payloads.AddRange(value.Payloads); return this; }
     }
 }
 
@@ -70,7 +76,12 @@ namespace Dalamud.Game.Text.SeStringHandling.Payloads
 
 namespace Dalamud.Plugin.Services
 {
-    public interface IChatGui { void Print(SeString message); event Action<Dalamud.Game.Chat.IHandleableChatMessage> ChatMessage { add {} remove {} } }
+    public interface IChatGui
+    {
+        void Print(SeString message);
+        event Action<Dalamud.Game.Chat.IHandleableChatMessage> ChatMessage { add {} remove {} }
+        event Action<Dalamud.Game.Chat.IHandleableChatMessage> CheckMessageHandled { add {} remove {} }
+    }
     public interface IGameGui { void OpenMapWithMapLink(MapLinkPayload payload); }
     public interface IPlayerState { TestWorldReference CurrentWorld { get; } bool IsLoaded => true; }
     public sealed record TestWorldReference(uint RowId, TestWorldRow? ValueNullable);
@@ -104,5 +115,29 @@ namespace HuntHelper.Utilities
 
 namespace Dalamud.Game.Chat
 {
-    public interface IHandleableChatMessage { SeString Sender { get; } SeString Message { get; } }
+    public interface IHandleableChatMessage
+    {
+        SeString Sender { get; }
+        SeString Message { get; set; }
+        SeString OriginalMessage => Message;
+        Dalamud.Game.Text.XivChatType LogKind => default;
+        int Timestamp => 0;
+        bool IsHandled => false;
+    }
+}
+
+namespace Dalamud.Game.Text
+{
+    public enum XivChatType
+    {
+        Say = 10, Shout = 11, TellOutgoing = 12, TellIncoming = 13, Party = 14, Alliance = 15,
+        Ls1 = 16, Ls8 = 23, FreeCompany = 24, NoviceNetwork = 27, CustomEmote = 28, Yell = 30,
+        CrossParty = 32, PvPTeam = 36, CrossLinkShell1 = 37, Echo = 56, ErrorMessage = 60,
+        CrossLinkShell2 = 101, CrossLinkShell8 = 107,
+    }
+}
+
+namespace FFXIVClientStructs.FFXIV.Client.System.Framework
+{
+    internal static class Framework { internal static long GetServerTime() => 4200 * 321; }
 }

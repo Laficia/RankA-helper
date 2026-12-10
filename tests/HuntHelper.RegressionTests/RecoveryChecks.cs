@@ -35,6 +35,7 @@ internal static class RecoveryChecks
         ("clear-all save failure preserves all servers and recording state", ClearAllFailure),
         ("clear-all in A storage cannot erase independent S records", ClearAllRankIsolation),
         ("all-world cleanup removes only dead records across expansions and can be undone once", ClearDeadUndo),
+        ("death cleanup preserves unchecked twins and historical Sonar deaths in stored order", ClearDeadKeepsUnchecked),
         ("all-world cleanup preserves recording and every record when the backup or save fails", ClearDeadFailure),
         ("aggregate rows honor world-tab order and mutations use their original world", AggregateActions),
     ];
@@ -89,6 +90,25 @@ internal static class RecoveryChecks
         Check(undo.Worlds.Order().SequenceEqual(new[] { A.WorldID, B.WorldID }) && m.RestoreSnapshot(undo.Id));
         Check(m.GetTrainRecords(A.WorldID).Select(x => x.Dead).SequenceEqual(new[] { true, false, true }));
         Check(m.GetTrainRecords(B.WorldID).Single().Dead);
+    }
+
+    private static void ClearDeadKeepsUnchecked()
+    {
+        using var f = new Fixture();
+        f.M.RecordTrain = true;
+        f.M.AddMob(Mob(10));
+        f.M.AddMob(Mob(20));
+        f.M.SetDead(f.M.GetTrainRecords(A.WorldID)[1], true);
+        f.World = B;
+        f.M.AddMob(Mob(20));
+        f.M.AddMob(Mob(11));
+        var living = f.M.GetTrainRecords(B.WorldID).ToArray();
+        living[0].SonarKilledUtc = DateTime.UtcNow.AddDays(-1);
+        Check(f.M.TrainRemoveDead() == 1);
+        Check(f.M.GetTrainRecords(B.WorldID).SequenceEqual(living));
+        Check(f.M.GetTrainRecords(A.WorldID).Single().MobID == 10);
+        var snapshotCount = f.M.Snapshots.List().Count;
+        Check(f.M.TrainRemoveDead() == 0 && f.M.Snapshots.List().Count == snapshotCount);
     }
 
     private static void ClearDeadFailure()

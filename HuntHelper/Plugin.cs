@@ -297,6 +297,7 @@ namespace HuntHelper
 
         private void ScanHuntTrain()
         {
+            if (!TrainManager.RecordTrain && !SRankManager.RecordTrain) return;
             var now = Environment.TickCount64;
             if (now < _nextTrainScan) return;
             _nextTrainScan = now + 250;
@@ -310,8 +311,8 @@ namespace HuntHelper
                 foreach (var obj in ObjectTable)
                     if (obj is IBattleNpc mob && HuntManager.IsHunt(mob.NameId))
                     {
-                        HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
-                        if(mob.CurrentHp>0 && HuntManager.GetSRankVersion(mob.NameId).HasValue)
+                        if (TrainManager.RecordTrain) HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
+                        if (SRankManager.RecordTrain && mob.CurrentHp > 0 && HuntManager.GetSRankVersion(mob.NameId).HasValue)
                             SRankManager.ObserveMob(mob,true,territory,ClientState.MapId,instance,name,scale);
                     }
                 _lastTrainScanError = null;

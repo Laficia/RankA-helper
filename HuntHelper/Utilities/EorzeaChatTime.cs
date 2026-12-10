@@ -11,7 +11,7 @@ internal static partial class EorzeaChatTime
     private const int MinutesPerEtDay = 24 * 60;
     private const long TicksPerEtDay = 70 * TimeSpan.TicksPerMinute;
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9_])ET[ \t]*:?[ \t]*(?<hour>[01]?[0-9]|2[0-3])[ \t]*:[ \t]*(?<minute>[0-5][0-9])(?![A-Za-z0-9_]|:[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])ET[\p{Zs}\t]*:?[\p{Zs}\t]*(?<hour>[01]?[0-9]|2[0-3])[\p{Zs}\t]*:[\p{Zs}\t]*(?<minute>[0-5][0-9])(?![A-Za-z0-9_]|:[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EtTimePattern();
 
     internal static IReadOnlyList<int> ParseMinutes(string text)
@@ -52,6 +52,7 @@ internal static partial class EorzeaChatTime
         {
             var local = TimeZoneInfo.ConvertTime(NextOccurrence(minutes, receivedAt), zone);
             string clock = local.ToString(local.Date == today ? "HH:mm" : "MM-dd HH:mm", CultureInfo.InvariantCulture);
+            if (times.Count == 1) return $"本地 {clock}";
             parts.Add(FormattableString.Invariant($"ET {minutes / 60:00}:{minutes % 60:00} → 本地 {clock}"));
         }
         return string.Join("，", parts);
