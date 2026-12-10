@@ -10,7 +10,7 @@ using Scope = (uint WorldId, string WorldName, uint Instance);
 
 namespace HuntHelper.Gui;
 
-// World timers are a batch directory. Only explicit selections and persisted stops fetch individual point maps.
+// World timers share a directory. Individual point maps share one paced queue.
 internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient client, Func<DateTimeOffset>? clock = null) : IDisposable
 {
     private readonly Func<DateTimeOffset> utcNow = clock ?? (() => DateTimeOffset.UtcNow);
@@ -19,7 +19,19 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
     private Dictionary<Scope, BearRiftWindow> windows = new();
     private DateTimeOffset nextDirectory, nextFetch, nextRouteCheck, nextDisplayChange;
     private Task<Action>? directory, fetch;
-    private Scope? manual;
+    private Scope? manual, fetching;
+    private sealed class Batch(IReadOnlyList<HuntTrainWorld> worlds)
+    {
+        internal readonly HashSet<(uint, string)> Worlds = worlds.Select(w => (w.WorldID, w.WorldName)).ToHashSet();
+        internal readonly List<Scope> Remaining = [];
+        internal readonly HashSet<Scope> Retried = [];
+        internal int Total, Failed;
+        internal bool Initialized;
+    }
+    private Batch? batch;
+    private bool directoryReady, preferRoute;
+    internal bool BatchRunning => batch != null;
+    internal string BatchProgress { get; private set; } = "";
     private CancellationTokenSource? session;
     internal IReadOnlyList<Scope> OpenScopes { get; private set; } = [];
     internal string DirectoryStatus { get; private set; } = "";
@@ -29,6 +41,8 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
     {
         Close();
         session = new();
+        directoryReady = false;
+        BatchProgress = "";
         nextDirectory = nextDisplayChange = DateTimeOffset.MinValue;
         DirectoryStatus = "正在读取熊站触发期…";
         Status = "";
@@ -40,13 +54,78 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         session?.Dispose();
         session = null;
         directory = fetch = null;
-        manual = null;
+        manual = fetching = null;
+        batch = null;
     }
 
     internal void RefreshDirectory()
     {
         nextDirectory = DateTimeOffset.MinValue;
         DirectoryStatus = "正在核对熊站触发期…";
+    }
+
+    internal void RequestBatch(IReadOnlyList<HuntTrainWorld> targetWorlds)
+    {
+        if (session == null || targetWorlds.Count == 0) return;
+        batch = new(targetWorlds);
+        preferRoute = false;
+        BatchProgress = "正在核对所选范围的触发期…";
+        if (!directoryReady && directory == null) RefreshDirectory();
+    }
+
+    internal void CancelBatch()
+    {
+        if (batch == null) return;
+        BatchProgress = batch.Initialized ? $"已停止 · 已处理 {batch.Total - batch.Remaining.Count}/{batch.Total} 个服线。" : "已停止获取。";
+        batch = null;
+    }
+
+    private void UpdateBatchProgress(Batch active)
+    {
+        int done = active.Total - active.Remaining.Count;
+        bool finished = active.Remaining.Count == 0;
+        BatchProgress = active.Total == 0 ? "所选范围当前没有已核实的开放服线。"
+            : $"{(finished ? "获取完成" : "正在获取")} · {done}/{active.Total} 个服线"
+              + (active.Failed > 0 ? $" · {active.Failed} 个未核实" : "");
+        if (finished) batch = null;
+    }
+
+    private void PrepareBatch(DateTimeOffset now)
+    {
+        if (batch is not {} active || !directoryReady) return;
+        bool changed = !active.Initialized;
+        if (!active.Initialized)
+        {
+            active.Remaining.AddRange(OpenScopes.Where(s => active.Worlds.Contains((s.WorldId, s.WorldName))));
+            active.Total = active.Remaining.Count;
+            active.Initialized = true;
+        }
+        // Count a fresh, verified empty map too. A changed cycle removes its cached map in LoadDirectory.
+        for (int i = active.Remaining.Count - 1; i >= 0; i--)
+        {
+            var scope = active.Remaining[i];
+            if (!OpenNow(scope, now)) active.Failed++;
+            else if (!points.ContainsKey(scope) || !RecentAttempt(scope, now)) continue;
+            active.Remaining.RemoveAt(i);
+            changed = true;
+        }
+        if (changed) UpdateBatchProgress(active);
+    }
+
+    private bool RecentAttempt(Scope scope, DateTimeOffset now) => lastAttempt.TryGetValue(scope, out var last)
+        && now >= last && now - last < TimeSpan.FromMinutes(2);
+
+    private void FinishBatchScope(Scope scope, bool success, bool throttled = false)
+    {
+        if (batch is not {} active || !active.Remaining.Contains(scope)) return;
+        if (throttled && active.Retried.Add(scope))
+        {
+            BatchProgress = $"熊站限流 · {active.Total - active.Remaining.Count}/{active.Total} 个服线，稍后自动继续。";
+            return;
+        }
+        active.Remaining.Remove(scope);
+        if (!success) active.Failed++;
+        UpdateBatchProgress(active);
     }
 
     internal void Request(Scope target)
@@ -68,7 +147,14 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         if (session == null || worlds.Count == 0) return;
         Complete(ref directory, message => DirectoryStatus = message);
         if (fetch?.IsCompleted == true && directory == null)
-            Complete(ref fetch, message => Status = message);
+        {
+            Complete(ref fetch, message =>
+            {
+                Status = message;
+                if (fetching is {} scope) FinishBatchScope(scope, false);
+            });
+            fetching = null;
+        }
 
         var now = utcNow();
         if (directory == null && now >= nextDirectory)
@@ -85,18 +171,27 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
                 w.OpensAt > now && w.OpensAt < w.CheckedAt.AddMinutes(2) ? w.OpensAt : w.CheckedAt.AddMinutes(2))
                 .DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
         }
-        if (directory != null || fetch != null || now < nextFetch) return;
+        if (directory != null || fetch != null) return;
+        // Initialize immediately even when a prior request still has a cooldown.
+        if (batch is { Initialized: false }) PrepareBatch(now);
+        if (now < nextFetch || now < client.NextMapRequest) return;
         var target = manual;
         manual = null;
+        Scope? batchTarget = null, routeTarget = null;
         if (target == null && now >= nextRouteCheck)
         {
             nextRouteCheck = now.AddSeconds(2);
-            target = store.WorldLinesNeedingPoints(TimeSpan.FromMinutes(2)).Where(p => OpenNow(p, now) &&
-                (!lastAttempt.TryGetValue(p, out var last) || now - last >= TimeSpan.FromMinutes(2)))
+            PrepareBatch(now);
+            batchTarget = batch?.Remaining.Where(s => !RecentAttempt(s, now)).Select(s => (Scope?)s).FirstOrDefault();
+            routeTarget = store.WorldLinesNeedingPoints(TimeSpan.FromMinutes(2)).Where(p => OpenNow(p, now) && !RecentAttempt(p, now))
                 .OrderBy(p => lastAttempt.GetValueOrDefault(p)).Select(p => (Scope?)p).FirstOrDefault();
+            // Give saved routes time to renew even during a long batch.
+            target = preferRoute ? routeTarget ?? batchTarget : batchTarget ?? routeTarget;
+            if (target != null) preferRoute = target == batchTarget;
         }
         if (target is not {} scope || !OpenNow(scope, now)) return;
         lastAttempt[scope] = now;
+        fetching = scope;
         nextFetch = now.AddSeconds(16);
         Status = $"正在核对 {Label(scope)} 的排点…";
         fetch = CheckPoints(scope, session.Token);
@@ -136,6 +231,7 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
                     store.RefreshVerifiedTimer(scope.WorldId, scope.WorldName, scope.Instance, timer);
                 }
                 windows = next;
+                directoryReady = true;
                 nextDisplayChange = DateTimeOffset.MinValue;
                 var fresh = next.Values.Where(w => w.IsFresh(now)).ToArray();
                 var known = fresh.Select(w => w.WorldName).Distinct().Count();
@@ -153,9 +249,15 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
             {
                 foreach (var scope in windows.Keys) InvalidatePoints(scope);
                 windows.Clear();
+                directoryReady = false;
                 nextDisplayChange = DateTimeOffset.MinValue;
                 nextDirectory = utcNow().AddMinutes(1);
                 DirectoryStatus = $"无法核实触发期：{ex.Message}";
+                if (batch != null)
+                {
+                    BatchProgress = DirectoryStatus;
+                    batch = null;
+                }
             };
         }
     }
@@ -171,16 +273,26 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
                 var now = utcNow();
                 if (!OpenNow(scope, now) || !timer.IsFresh(now) || !timer.IsOpen(now) ||
                     timer.CycleId != windows[scope].CycleId || timer.Maintenance != windows[scope].Maintenance)
-                { InvalidatePoints(scope); Status = $"{Label(scope)} 计时已变化，请重新核对。"; return; }
+                { InvalidatePoints(scope); Status = $"{Label(scope)} 计时已变化，请重新核对。"; FinishBatchScope(scope, false); return; }
                 var available = data.Points.Select(p => new HuntRiftStop(scope.WorldId, scope.WorldName, scope.Instance,
                     p.X, p.Y, now, timer.CycleId, timer.Maintenance)).ToArray();
                 // A directory reload can verify a newer timer while this unchanged-cycle map is in flight.
                 store.ApplyVerification(scope.WorldId, scope.WorldName, scope.Instance, windows[scope], available);
                 points[scope] = available;
+                lastAttempt[scope] = now;
+                FinishBatchScope(scope, true);
                 Status = $"{Label(scope)} · {available.Length} 个熊站候选点。";
             };
         }
-        catch (Exception ex) { return () => { InvalidatePoints(scope); Status = $"{Label(scope)} 排点未核实：{ex.Message}"; }; }
+        catch (Exception ex)
+        {
+            return () =>
+            {
+                InvalidatePoints(scope);
+                FinishBatchScope(scope, false, ex is BearMapThrottledException);
+                Status = $"{Label(scope)} 排点未核实：{ex.Message}";
+            };
+        }
     }
 
     private void InvalidatePoints(Scope scope)

@@ -52,7 +52,7 @@ public partial class HuntTrainUI : IDisposable
 
     private void ToggleRiftWindow()
     {
-        if (_isS) RiftWindow?.Toggle(DisplayWorldId, _trainManager.CurrentWorldId);
+        if (_isS) RiftWindow?.Toggle(_trainManager.CurrentWorldId);
     }
     private string _trainActionMessage = string.Empty;
     private TrainSnapshot? _pendingRestore;

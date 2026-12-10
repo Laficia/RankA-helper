@@ -1,6 +1,5 @@
 using Dalamud.Bindings.ImGui;
 using HuntHelper.Managers;
-using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 using System;
 using System.Collections.Generic;
@@ -16,122 +15,73 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
 {
     private readonly TrainToolWindow window = new("S", "狭缝点位", "HHSTrainRift", 33);
     private readonly RiftQueueQueries queries = new(store, client);
-    private IReadOnlyList<HuntTrainWorld> worlds = [];
+    private HuntFinderWorldCatalog catalog = HuntFinderWorldCatalog.Empty;
+    private string group = "";
+    private bool showBatchProgress;
+    private bool resetCandidateScroll;
     private IReadOnlyList<Scope>? lastScopes;
-    private IReadOnlyList<HuntTrainWorld> openWorlds = [];
-    private HuntTrainWorld? world;
-    private uint preferredId;
-    private uint instance;
+    private IReadOnlyList<Scope> visibleScopes = [];
+    private readonly List<HuntRiftStop> candidates = [];
     private HuntRiftStop? selected;
     private string status = "";
     private string? macroDraft;
 
-    internal void Toggle(uint displayedWorld, uint currentWorld)
+    internal void Toggle(uint currentWorld)
     {
         window.Toggle();
         if (!window.IsOpen) { queries.Close(); return; }
         queries.Open();
         var loaded = MapHelpers.GetImportableWorlds(currentWorld, out var chineseRegion);
-        worlds = chineseRegion ? loaded : [];
-        preferredId = worlds.Any(w => w.WorldID == displayedWorld) ? displayedWorld : currentWorld;
+        catalog = chineseRegion ? new(loaded, true) : HuntFinderWorldCatalog.Empty;
         lastScopes = null;
-        SelectWorld(null);
-        if (worlds.Count == 0)
-            status = MapHelpers.WorldCatalogError.Length > 0 ? MapHelpers.WorldCatalogError : "等待国服服务器名单。";
+        showBatchProgress = false;
+        status = catalog.Worlds.Count == 0
+            ? (MapHelpers.WorldCatalogError.Length > 0 ? MapHelpers.WorldCatalogError : "等待国服服务器名单。")
+            : "";
     }
 
     internal void Draw()
     {
         if (!window.IsOpen) return;
-        queries.Tick(worlds);
-        if (!ReferenceEquals(lastScopes, queries.OpenScopes))
-        {
-            lastScopes = queries.OpenScopes;
-            var openKeys = lastScopes.Select(s => (s.WorldId, s.WorldName)).ToHashSet();
-            openWorlds = worlds.Where(w => openKeys.Contains((w.WorldID, w.WorldName))).ToArray();
-            var next = openWorlds.FirstOrDefault(w => world != null && w.WorldID == world.WorldID && w.WorldName == world.WorldName) ??
-                       openWorlds.FirstOrDefault(w => w.WorldID == preferredId) ?? openWorlds.FirstOrDefault();
-            if (next != world || next != null && !lastScopes.Contains((next.WorldID, next.WorldName, instance)))
-                SelectWorld(next);
-        }
+        queries.Tick(catalog.Worlds);
         window.Draw(DrawContents);
         if (!window.IsOpen) queries.Close();
     }
 
     private void DrawContents()
     {
-        var buttonHeight = ImGui.GetFrameHeightWithSpacing();
-        if (ImGui.Button("刷新触发期")) queries.RefreshDirectory();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("范围");
         ImGui.SameLine();
-        ImGui.TextWrapped(queries.DirectoryStatus);
-        ImGui.BeginDisabled(openWorlds.Count == 0);
         ImGui.SetNextItemWidth(ImGui.GetFontSize() * 6);
-        if (ImGui.BeginCombo("##RiftWorld", world?.WorldName ?? "暂无开放服"))
+        if (ImGui.BeginCombo("##RiftGroup", group.Length == 0 ? "全区" : group))
         {
-            foreach (var choice in openWorlds)
-            {
-                if (ImGui.Selectable(choice.WorldName, choice.WorldID == world?.WorldID))
-                    SelectWorld(choice);
-            }
+            DrawGroupOption("", "全区");
+            foreach (var dataCenter in catalog.DataCenters)
+                DrawGroupOption(dataCenter, dataCenter);
             ImGui.EndCombo();
         }
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(ImGui.GetFontSize() * 5);
-        if (ImGui.BeginCombo("##RiftInstance", world == null ? "—" : LineLabel(instance)))
+        if (queries.BatchRunning)
         {
-            foreach (var scope in queries.OpenScopes)
-            {
-                if (world == null || scope.WorldId != world.WorldID || scope.WorldName != world.WorldName) continue;
-                var line = scope.Instance;
-                if (ImGui.Selectable(LineLabel(line), instance == line) && instance != line)
-                {
-                    instance = line;
-                    status = "";
-                }
-            }
-            ImGui.EndCombo();
-        }
-        ImGui.EndDisabled();
-        ImGui.SameLine();
-        ImGui.BeginDisabled(world == null);
-        if (ImGui.Button("从熊站获取") && world is { } target)
-        {
-            queries.Request((target.WorldID, target.WorldName, instance));
-            status = "";
-        }
-        ImGui.EndDisabled();
-        ImGui.Separator();
-
-        HuntRiftStop[] cached = world == null ? [] : queries.Candidates((world.WorldID, world.WorldName, instance));
-        ImGui.TextUnformatted("天外天垓 · 熊站候选");
-        if (world != null)
-        {
-            ImGui.SameLine();
-            ImGui.TextDisabled(queries.Summary((world.WorldID, world.WorldName, instance), DateTimeOffset.UtcNow));
-        }
-        if (cached is { Length: > 0 })
-        {
-            if (ImGui.BeginChild("RiftCandidates", new Vector2(0, buttonHeight * Math.Min(4, cached.Length) + ImGui.GetStyle().WindowPadding.Y * 2), true))
-            {
-                foreach (var point in cached)
-                {
-                    bool exists = store.Contains(point);
-                    ImGui.PushID(point.PointKey.ToString());
-                    ImGui.BeginDisabled(exists);
-                    if (ImGui.SmallButton(exists ? "已预存" : "预存") && store.IsEligible(point))
-                        Change(() => store.TryAdd(point), () => selected = point);
-                    ImGui.EndDisabled();
-                    ImGui.SameLine();
-                    ImGui.TextUnformatted($"({point.X:0.0}, {point.Y:0.0})");
-                    DrawPointButton(point, requireSaved: false);
-                    ImGui.PopID();
-                }
-            }
-            ImGui.EndChild();
+            if (ImGui.Button("停止获取")) queries.CancelBatch();
         }
         else
-            ImGui.TextDisabled("暂无已核实的触发期候选点。");
-
+        {
+            var targetWorlds = catalog.VisibleWorlds(group);
+            ImGui.BeginDisabled(targetWorlds.Count == 0);
+            if (ImGui.Button("获取点位"))
+            {
+                queries.RequestBatch(targetWorlds);
+                showBatchProgress = true;
+                status = "";
+            }
+            ImGui.EndDisabled();
+        }
+        if (showBatchProgress && queries.BatchProgress.Length != 0) ImGui.TextWrapped(queries.BatchProgress);
+        else if (queries.DirectoryStatus.Length != 0) ImGui.TextWrapped($"全区计时：{queries.DirectoryStatus}");
+        ImGui.Separator();
+        DrawCandidates();
         ImGui.Separator();
         var visible = store.Stops;
         ImGui.TextUnformatted($"可踩车序（{visible.Count}）");
@@ -182,9 +132,67 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
             ImGui.EndDisabled();
         }
         ImGui.PushTextWrapPos(0);
-        if (queries.Status.Length != 0) ImGui.TextUnformatted(queries.Status);
         if (status.Length != 0) ImGui.TextUnformatted(status);
         ImGui.PopTextWrapPos();
+    }
+
+    private void DrawGroupOption(string value, string label)
+    {
+        if (!ImGui.Selectable(label, group == value) || group == value) return;
+        queries.CancelBatch();
+        group = value;
+        showBatchProgress = false;
+        resetCandidateScroll = true;
+        lastScopes = null;
+        status = "";
+    }
+
+    private void DrawCandidates()
+    {
+        if (!ReferenceEquals(lastScopes, queries.OpenScopes))
+        {
+            lastScopes = queries.OpenScopes;
+            var targetWorlds = catalog.VisibleWorlds(group).Select(w => (w.WorldID, w.WorldName)).ToHashSet();
+            visibleScopes = lastScopes.Where(s => targetWorlds.Contains((s.WorldId, s.WorldName))).ToArray();
+        }
+        candidates.Clear();
+        foreach (var scope in visibleScopes)
+            candidates.AddRange(queries.Candidates(scope));
+        ImGui.TextUnformatted($"天外天垓 · 熊站候选（{candidates.Count}）");
+        if (candidates.Count == 0) return;
+
+        var rowHeight = ImGui.GetTextLineHeightWithSpacing();
+        var height = rowHeight * Math.Min(6, candidates.Count) + 2 * ImGui.GetStyle().WindowPadding.Y;
+        if (ImGui.BeginChild("RiftCandidates", new Vector2(0, height), true))
+        {
+            if (resetCandidateScroll)
+            {
+                ImGui.SetScrollY(0);
+                resetCandidateScroll = false;
+            }
+            var rowSize = new Vector2(1, ImGui.GetTextLineHeight());
+            foreach (var point in candidates)
+            {
+                if (!ImGui.IsRectVisible(rowSize))
+                {
+                    ImGui.Dummy(rowSize);
+                    continue;
+                }
+                bool exists = store.Contains(point);
+                ImGui.PushID(point.PointKey.ToString());
+                ImGui.BeginDisabled(exists);
+                if (ImGui.SmallButton(exists ? "已预存" : "预存") && store.IsEligible(point))
+                    Change(() => store.TryAdd(point), () => selected = point);
+                ImGui.EndDisabled();
+                ImGui.SameLine();
+                ImGui.TextUnformatted($"{point.WorldName} · {LineLabel(point.Instance)}   ({point.X:0.0}, {point.Y:0.0})");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip($"{queries.Summary(point.Scope, DateTimeOffset.UtcNow)} · {point.FetchedAt.ToLocalTime():HH:mm} 获取");
+                DrawPointButton(point, requireSaved: false);
+                ImGui.PopID();
+            }
+        }
+        ImGui.EndChild();
     }
 
     private static string LineLabel(uint line) => line == 0 ? "无分线" : $"{line} 线";
@@ -222,13 +230,6 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         {
             status = $"车序保存失败：{ex.Message}";
         }
-    }
-
-    private void SelectWorld(HuntTrainWorld? next)
-    {
-        instance = next == null ? 0 : queries.OpenScopes.First(s => s.WorldId == next.WorldID && s.WorldName == next.WorldName).Instance;
-        world = next;
-        status = "";
     }
 
     public void Dispose() => queries.Dispose();

@@ -29,6 +29,7 @@ internal static class Program
             .. MacroLibraryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. HuntRiftChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. BearRiftClientChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. RiftBatchChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MacroAliasChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),

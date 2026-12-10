@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 namespace HuntHelper.Managers;
 
 internal sealed record BearRiftPoint(int Id, float X, float Y);
+internal sealed class BearMapThrottledException(string message) : InvalidOperationException(message);
 
 /// <summary>Reads Bear's remaining Narrow-rift candidate points for one requested world and instance.</summary>
 internal sealed partial class BearNarrowRiftClient : IDisposable
@@ -23,6 +24,8 @@ internal sealed partial class BearNarrowRiftClient : IDisposable
     private readonly Dictionary<(string World, uint Instance), DateTimeOffset> lastSuccess = new();
     private DateTimeOffset nextRequest;
     private bool pending;
+
+    internal DateTimeOffset NextMapRequest { get { lock (gate) return nextRequest; } }
 
     internal BearNarrowRiftClient() : this(new HttpClientHandler { AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All }) { }
@@ -66,7 +69,7 @@ internal sealed partial class BearNarrowRiftClient : IDisposable
                 var until = RetryAt(response);
                 lock (gate)
                     if (until > nextRequest) nextRequest = until;
-                throw new InvalidOperationException("熊站限流或暂时不可用，请稍后重试。");
+                throw new BearMapThrottledException("熊站限流或暂时不可用，请稍后重试。");
             }
             if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
                 throw new InvalidOperationException("熊站未能提供所选服务器和分线的狭缝排点。");
