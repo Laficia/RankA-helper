@@ -57,6 +57,7 @@ namespace HuntHelper
         private HuntPointMacroManager PointMacros { get; init; }
         private HuntPointMacroUI PointMacroUI { get; init; }
         private SonarChatRecorder SonarRecorder { get; init; }
+        private EorzeaChatClock EorzeaClock { get; init; }
         private HuntAutomationManager Automation { get; init; }
         private HuntFinderUI HuntFinderUI { get; init; }
         private HuntFinderPreviewUI HuntFinderPreviewUI { get; } = new();
@@ -150,6 +151,7 @@ namespace HuntHelper
             SRankManager = new TrainManager(chatGui, gameGui, Path.Combine(pluginInterface.ConfigDirectory.FullName,"SRankTrain.json"),
                 playerState, mob => HuntManager.GetSRankVersion(mob.MobID).HasValue);
             SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration);
+            EorzeaClock = new EorzeaChatClock(chatGui);
 
             MapUi = new MapUI(this.Configuration, clientState, playerState, objectTable, HuntManager, MapDataManager, gameGui);
             var stopCompatibility = new VnavmeshStopCompatibility(commandManager);
@@ -249,6 +251,7 @@ namespace HuntHelper
 
             IpcSystem.Dispose();
             SonarRecorder.Dispose();
+            EorzeaClock.Dispose();
             PointMacros.Dispose();
             Automation.Dispose();
             StopCommandObserver.Dispose();

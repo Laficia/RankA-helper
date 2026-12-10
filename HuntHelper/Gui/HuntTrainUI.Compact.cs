@@ -117,7 +117,7 @@ public partial class HuntTrainUI
             return theme.Button(label, new Vector2(width, height));
         }
 
-        var world = _trainManager.SelectedWorldId;
+        var world = DisplayWorldId;
         if (!_isS && Button(new TrainTheme(TrainButtonTone.Accent), finder, finderMin, 88))
             NativeDispatch(new(NativeTrainAction.Finder, world));
         if (Button(neutral, "宏", macroMin, 54)) _openMacros?.Invoke();
@@ -139,7 +139,9 @@ public partial class HuntTrainUI
 
     private void DrawCompactRows(float scale)
     {
-        var visible = VisibleIndices; var mobs = visible.Select(i => _mobList[i]).ToList();
+        var records = _mobList;
+        var visible = VisibleIndices;
+        var mobs = visible.Select(i => records[i]).ToList();
         var missing = _settings.HuntTrainShowMissingRoster && _rosterSnapshot != null ? _rosterSnapshot.Missing : Array.Empty<HuntRosterSlot>();
         bool showStatus = _trainManager.ActionError != null || _trainActionMessage.Length > 0 || _automation.CrystalTravelStatus.Length > 0 || _trainManager.PersistenceError != null;
         float footerHeight = CompactTrainToolbar.Height(scale) + (showStatus ? 60 : 38) * scale;
@@ -153,14 +155,15 @@ public partial class HuntTrainUI
             ImGui.Dummy(new(0, Math.Max(0, ImGui.GetContentRegionAvail().Y - footerHeight)));
             return;
         }
-        _rowDrag.Begin($"compact/{_trainManager.SelectedWorldId}/{VersionLabel}", mobs);
+        _rowDrag.Begin($"compact/{DisplayWorldId}/{VersionLabel}", mobs);
         float columnWidth = _compactColumn.Width(_settings.CompactMonsterColumnWidth);
         bool showLocation = _settings.CompactShowLocationColumn;
         float? locationWidth = showLocation ? _compactLocationColumn.Width(_settings.CompactLocationColumnWidth) : null;
         int actionColumn = showLocation ? 4 : 2;
         ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 2) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 2) * scale);
-        if (!CompactTrainTable.Begin(height, columnWidth, locationWidth, scale, visible.Count + missing.Count))
+        var groupHeaders = AllWorldsSelected ? mobs.Select(m => m.WorldID).Distinct().Count() : 0;
+        if (!CompactTrainTable.Begin(height, columnWidth, locationWidth, scale, visible.Count + missing.Count + groupHeaders))
         {
             _rowDrag.Cancel();
             _compactColumn.Cancel();
@@ -204,10 +207,21 @@ public partial class HuntTrainUI
         bool changed = false;
         for (int row = 0; row < visible.Count; row++)
         {
-            var index = visible[row]; var mob = _mobList[index]; ImGui.PushID(index);
+            var index = visible[row]; var mob = mobs[row];
+            if (AllWorldsSelected && (row == 0 || mobs[row - 1].WorldID != mob.WorldID))
+            {
+                ImGui.TableNextRow();
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg));
+                ImGui.TableSetColumnIndex(0);
+                ImGui.TextUnformatted(mob.WorldName);
+            }
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight); ImGui.TableSetColumnIndex(0);
             var rowY = ImGui.GetCursorPosY();
             var rowTop = ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().CellPadding.Y;
+            var drawList = ImGui.GetWindowDrawList();
+            if (rowTop + rowHeight <= drawList.GetClipRectMin().Y || rowTop >= drawList.GetClipRectMax().Y)
+                continue;
+            ImGui.PushID(NativeKey(mob));
             ImGui.SetCursorPosY(rowY + Math.Max(0, (buttonSize.Y - ImGui.GetTextLineHeight()) / 2));
             ImGui.PushStyleColor(ImGuiCol.Text, mob.Dead ? mutedText : text);
             if (_rowDrag.Selectable(mob, mob.Name + " " + mob.Instance.GetInstanceGlyph(), _selectedIndex == index, rowTop, rowHeight))
@@ -219,8 +233,8 @@ public partial class HuntTrainUI
             {
                 if (ImGui.MenuItem("选择")) _selectedIndex = index;
                 if (ImGui.MenuItem("查看地图")) _trainManager.OpenMap(mob, true);
-                if (ImGui.MenuItem("上移", enabled: row > 0)) { ApplyTrainChange(() => _trainManager.SwapTrainMobs(index, visible[row - 1])); changed = true; }
-                if (ImGui.MenuItem("下移", enabled: row + 1 < visible.Count)) { ApplyTrainChange(() => _trainManager.SwapTrainMobs(index, visible[row + 1])); changed = true; }
+                if (ImGui.MenuItem("上移", enabled: row > 0 && mobs[row - 1].WorldID == mob.WorldID)) { ApplyTrainChange(() => _trainManager.SwapTrainMobs(mob, mobs[row - 1])); changed = true; }
+                if (ImGui.MenuItem("下移", enabled: row + 1 < mobs.Count && mobs[row + 1].WorldID == mob.WorldID)) { ApplyTrainChange(() => _trainManager.SwapTrainMobs(mob, mobs[row + 1])); changed = true; }
                 if (ImGui.MenuItem("删除记录")) { if (_navigation.IsMovingTo(mob)) _navigation.Stop(); ApplyTrainChange(() => _trainManager.TrainRemove(mob)); changed = true; }
                 ImGui.EndPopup();
             }
@@ -248,7 +262,7 @@ public partial class HuntTrainUI
             ImGui.TableSetColumnIndex(actionColumn + 1);
             ImGui.SetCursorPosY(rowY + Math.Max(0, (buttonSize.Y - ImGui.GetFrameHeight()) / 2));
             var dead = mob.Dead;
-            if (!changed && ImGui.Checkbox("##dead", ref dead)) { _trainManager.SetDead(index, dead); if (dead && index == _selectedIndex) SelectNext(); }
+            if (!changed && ImGui.Checkbox("##dead", ref dead)) { _trainManager.SetDead(mob, dead); if (dead && index == _selectedIndex) SelectNext(); }
             ImGui.PopID(); if (changed) break;
         }
         if (!changed) foreach (var slot in missing)
@@ -263,7 +277,7 @@ public partial class HuntTrainUI
                 ImGui.TextDisabled(slot.TerritoryId == 0 ? "地图待识别" : MapHelpers.GetMapName(slot.TerritoryId));
             }
         }
-        var reordered = _rowDrag.Finish(scale); ImGui.EndTable();
+        var reordered = _rowDrag.Finish(scale, static (source, target) => source.WorldID == target.WorldID); ImGui.EndTable();
         ImGui.PopStyleVar(2);
         if (CompactTrainTable.LocationToggleRequested(openColumns, showLocation))
         {
@@ -272,7 +286,7 @@ public partial class HuntTrainUI
             _config.Save();
         }
         if (changed) _rowDrag.Cancel();
-        else if (reordered != null) ApplyTrainChange(() => _trainManager.ReorderTrainMobs(mobs, reordered));
+        else if (reordered != null) ApplyTrainChange(() => _trainManager.ReorderTrainMobs(mobs, reordered, AllWorldsSelected));
     }
 
     private void DrawCompactToolbar(float scale)
@@ -284,20 +298,20 @@ public partial class HuntTrainUI
         if (reordered) _config.Save();
         if (clicked is not { } action) return;
         if (action == NativeTrainAction.Clear) ClearDisplayedRecords(VisibleMobs);
-        else NativeDispatch(new(action, _trainManager.SelectedWorldId));
+        else NativeDispatch(new(action, DisplayWorldId));
     }
 
     private bool DrawCompactToolIcon(NativeTrainAction action, Vector2 size)
     {
         var (icon, description) = action switch
         {
-            NativeTrainAction.ClearDead => (FontAwesomeIcon.History, "清理死亡\n移除当前标签中已标记死亡的记录。"),
+            NativeTrainAction.ClearDead => (FontAwesomeIcon.History, $"清理死亡\n清理所有服务器、所有版本中已标记死亡的 {_rankLabel} 怪记录，可撤销。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n查看操作前的备份，选择要恢复的记录。"),
             NativeTrainAction.ToggleHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n单击打开或关闭 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
-            NativeTrainAction.Clear => (FontAwesomeIcon.Skull, "清空当前标签\n清除当前服务器、当前标签的记录，可从备份撤销。"),
+            NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n清除全部服务器中当前版本标签的记录，可从备份撤销。" : "清空当前标签\n清除当前服务器、当前标签的记录，可从备份撤销。"),
             NativeTrainAction.Export => (FontAwesomeIcon.SignOutAlt, "导出\n选择要复制到剪贴板的车序范围。"),
             _ => (FontAwesomeIcon.SignInAlt, "导入\n从剪贴板读取狩猎车序代码。"),
         };

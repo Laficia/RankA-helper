@@ -17,12 +17,12 @@ public partial class HuntTrainUI
     private string? _nativePopup;
     private bool _focusTrainSettings;
     private List<HuntTrainMob>? _nativeClearRecords;
-    private uint _nativeClearWorld;
+    private uint? _nativeClearWorld;
     private string _nativeClearLabel = "";
     private string _nativeClearToken = "";
     private bool _nativeClearAll;
     private readonly HashSet<uint> _nativeVisitedWorlds = new();
-    private static string NativeKey(HuntTrainMob mob) => $"{mob.MobID}/{mob.Instance}";
+    private static string NativeKey(HuntTrainMob mob) => $"{mob.WorldID}/{mob.TerritoryID}/{mob.MapID}/{mob.MobID}/{mob.Instance}";
 
     internal NativeTrainSnapshot NativeSnapshot()
     {
@@ -32,11 +32,12 @@ public partial class HuntTrainUI
         _settings.HuntTrainWorldTabOrder ??= new();
         var worldOrder = _settings.HuntTrainWorldTabOrder;
         if (WorldTabOrder.Synchronize(worldOrder, worlds.Select(w => w.WorldID))) _config.Save();
-        var world = _trainManager.SelectedWorldId;
+        var world = DisplayWorldId;
         // Empty expansions never produce tabs in the native train. Optional placeholders
         // only fill missing hunts inside an expansion that already has real records.
         _versions.ShowEmptyRosters = false;
-        var groups = _versions.Groups(_mobList);
+        var records = _mobList;
+        var groups = _versions.Groups(records);
         var orderChanged = false;
         if (!_settings.NativeVersionOrderInitialized)
         {
@@ -52,25 +53,27 @@ public partial class HuntTrainUI
         if (!hadAll && versionOrder.Remove(uint.MaxValue)) { versionOrder.Insert(0, uint.MaxValue); orderChanged = true; }
         if (orderChanged) _config.Save();
         if (_nativeVisitedWorlds.Add(world)) _versions.Select(world, null);
-        var version = _versions.Selected(world, _mobList);
-        ClampSelection();
+        var version = _versions.Selected(world, records);
+        var visible = _versions.IndicesForVersion(version, records);
+        _selectedIndex = TrainVersionFilter.Clamp(_selectedIndex, visible);
         var nativeVisible = _huntTrainWindowVisible && NativePresentation;
-        var rows = (nativeVisible ? VisibleIndices : Enumerable.Empty<int>()).Select(index =>
+        var rows = (nativeVisible ? visible : Enumerable.Empty<int>()).Select(index =>
         {
-            var mob = _mobList[index];
+            var mob = records[index];
+            var mapName = MapHelpers.GetMapName(mob.TerritoryID);
             var reason = GetMoveProblem(mob);
             var teleportProblem = _automation.GetHuntTeleportProblem(mob);
-            return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, MapHelpers.GetMapName(mob.TerritoryID),
+            return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, mapName,
                 mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
-                reason, $"{mob.WorldName} · {MapHelpers.GetMapName(mob.TerritoryID)} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}\n单击查看地图，长按怪名 0.35 秒后上下拖动排序",
-                TeleportTooltip(mob, teleportProblem));
+                reason, $"{mob.WorldName} · {mapName} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}\n单击查看地图，长按怪名 0.35 秒后上下拖动排序",
+                TeleportTooltip(mob, teleportProblem), mob.WorldID, mob.WorldName);
         }).ToList();
-        if (rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
+        if (!AllWorldsSelected && rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
         {
-            var roster = _roster.Snapshot(world, version.Value, _mobList, territory => _instances.Instances(world, territory, _mobList));
+            var roster = _roster.Snapshot(world, version.Value, records, territory => _instances.Instances(world, territory, records));
             rows.AddRange(roster.Missing.Select(slot => new NativeTrainRow("", slot.TerritoryId, slot.Instance,
                 slot.TerritoryId == 0 ? "地图待识别" : MapHelpers.GetMapName(slot.TerritoryId), slot.Entry.Name,
-                true, false, false, false, false, "尚未发现", "该服务器、该分线尚无此怪记录")));
+                true, false, false, false, false, "尚未发现", "该服务器、该分线尚无此怪记录", WorldId: world)));
         }
         var status = new[] { _relayStatus?.Invoke(), _macros?.Status, _navigation.LastMessage, _automation.CrystalTravelStatus, _trainActionMessage, _trainManager.ActionError }
             .LastOrDefault(message => !string.IsNullOrWhiteSpace(message)) ?? "";
@@ -79,7 +82,7 @@ public partial class HuntTrainUI
             worldOrder.Select(id => worlds.First(w => w.WorldID == id)).Select(w => new NativeTrainTab(w.WorldID, $"{w.WorldName} ({w.Count})", w.WorldID == world)).ToArray(),
             versionOrder.Select(id => groups.First(g => VersionKey(g.Version) == id)).Select(g => new NativeTrainTab(VersionKey(g.Version), g.DisplayLabel, g.Version == version)).ToArray(), rows,
             _nativeClearRecords == null ? null : new NativeClearSnapshot(_nativeClearToken, _rankLabel, _nativeClearLabel,
-                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll));
+                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected);
     }
 
     internal void NativeDispatch(NativeTrainRequest request)
@@ -98,11 +101,13 @@ public partial class HuntTrainUI
             return;
         }
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
+        if (request.Action == NativeTrainAction.AllWorlds) { SelectAllWorlds(); return; }
         if (request.Action == NativeTrainAction.ToggleHuntMap) { _toggleHuntMap(); return; }
         // Discard stale row actions if the player changes tabs before a native click is processed.
-        if (request.World != _trainManager.SelectedWorldId) return;
+        if (request.World != DisplayWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);
         var mob = index >= 0 ? _mobList[index] : null;
+        if (mob != null && !VisibleIndices.Contains(index)) return;
         switch (request.Action)
         {
             case NativeTrainAction.Finder:
@@ -123,7 +128,7 @@ public partial class HuntTrainUI
                 _navigation.TryMoveToHunt(mob); break;
             case NativeTrainAction.Coordinates when mob != null: _selectedIndex = index; _macros?.Send(mob, _rankLabel); break;
             case NativeTrainAction.Dead when mob != null:
-                _trainManager.SetDead(index, request.Value); if (mob.Dead && index == _selectedIndex) SelectNext(); break;
+                _trainManager.SetDead(mob, request.Value); if (mob.Dead && index == _selectedIndex) SelectNext(); break;
             case NativeTrainAction.Import:
                 var code = ""; try { code = ImGui.GetClipboardText(); } catch { }
                 _trainManager.Import(code); _nativePanel = "导入";
@@ -134,9 +139,9 @@ public partial class HuntTrainUI
                 _nativePanel = "设置";
                 _focusTrainSettings = true;
                 break;
-            case NativeTrainAction.ClearDead: ApplyTrainChange(() => _trainManager.RemoveRecords(VisibleMobs.Where(m => m.Dead))); break;
+            case NativeTrainAction.ClearDead: ClearDeadAcrossWorlds(); break;
             case NativeTrainAction.Revive:
-                var count = _trainManager.RestoreRecords(VisibleMobs);
+                var count = _trainManager.RestoreRecords(VisibleMobs, AllWorldsSelected);
                 _trainActionMessage = _trainManager.ActionError ?? $"已恢复 {count} 条记录为存活"; break;
             case NativeTrainAction.Clear:
                 RequestNativeClear(); break;
@@ -155,7 +160,8 @@ public partial class HuntTrainUI
                 var rowPosition = indices.IndexOf(index);
                 if (rowPosition < 0) break;
                 var offset = rowPosition + (request.Action == NativeTrainAction.RowUp ? -1 : 1);
-                if (offset >= 0 && offset < indices.Count) ApplyTrainChange(() => _trainManager.SwapTrainMobs(index, indices[offset]));
+                if (offset >= 0 && offset < indices.Count && _mobList[indices[offset]].WorldID == mob.WorldID)
+                    ApplyTrainChange(() => _trainManager.SwapTrainMobs(mob, _mobList[indices[offset]]));
                 break;
             case NativeTrainAction.RemoveRow when mob != null:
                 if (!VisibleMobs.Contains(mob)) break;
@@ -185,11 +191,12 @@ public partial class HuntTrainUI
                 var currentVersion = _versions.Selected(request.World, _mobList);
                 if (request.VersionTab != (currentVersion.HasValue ? (uint)currentVersion.Value : uint.MaxValue)) break;
                 var target = _mobList.FirstOrDefault(m => NativeKey(m) == request.Target);
-                if (target == null || target == mob || !VisibleMobs.Contains(mob) || !VisibleMobs.Contains(target)) break;
-                var visible = VisibleMobs;
+                if (target == null || target == mob || target.WorldID != mob.WorldID) break;
+                var visible = VisibleMobs.Where(row => row.WorldID == mob.WorldID).ToList();
+                if (!visible.Contains(target)) break;
                 var reordered = visible.ToList(); reordered.Remove(mob);
                 reordered.Insert(reordered.IndexOf(target) + (request.Value ? 1 : 0), mob);
-                ApplyTrainChange(() => _trainManager.ReorderTrainMobs(visible, reordered)); break;
+                ApplyTrainChange(() => _trainManager.ReorderTrainMobs(visible, reordered, AllWorldsSelected)); break;
             case NativeTrainAction.ReorderWorld:
             case NativeTrainAction.ReorderVersion:
                 if (uint.TryParse(request.Key, out var sourceId) && uint.TryParse(request.Target, out var targetId))
@@ -203,11 +210,13 @@ public partial class HuntTrainUI
 
     private void RequestNativeClear(bool allWorlds = false)
     {
-        _nativeClearWorld = _trainManager.SelectedWorldId;
+        _nativeClearWorld = AllWorldsSelected || allWorlds ? null : DisplayWorldId;
         _nativeClearAll = allWorlds;
         _nativeClearToken = Guid.NewGuid().ToString("N");
         _nativeClearRecords = allWorlds ? _trainManager.GetAllTrainRecords() : VisibleMobs.ToList();
-        var server = _trainManager.GetWorlds().FirstOrDefault(w => w.WorldID == _nativeClearWorld)?.WorldName ?? "当前服务器";
+        var server = _nativeClearWorld.HasValue
+            ? _trainManager.GetWorlds().FirstOrDefault(w => w.WorldID == _nativeClearWorld)?.WorldName ?? "当前服务器"
+            : "全部服务器";
         _nativeClearLabel = allWorlds ? $"全部服务器 / 全部版本（{_rankLabel}怪）" : $"{server} / {VersionLabel}";
     }
 
@@ -225,10 +234,10 @@ public partial class HuntTrainUI
         var previousWorld = _trainManager.SelectedWorldId;
         try
         {
-            if (_nativeClearAll) _trainManager.RemoveRecordsAcrossWorlds(captured);
+            if (!_nativeClearWorld.HasValue) _trainManager.RemoveRecordsAcrossWorlds(captured);
             else
             {
-                _trainManager.SelectWorld(_nativeClearWorld);
+                _trainManager.SelectWorld(_nativeClearWorld.Value);
                 _trainManager.RemoveRecords(captured, pauseRecording: true);
             }
         }

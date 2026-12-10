@@ -34,6 +34,9 @@ internal static class RecoveryChecks
         ("clear-all keeps records added after confirmation opened and ignores foreign rows", ClearAllCaptured),
         ("clear-all save failure preserves all servers and recording state", ClearAllFailure),
         ("clear-all in A storage cannot erase independent S records", ClearAllRankIsolation),
+        ("all-world cleanup removes only dead records across expansions and can be undone once", ClearDeadUndo),
+        ("all-world cleanup preserves recording and every record when the backup or save fails", ClearDeadFailure),
+        ("aggregate rows honor world-tab order and mutations use their original world", AggregateActions),
     ];
     private static readonly DateTime Seen = new(2026,10,24,10,0,0,DateTimeKind.Utc);
     private static readonly HuntTrainWorld A=new(101,"A服","",0), B=new(102,"B服","",0);
@@ -64,6 +67,74 @@ internal static class RecoveryChecks
         Check(f.M.GetTrainRecords(102).Single().MobID==7 && ReferenceEquals(f.M.HuntTrain[4],rows[0]));
         var snapshot=f.M.Snapshots.List().Single();Check(snapshot.Operation=="拖拽调整车序");
         Check(f.M.RestoreSnapshot(snapshot.Id) && f.M.HuntTrain.Select(m=>m.MobID).SequenceEqual(new uint[]{1,90,2,91,3}));
+    }
+
+    private static void ClearDeadUndo()
+    {
+        using var f = new Fixture();
+        using var s = new TrainManager(new Host(), new Host(), Path.Combine(f.Dir.Path, "SRankTrain.json"), () => A);
+        var m = f.M;
+        m.AddMob(Mob(1)); m.AddMob(Mob(2)); m.AddMob(Mob(3));
+        m.SelectWorld(A.WorldID); m.SetDead(0, true); m.SetDead(2, true);
+        f.World = B;
+        m.AddMob(Mob(1)); m.SetDead(m.GetTrainRecords(B.WorldID).Single(), true);
+        s.AddMob(Mob(4)); s.SetDead(0, true);
+        m.RecordTrain = true;
+        var snapshots = m.Snapshots.List().Count;
+        Check(m.TrainRemoveDead() == 3 && m.RecordTrain);
+        Check(m.GetWorlds().Single().WorldID == A.WorldID && m.GetTrainRecords(A.WorldID).Single().MobID == 2);
+        Check(m.TrainRemoveDead() == 0 && m.Snapshots.List().Count == snapshots + 1);
+        Check(s.HuntTrain.Single().Dead);
+        var undo = m.Snapshots.List().Single(x => x.Operation == "清理死亡");
+        Check(undo.Worlds.Order().SequenceEqual(new[] { A.WorldID, B.WorldID }) && m.RestoreSnapshot(undo.Id));
+        Check(m.GetTrainRecords(A.WorldID).Select(x => x.Dead).SequenceEqual(new[] { true, false, true }));
+        Check(m.GetTrainRecords(B.WorldID).Single().Dead);
+    }
+
+    private static void ClearDeadFailure()
+    {
+        using var f = new Fixture();
+        f.M.AddMob(Mob(1)); f.M.SetDead(0, true);
+        f.World = B; f.M.AddMob(Mob(2)); f.M.SetDead(0, true);
+        f.M.RecordTrain = true;
+        using (var locked = File.Open(f.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Check(f.M.TrainRemoveDead() == 0 && f.M.ActionError != null && f.M.RecordTrain);
+            Check(f.M.GetAllTrainRecords().Count(x => x.Dead) == 2);
+        }
+
+        using var blocked = new Fixture();
+        var dead = Mob(3); dead.Dead = true;
+        blocked.M.AddMob(dead);
+        File.WriteAllText(Path.Combine(blocked.Dir.Path, "Backups"), "阻止备份目录创建");
+        blocked.M.RecordTrain = true;
+        Check(blocked.M.TrainRemoveDead() == 0 && blocked.M.ActionError != null && blocked.M.RecordTrain);
+        Check(blocked.M.HuntTrain.Single().Dead);
+    }
+
+    private static void AggregateActions()
+    {
+        using var f = new Fixture();
+        var m = f.M;
+        m.AddMob(Mob(1)); m.AddMob(Mob(2));
+        f.World = B; m.AddMob(Mob(1)); m.AddMob(Mob(3));
+        m.SelectWorld(A.WorldID);
+        var order = new[] { B.WorldID, A.WorldID };
+        var rows = m.GetAllTrainRecords(order);
+        Check(rows.Select(x => x.MobID).SequenceEqual(new uint[] { 1, 3, 1, 2 }));
+        Check(rows[0] == m.GetTrainRecords(B.WorldID)[0] && rows[2] == m.HuntTrain[0]);
+        m.SetDead(rows[0], true);
+        Check(rows[0].Dead && !rows[2].Dead && m.SelectedWorldId == A.WorldID);
+        var rev = m.RecordsRevision;
+        m.SwapTrainMobs(rows[0], rows[2]);
+        Check(m.RecordsRevision == rev);
+        Check(!m.ReorderTrainMobs(rows, new[] { rows[0], rows[2], rows[1], rows[3] }, allWorlds: true));
+        Check(m.ReorderTrainMobs(rows, new[] { rows[1], rows[0], rows[2], rows[3] }, allWorlds: true));
+        Check(m.RecordsRevision != rev && m.GetTrainRecords(B.WorldID)[1] == rows[0]);
+        Check(m.RestoreRecords(new[] { rows[0] }, true) == 1 && !rows[0].Dead);
+        m.TrainRemove(rows[0]);
+        Check(m.GetTrainRecords(B.WorldID).Single() == rows[1] && m.HuntTrain[0] == rows[2]);
+        Check(m.GetAllTrainRecords(order.Reverse()).SequenceEqual(new[] { rows[2], rows[3], rows[1] }));
     }
     private static void InvalidReorder()
     {

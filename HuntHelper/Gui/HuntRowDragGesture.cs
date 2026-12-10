@@ -48,7 +48,7 @@ internal sealed class HuntRowDragGesture<T> where T : class
         return clicked && !Dragging && !_cancelled && (_pressed == null || !_moved);
     }
 
-    public List<T>? Finish(float scale)
+    public List<T>? Finish(float scale, System.Func<T, T, bool>? canDropOn = null)
     {
         // Hit testing and draw commands must use the name column's clip rectangle,
         // rather than the last action/death column rendered by the caller.
@@ -64,7 +64,7 @@ internal sealed class HuntRowDragGesture<T> where T : class
             var mouse = ImGui.GetMousePos();
             foreach (var target in _bounds)
             {
-                if (!_moved || ReferenceEquals(source, target.Row) || mouse.Y < clipMin.Y || mouse.Y >= clipMax.Y ||
+                if (!_moved || ReferenceEquals(source, target.Row) || canDropOn?.Invoke(source, target.Row) == false || mouse.Y < clipMin.Y || mouse.Y >= clipMax.Y ||
                     !ImGui.IsMouseHoveringRect(target.Min, new(right, target.Max.Y), false)) continue;
                 var after = mouse.Y >= (target.Min.Y + target.Max.Y) / 2;
                 var cue = TrainTheme.DragColor(.65f);

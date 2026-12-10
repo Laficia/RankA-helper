@@ -30,6 +30,7 @@ internal static class Program
             .. MacroAliasChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. EorzeaChatTimeChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointAndImportChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. WorldCatalogChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MultiWorldPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -158,7 +159,7 @@ internal static class Program
         var untouchedA = JsonConvert.SerializeObject(f.Manager.HuntTrain);
         f.Rows(102); f.Manager.TrainMarkAsDead(1); f.Manager.SwapTrainMobs(0, 1);
         Sequence(new uint[] { 4, 3 }, f.Manager.HuntTrain.Select(m => m.MobID));
-        f.Manager.TrainRemoveDead();
+        f.Manager.RemoveRecords(f.Manager.HuntTrain.Where(m => m.Dead));
         Equal(3u, f.Manager.HuntTrain.Single().MobID);
         f.Manager.SetDead(0, true); f.Manager.TrainUnkillAll();
         True(!f.Manager.HuntTrain[0].Dead);

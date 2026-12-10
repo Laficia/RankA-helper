@@ -36,7 +36,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
     private ResNode? body;
     private ScrollingNode<ResNode>? scroll;
     private TextNode? worldLabel, nearbyPlayers, footer, emptyTitle, emptyHint;
-    private TextButtonNode? finder, huntMap, recording, macros, more, legacy;
+    private TextButtonNode? finder, huntMap, recording, macros, more, legacy, allWorlds;
     private TextureButtonNode? resize;
     private bool showTools, setup, dragDone;
     private readonly NativePressGesture press = new();
@@ -93,6 +93,8 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         worldLabel = Label(body, "");
         nearbyPlayers = Label(body, snapshot?.NearbyPlayersText ?? "");
         nearbyPlayers.AlignmentType = AlignmentType.Right;
+        allWorlds = Button(body, "全部", () => Send(NativeTrainAction.AllWorlds));
+        allWorlds.TextTooltip = "按服务器标签顺序查看全部已录入的怪物";
         foreach (var (label, action) in new[] {
             ("导入", NativeTrainAction.Import), ("导出", NativeTrainAction.Export),
             ("备份撤销", NativeTrainAction.Backups), ("设置", NativeTrainAction.Settings),
@@ -100,7 +102,11 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             ("清空标签", NativeTrainAction.Clear), ("清除全部", NativeTrainAction.ClearAll),
             (snapshot?.Rank == "S" ? "A怪记录" : "S怪记录", NativeTrainAction.OtherRank),
             ("原版窗口", NativeTrainAction.Legacy) })
-            tools.Add(Button(body, label, () => Send(action)));
+        {
+            var button = Button(body, label, () => Send(action));
+            if (action == NativeTrainAction.ClearDead) button.TextTooltip = "清理本车所有服务器中已标记死亡的记录";
+            tools.Add(button);
+        }
         scroll = new ScrollingNode<ResNode> { AutoHideScrollBar = true, ScrollSpeed = 34 };
         scroll.AttachNode(body);
         var sRank = snapshot?.Rank == "S";
@@ -252,23 +258,28 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             y += 34;
         }
         const float countWidth = 112;
-        Place(worldLabel!, 2, y, width - countWidth - 8, 24); worldLabel!.String = $"当前区服：{snapshot.CurrentWorld}";
-        Place(nearbyPlayers!, width - countWidth, y, countWidth, 24);
+        const float allWidth = 58;
+        Place(worldLabel!, 2, y, width - countWidth - allWidth - 12, 24); worldLabel!.String = $"当前区服：{snapshot.CurrentWorld}";
+        Place(nearbyPlayers!, width - allWidth - countWidth - 6, y, countWidth, 24);
+        Place(allWorlds!, width - allWidth, y, allWidth);
+        allWorlds!.IsChecked = snapshot.AllWorlds;
+        allWorlds.LabelNode.TextColor = snapshot.AllWorlds ? Accent(true) : ColorHelper.GetColor(50);
         y = Tabs(worldButtons, snapshot.Worlds, y + 32, width, true);
         y = Tabs(versionButtons, snapshot.Versions, y + 2, width, false) + 4;
         var height = MathF.Max(60, Size.Y - ContentStartPosition.Y - y - 52);
         scroll.Position = new(0, y); scroll.Size = new(width, height);
         var listWidth = width - 16;
         var content = scroll.ContentNode;
-        IReadOnlyList<NativeTrainGroup> grouped = snapshot.GroupByMap ? snapshot.Groups
-            : new[] { new NativeTrainGroup(0, 0, "", snapshot.Rows) };
+        var grouped = snapshot.DisplayGroups;
         int used = 0; float rowY = 0;
         foreach (var group in grouped)
         {
-            var key = $"{snapshot.World}/{group.Territory}/{group.Instance}/{(group.Rows.Count > 0 ? group.Rows[0].Key : "")}";
             Item item;
-            if (snapshot.GroupByMap)
+            if (snapshot.GroupByMap || snapshot.AllWorlds)
             {
+                var key = snapshot.GroupByMap
+                    ? $"{snapshot.World}/{group.Territory}/{group.Instance}/{group.Rows[0].Key}"
+                    : $"server/{group.Rows[0].WorldId}";
                 item = used < items.Count ? items[used] : CreateItem(); used++;
                 item.Hide(); item.Header = true; item.GroupKey = key;
                 Place(item.Name, 0, rowY, listWidth, 28);
@@ -277,7 +288,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
                 item.Name.Paint(Accent(), Accent());
                 item.Name.IsEnabled = true;
                 item.Name.IsChecked = false;
-                item.Name.TextTooltip = "点击折叠或展开此地图";
+                item.Name.TextTooltip = snapshot.GroupByMap ? "点击折叠或展开此地图" : "点击折叠或展开此服务器";
                 rowY += 34;
                 if (collapsed.Contains(key)) continue;
             }
@@ -432,7 +443,8 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         if (dropCue != null) dropCue.IsVisible = false;
         if (dragKind == "row" && scroll != null && !NativeDragGeometry.Contains(mouse, scroll.ScreenPosition, scroll.Size, nativeScale)) return;
         IEnumerable<(NodeBase Node, string Key)> targets = dragKind == "row"
-            ? items.Where(i => !i.Header && i.Row is { Missing: false } && i.Name.IsVisible).Select(i => ((NodeBase)i.Name, i.Row!.Key))
+            ? items.Where(i => !i.Header && i.Row is { Missing: false } row && row.WorldId == pressedRow?.Row?.WorldId &&
+                i.Name.IsVisible).Select(i => ((NodeBase)i.Name, i.Row!.Key))
             : (dragKind == "world" ? worldButtons : versionButtons).Where(n => n.IsVisible).Select(n => ((NodeBase)n, tabKeys[n]));
         foreach (var (node, key) in targets)
         {

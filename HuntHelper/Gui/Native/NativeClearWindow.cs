@@ -45,7 +45,7 @@ internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, F
         { labels[i].Position = start + new Vector2(2, i * 26); labels[i].Size = new(Size.X - start.X * 2 - 4, 24); }
         scope!.String = "清理范围：" + snapshot.Scope; scope.TextTooltip = scope.String;
         count!.String = $"共 {snapshot.Count} 条{snapshot.Rank}怪记录，涉及 {snapshot.WorldCount} 个服务器。";
-        boundary!.String = snapshot.AllWorlds ? "清除当前模块的全部服线；A/S 记录分开。" : "仅清空当前标签，其他服务器和版本保留。";
+        boundary!.String = snapshot.AllWorlds ? "清除当前模块的全部服线；A/S 记录分开。" : "仅清除上方范围内列出的记录。";
         recovery!.String = "删除前自动备份，可在「备份撤销」中恢复。";
         accept.String = snapshot.AllWorlds ? "确认清除全部" : "确认清空";
         accept.IsEnabled = snapshot.Count > 0;

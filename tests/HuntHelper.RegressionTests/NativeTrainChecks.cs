@@ -6,6 +6,7 @@ internal static class NativeTrainChecks
     internal static readonly (string Name, Action Run)[] Tests = [
         ("native map groups preserve player map and monster order", GroupOrder),
         ("native map groups never merge separate instances", InstanceIsolation),
+        ("both native aggregate layouts preserve server and train order with duplicate hunts", AllServers),
         ("native placeholders remain distinguishable from real dead records", Placeholders),
         ("native drag targets use screen origin and active window scale", ScreenDrag),
         ("native horizontal and vertical insertions use scaled target centers", DragDirection),
@@ -86,6 +87,23 @@ internal static class NativeTrainChecks
         var groups = Snapshot(Row("1", 7, 1), Row("2", 7, 2), Row("3", 7, 1)).Groups;
         Require(groups.Select(g => g.Instance).SequenceEqual(new uint[] { 1, 2, 1 }) && groups.All(g => g.Rows.Count == 1));
         Require(groups[0].Title.EndsWith("1 线") && groups[1].Title.EndsWith("2 线"));
+    }
+    private static void AllServers()
+    {
+        var b = Row("202/7/777/1", 7, 1) with { WorldId = 202, WorldName = "乙服" };
+        var a = b with { Key = "101/7/777/1", WorldId = 101, WorldName = "甲服" };
+        var next = a with { Key = "101/7/888/1", Dead = true };
+        foreach (var rank in new[] { "A", "S" })
+        {
+            var combined = Snapshot(b, a, next) with { Rank = rank, World = uint.MaxValue, AllWorlds = true };
+            var compact = combined.DisplayGroups;
+            Require(compact.Select(g => g.Title).SequenceEqual(new[] { "乙服", "甲服" }));
+            Require(compact.SelectMany(g => g.Rows).SequenceEqual(combined.Rows));
+            var grouped = (combined with { GroupByMap = true }).DisplayGroups;
+            Require(grouped.Count == 2 && grouped[0].Title == "乙服 · 地图7 · 1 线" && grouped[1].Title == "甲服 · 地图7 · 1 线");
+            Require(grouped[0].Rows.SequenceEqual(new[] { b }) && grouped[1].Rows.SequenceEqual(new[] { a, next }));
+            Require(NativeTrainMenus.Row(combined.World, a.Key).All(choice => choice.Request.Key == a.Key && choice.Request.World == combined.World));
+        }
     }
     private static void Placeholders()
     {

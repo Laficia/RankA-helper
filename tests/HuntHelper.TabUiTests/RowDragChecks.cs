@@ -4,7 +4,7 @@ using HuntHelper.Gui;
 
 internal static class RowDragChecks
 {
-    private sealed record Row(string Name);
+    private sealed record Row(string Name, uint World = 101);
     private static readonly HuntRowDragGesture<Row> Gesture = new();
     private static List<Row> _rows = new() { new("Alpha"), new("Beta"), new("Gamma") };
     private static readonly Dictionary<string,(Vector2 Min,Vector2 Max)> Bounds = new();
@@ -27,7 +27,7 @@ internal static class RowDragChecks
                 Bounds[row.Name]=(ImGui.GetItemRectMin(),ImGui.GetItemRectMax());
                 ImGui.TableNextColumn();ImGui.Button("Move##"+row.Name);
             }
-            var result=Gesture.Finish(1);
+            var result=Gesture.Finish(1, static (source, target) => source.World == target.World);
             _scroll=ImGui.GetScrollY();
             if(result!=null){_rows=result;_commits++;}
             ImGui.EndTable();
@@ -60,6 +60,9 @@ internal static class RowDragChecks
         Start("Alpha");_scope="102/6A";Frame();Drop("Gamma",true);Check(_commits==2 && _clicks==1);
         Start("Alpha");_rows.Add(new("Delta"));Frame();Drop("Gamma",true);Check(_commits==2 && _clicks==1);
         Console.WriteLine("PASS Server/version switches and scan mutations cancel stale row drags");
+        _scope="all"; _rows = [new("Alpha"), new("Beta", 102)]; Frame(); Frame();
+        Start("Alpha"); Drop("Beta", true); Expect("Alpha", "Beta"); Check(_commits == 2);
+        Console.WriteLine("PASS Aggregate row drag cannot move a hunt into another server group");
         _rows=Enumerable.Range(0,60).Select(i=>new Row($"Row{i:00}")).ToList();Frame();Frame();
         Start("Row00");Point(new(Center("Row00").X,218));
         for(var i=0;i<90;i++)Frame();Check(_scroll>100 && _commits==2);

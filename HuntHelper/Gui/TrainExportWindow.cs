@@ -29,7 +29,7 @@ internal sealed class TrainExportWindow(string rank)
         _open = _focus = true;
     }
 
-    internal void Draw(string version, Func<TrainExportScope, string?> createCode, Func<string, bool> copyCode)
+    internal void Draw(string version, Func<TrainExportScope, string?> createCode, Func<string, bool> copyCode, bool singleServerSelected = true)
     {
         var viewport = ImGui.GetMainViewport();
         var style = ImGui.GetStyle();
@@ -73,7 +73,9 @@ internal sealed class TrainExportWindow(string rank)
         if (ImGui.Begin(_title, ref _open, flags))
         {
             DrawScope($"当前标签（{version}）###ExportVersion", TrainExportScope.Version);
-            DrawScope("当前服务器###ExportServer", TrainExportScope.Server);
+            ImGui.BeginDisabled(!singleServerSelected);
+            DrawScope(singleServerSelected ? "当前服务器###ExportServer" : "请先选择服务器标签###ExportServer", TrainExportScope.Server);
+            ImGui.EndDisabled();
             DrawScope("全部服务器###ExportAllServers", TrainExportScope.AllServers);
             if (_status.Length > 0)
             {
