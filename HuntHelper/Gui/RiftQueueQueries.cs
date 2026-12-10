@@ -25,8 +25,19 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         internal readonly HashSet<(uint, string)> Worlds = worlds.Select(w => (w.WorldID, w.WorldName)).ToHashSet();
         internal readonly List<Scope> Remaining = [];
         internal readonly HashSet<Scope> Retried = [];
-        internal int Total, Failed, SaveFailed;
+        internal int Cooling, MissingTimer, Failed, SaveFailed;
         internal bool Initialized;
+
+        // A world is finished only after all of its open instances have been processed.
+        internal string Progress(string state)
+        {
+            int pendingWorlds = Remaining.Select(s => (s.WorldId, s.WorldName)).Distinct().Count();
+            return $"{state} · {Worlds.Count - pendingWorlds}/{Worlds.Count} 服"
+                + (Cooling > 0 ? $" · 冷却跳过 {Cooling} 服" : "")
+                + (MissingTimer > 0 ? $" · 缺计时 {MissingTimer} 服" : "")
+                + (Failed > 0 ? $" · {Failed} 个服线未核实" : "")
+                + (SaveFailed > 0 ? $" · {SaveFailed} 个服线保存失败，可重新获取" : "");
+        }
     }
     private Batch? batch;
     private bool directoryReady, preferRoute;
@@ -69,25 +80,21 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         if (session == null || targetWorlds.Count == 0) return;
         batch = new(targetWorlds);
         preferRoute = false;
-        BatchProgress = "正在核对所选范围的触发期…";
+        BatchProgress = $"正在核对触发期 · 0/{batch.Worlds.Count} 服";
         if (!directoryReady && directory == null) RefreshDirectory();
     }
 
     internal void CancelBatch()
     {
         if (batch == null) return;
-        BatchProgress = batch.Initialized ? $"已停止 · 已处理 {batch.Total - batch.Remaining.Count}/{batch.Total} 个服线。" : "已停止获取。";
+        BatchProgress = batch.Initialized ? batch.Progress("已停止") : $"已停止 · 0/{batch.Worlds.Count} 服";
         batch = null;
     }
 
     private void UpdateBatchProgress(Batch active)
     {
-        int done = active.Total - active.Remaining.Count;
         bool finished = active.Remaining.Count == 0;
-        BatchProgress = active.Total == 0 ? "所选范围当前没有已核实的开放服线。"
-            : $"{(finished ? "获取完成" : "正在获取")} · {done}/{active.Total} 个服线"
-              + (active.Failed > 0 ? $" · {active.Failed} 个未核实" : "")
-              + (active.SaveFailed > 0 ? $" · {active.SaveFailed} 个保存失败，可重新获取" : "");
+        BatchProgress = active.Progress(finished ? "获取完成" : "正在获取");
         if (finished) batch = null;
     }
 
@@ -98,7 +105,11 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         if (!active.Initialized)
         {
             active.Remaining.AddRange(OpenScopes.Where(s => active.Worlds.Contains((s.WorldId, s.WorldName))));
-            active.Total = active.Remaining.Count;
+            var known = windows.Where(row => row.Value.IsFresh(now)).Select(row => (row.Key.WorldId, row.Key.WorldName))
+                .Where(active.Worlds.Contains).ToHashSet();
+            int openWorlds = active.Remaining.Select(s => (s.WorldId, s.WorldName)).Distinct().Count();
+            active.Cooling = known.Count - openWorlds;
+            active.MissingTimer = active.Worlds.Count - known.Count;
             active.Initialized = true;
         }
         // Count a fresh, verified empty map too. A changed cycle removes its cached map in LoadDirectory.
@@ -106,6 +117,7 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         {
             var scope = active.Remaining[i];
             if (!OpenNow(scope, now)) active.Failed++;
+            else if (fetch != null && fetching == scope) { i++; continue; }
             else if (points.TryGetValue(scope, out var cached) && RecentAttempt(scope, now))
             {
                 try
@@ -133,7 +145,7 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
         if (batch is not {} active || !active.Remaining.Contains(scope)) return;
         if (throttled && active.Retried.Add(scope))
         {
-            BatchProgress = $"熊站限流 · {active.Total - active.Remaining.Count}/{active.Total} 个服线，稍后自动继续。";
+            BatchProgress = active.Progress("熊站限流，稍后继续");
             return;
         }
         active.Remaining.Remove(scope);
@@ -185,9 +197,10 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
                 w.OpensAt > now && w.OpensAt < w.CheckedAt.AddMinutes(2) ? w.OpensAt : w.CheckedAt.AddMinutes(2))
                 .DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
         }
-        if (directory != null || fetch != null) return;
-        // Initialize immediately even when a prior request still has a cooldown.
+        if (directory != null) return;
+        // Count skips immediately, even if a previous point request is still in flight.
         if (batch is { Initialized: false }) PrepareBatch(now);
+        if (fetch != null) return;
         if (now < nextFetch || now < client.NextMapRequest) return;
         var target = manual;
         manual = null;
@@ -223,7 +236,7 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
     {
         try
         {
-            // The CN catalog currently fits a single Bear batch (29 worlds, API cap 64).
+            // All public CN worlds fit a single Bear timer query (API cap 64).
             var result = await client.CheckWorldsAsync(worlds.Select(w => w.WorldName).Distinct().ToArray(), token,
                 renewBeforeExpiry: true).ConfigureAwait(false);
             var byName = worlds.ToDictionary(w => w.WorldName, StringComparer.Ordinal);
@@ -250,8 +263,8 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
                 var fresh = next.Values.Where(w => w.IsFresh(now)).ToArray();
                 var known = fresh.Select(w => w.WorldName).Distinct().Count();
                 var active = fresh.Count(w => w.IsOpen(now));
-                DirectoryStatus = active == 0 ? "当前没有已核实的开放服线。" : $"触发期内 {active} 个服线。";
-                if (known < worlds.Count) DirectoryStatus += $" {worlds.Count - known} 个服务器缺少有效计时。";
+                DirectoryStatus = $"全区 {worlds.Count} 个服务器，{known} 个有有效计时，{active} 个服线已开放。";
+                if (known < worlds.Count) DirectoryStatus += $" {worlds.Count - known} 个服暂无计时。";
                 // Allow an in-flight refresh to finish while its old server timers are still verifiable.
                 if (fresh.Length != 0)
                     nextDirectory = fresh.Min(w => w.CheckedAt) + BearNarrowRiftClient.DirectoryRefreshInterval;

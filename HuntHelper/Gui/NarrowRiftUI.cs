@@ -28,7 +28,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         if (!window.IsOpen) { queries.Close(); return; }
         queries.Open();
         var loaded = MapHelpers.GetImportableWorlds(currentWorld, out var chineseRegion);
-        catalog = chineseRegion ? new(loaded, true) : HuntFinderWorldCatalog.Empty;
+        catalog = HuntFinderWorldCatalog.ForNarrowRift(loaded, chineseRegion);
         routeDrag.Cancel();
         showBatchProgress = false;
         status = catalog.Worlds.Count == 0
@@ -74,8 +74,9 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
             }
             ImGui.EndDisabled();
         }
-        if (showBatchProgress && queries.BatchProgress.Length != 0) ImGui.TextWrapped(queries.BatchProgress);
-        else if (queries.DirectoryStatus.Length != 0) ImGui.TextWrapped($"全区计时：{queries.DirectoryStatus}");
+        if (queries.DirectoryStatus.Length != 0) ImGui.TextWrapped(queries.DirectoryStatus);
+        if (showBatchProgress && queries.BatchProgress.Length != 0 && queries.BatchProgress != queries.DirectoryStatus)
+            ImGui.TextWrapped(queries.BatchProgress);
         ImGui.Separator();
         DrawRoute();
         if (ImGui.CollapsingHeader("踩点宏"))

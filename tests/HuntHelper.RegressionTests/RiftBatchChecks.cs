@@ -11,6 +11,9 @@ internal static class RiftBatchChecks
     internal static (string Name, Action Run)[] Tests =>
     [
         ("Rift batch waits for the initial directory and isolates regions, instances, and empty successes", RegionalBatch),
+        ("Rift directory counts distinct worlds with timers separately from open world instances during a regional fetch", DirectoryCounts),
+        ("Rift batch includes every selected server and skips cooling and missing timers before fetching maps", WorldProgress),
+        ("The official CN rift catalog checks all 28 worlds and skips 11 cooling worlds without map requests", PublicRiftWorlds),
         ("Rift batch cancellation and Bear Retry-After retain results and pace subsequent requests", StopAndThrottle),
         ("Rift batch stops offering a closed scope even when its turn has already been queued", CloseDuringBatch),
         ("Switching regions during an in-flight map lookup keeps completion and macros world-scoped", SwitchDuringFetch),
@@ -31,6 +34,7 @@ internal static class RiftBatchChecks
         internal bool ThrottleFirst, CoolSecondLine, FailTimers;
         internal int PointCount = 1, Offset, Saves;
         internal bool FailSave;
+        internal Dictionary<string, bool>? CoolingWorlds;
         internal readonly RiftQueueQueries Queries;
         internal readonly HuntRiftStore Store;
         internal readonly List<HuntRiftStop> Saved;
@@ -62,8 +66,9 @@ internal static class RiftBatchChecks
                     return new { worldName = world, huntName = hunt, huntKey = hunt,
                         lastDeathTime = Start.AddHours(cooling ? -1 : -86).ToUnixTimeSeconds(), isMaint = false, missingCounter = 0 };
                 }
-                return Ok(JsonSerializer.Serialize(new { timers = new[] { Timer("银泪湖", 1), Timer("银泪湖", 2, CoolSecondLine),
-                    Timer("水晶塔", 0, true), Timer("拉诺西亚", 0) } }));
+                var timers = CoolingWorlds?.Select(w => Timer(w.Key, 0, w.Value)).ToArray() ??
+                    [Timer("银泪湖", 1), Timer("银泪湖", 2, CoolSecondLine), Timer("水晶塔", 0, true), Timer("拉诺西亚", 0)];
+                return Ok(JsonSerializer.Serialize(new { timers }));
             }
             using var json = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(token));
             var world = json.RootElement.GetProperty("WorldName").GetString()!;
@@ -83,6 +88,18 @@ internal static class RiftBatchChecks
         private static HttpResponseMessage Ok(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
     }
 
+    private static void DirectoryCounts()
+    {
+        var f = new Fixture { CoolSecondLine = true };
+        using var q = f.Queries;
+        HuntTrainWorld[] catalog = [.. f.Worlds, new(1081, "神意之地", "", 0)];
+        q.RequestBatch([f.Worlds[0], f.Worlds[2]]);
+        for (int i = 0; i < 8; i++) q.Tick(catalog);
+        if (!q.BatchRunning || q.DirectoryStatus != "全区 4 个服务器，3 个有有效计时，2 个服线已开放。 1 个服暂无计时。")
+            throw new Exception("The regional batch hid or miscounted the all-world timer summary");
+        if (!q.BatchProgress.Contains("1/2")) throw new Exception("A missing or cooling timer entered the map batch");
+    }
+
     private static void RegionalBatch()
     {
         var f = new Fixture();
@@ -96,7 +113,8 @@ internal static class RiftBatchChecks
         if (!SpinWait.SpinUntil(() => { f.Pump(); return q.Candidates((1106, "银泪湖", 1)).Length == 1; }, 2000))
             throw new Exception("First result never appeared progressively");
         f.Pump(15);
-        if (f.Maps.Count != 1) throw new Exception("Burst request before 16 seconds");
+        if (f.Maps.Count != 1 || !q.BatchProgress.Contains("1/2 服") || !q.BatchProgress.Contains("冷却跳过 1 服"))
+            throw new Exception("The first of two open instances completed its world early or bypassed pacing");
         f.Pump(1);
         if (q.BatchRunning || !q.BatchProgress.Contains("2/2") || q.BatchProgress.Contains("未核实") ||
             !f.Maps.Select(m => (m.World, m.Hunt)).SequenceEqual([("银泪湖", "Narrow-rift 1"), ("银泪湖", "Narrow-rift 2")]) ||
@@ -111,8 +129,62 @@ internal static class RiftBatchChecks
             throw new Exception("All-world batch discarded cached maps, confused identities, or refetched empty map");
         q.RequestBatch([f.Worlds[1]]);
         f.Pump();
-        if (q.BatchRunning || !q.BatchProgress.Contains("没有") || f.Maps.Count != 3)
+        if (q.BatchRunning || !q.BatchProgress.Contains("1/1 服") || !q.BatchProgress.Contains("冷却跳过 1 服") || f.Maps.Count != 3)
             throw new Exception("No active scopes incorrectly stayed queued");
+    }
+
+    private static void WorldProgress()
+    {
+        var f = new Fixture();
+        using var q = f.Queries;
+        HuntTrainWorld[] catalog = [.. f.Worlds, new(1081, "神意之地", "", 0)];
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.MapDelay = gate.Task;
+        q.RequestBatch(catalog);
+        for (int i = 0; i < 8; i++) q.Tick(catalog);
+        if (f.Maps.Count != 1 || !q.BatchProgress.Contains("2/4 服") ||
+            !q.BatchProgress.Contains("冷却跳过 1 服") || !q.BatchProgress.Contains("缺计时 1 服"))
+            throw new Exception("Skipped worlds should count before the first map response comes back");
+        gate.SetResult();
+        if (!SpinWait.SpinUntil(() => { q.Tick(catalog); return q.Candidates((1044, "拉诺西亚", 0)).Length == 1; }, 2000))
+            throw new Exception("The verified uninstanced server did not complete");
+        f.Now = f.Now.AddSeconds(16);
+        for (int i = 0; i < 8; i++) q.Tick(catalog);
+        if (!q.BatchProgress.Contains("3/4 服") || f.Maps.Count != 2)
+            throw new Exception("A partially processed instanced server was counted as complete");
+        f.Now = f.Now.AddSeconds(16);
+        for (int i = 0; i < 8; i++) q.Tick(catalog);
+        if (q.BatchRunning || !q.BatchProgress.Contains("4/4 服") || f.Maps.Count != 3 ||
+            f.Maps.Any(map => map.World is "神意之地" or "水晶塔"))
+            throw new Exception("Batch did not finish all worlds or wasted a map request on an ineligible server");
+    }
+
+    private static void PublicRiftWorlds()
+    {
+        var fixturePath = Path.Combine(AppContext.BaseDirectory, "CnWorldCatalog.json");
+        var sheet = JsonSerializer.Deserialize<List<HuntWorldCatalogEntry>>(File.ReadAllText(fixturePath))!;
+        var live = HuntWorldCatalog.Select(sheet, 1183, true);
+        HuntTrainWorld[] withFutureWorld = [.. live, new(8600, "新增测试服", "陆行鸟", 0)];
+        var catalog = HuntFinderWorldCatalog.ForNarrowRift(withFutureWorld, true);
+        if (live.Count != 29 || catalog.Worlds.Count != 28 || catalog.Find(8600) != null ||
+            catalog.Worlds.Any(w => w.WorldName == "亚马乌罗提") || catalog.Worlds.Any(w => !live.Contains(w)) ||
+            !catalog.DataCenters.Select(dc => catalog.VisibleWorlds(dc).Count).SequenceEqual([8, 8, 7, 5]) ||
+            HuntFinderWorldCatalog.ForNarrowRift(live, false).Worlds.Count != 0)
+            throw new Exception("The rift catalog did not preserve the public world names, region sizes, or client IDs");
+        var f = new Fixture { CoolingWorlds = catalog.Worlds.Select((w, i) => (w.WorldName, Cooling: i >= 17))
+            .ToDictionary(w => w.WorldName, w => w.Cooling) };
+        using var q = f.Queries;
+        q.RequestBatch(catalog.Worlds);
+        for (int step = 0; step < 17; step++)
+        {
+            if (step != 0) f.Now = f.Now.AddSeconds(16);
+            for (int tick = 0; tick < 8; tick++) q.Tick(catalog.Worlds);
+            if (!q.BatchProgress.Contains($"{12 + step}/28 服") || !q.BatchProgress.Contains("冷却跳过 11 服"))
+                throw new Exception("All-world progress lost skipped servers or used a line count as its total");
+        }
+        if (q.BatchRunning || f.Maps.Count != 17 || f.Maps.Any(map => f.CoolingWorlds[map.World]) ||
+            f.Store.Stops.Count != 17 || f.Store.Stops.Any(s => catalog.Find(s.WorldId)?.WorldName != s.WorldName))
+            throw new Exception("Skipped worlds received map requests or returned points lost their game world IDs");
     }
 
     private static void StopAndThrottle()
@@ -190,7 +262,7 @@ internal static class RiftBatchChecks
         if (!q.BatchRunning || !f.Store.Stops.Select(s => s.WorldId).SequenceEqual([1044u, 1106u]) || f.Maps.Count != 2)
             throw new Exception("Bulk fetch starved saved route verification or counted the other region's map");
         f.Pump(16);
-        if (q.BatchRunning || !q.BatchProgress.Contains("2/2") || f.Maps.Count != 3)
+        if (q.BatchRunning || !q.BatchProgress.Contains("1/1 服") || f.Maps.Count != 3)
             throw new Exception("Periodic route refresh starved regional batch");
     }
 
