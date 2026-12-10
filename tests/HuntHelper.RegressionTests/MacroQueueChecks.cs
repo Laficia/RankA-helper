@@ -12,6 +12,8 @@ internal static class MacroQueueChecks
         ("A coordinate submission uses its independent saved template", ARank),
         ("Queued lines retain their record and template snapshots with paced submission", Snapshots),
         ("rift eligibility is checked before queueing and again after a macro wait", RiftEligibility),
+        ("rift point shouts use the clicked local or foreign world's name, game glyph and coordinates", RiftRowShouts),
+        ("rift defaults migrate once without overwriting personal macro text", RiftMacroMigration),
         ("An unavailable map flag cancels outgoing chat rather than emitting a local substitute", FailedFlag),
         ("Plain custom reminders send with no selected record while variable macros refuse", Plain),
         ("Busy repeated clicks do not create a second outgoing batch", Busy),
@@ -50,6 +52,56 @@ internal static class MacroQueueChecks
         f.Now = 2000;
         f.Framework.Tick();
         Check(f.Host.Submitted.Count == 1 && !f.Sender.Busy && f.Sender.Status.Contains("触发期"));
+    }
+
+    private static void RiftRowShouts()
+    {
+        using var f = new Fixture();
+        var now = DateTimeOffset.UtcNow;
+        var cycle = now.AddHours(-100).ToUnixTimeMilliseconds();
+        var local = new HuntRiftStop(1183, "银泪湖", 0, 14.25f, 24.5f, now, cycle);
+        var remote = new HuntRiftStop(1192, "水晶塔", 2, 30.5f, 15.75f, now, cycle);
+        var store = new HuntRiftStore([], () => {}, () => now);
+        foreach (var stop in new[] { local, remote })
+        {
+            var timer = new BearRiftWindow(stop.WorldName, stop.Instance, cycle, false, now);
+            store.ApplyVerification(stop.WorldId, stop.WorldName, stop.Instance, timer, [stop]);
+        }
+        Check(!store.Contains(local) && store.TryAdd(remote));
+        f.Player.CurrentWorld = new(local.WorldId, null);
+        f.Host.Flag = new(134, 30, 8, 9);
+        f.Sender.SendRiftPoint(store, remote, requireSaved: true);
+        f.Framework.Tick();
+        f.Sender.SendRiftPoint(store, local, requireSaved: false);
+        f.Framework.Tick();
+        Check(f.Host.Submitted.Count == 2);
+        Check(f.Host.Submitted[0] == ("/sh 请有小异亚的玩家携带小异亚前往\uE0DA水晶塔<flag>触发", new HuntPointChatFlag(960, 699, 30.5f, 15.75f)));
+        Check(f.Host.Submitted[1] == ("/sh 请有小异亚的玩家携带小异亚前往\uE0DA银泪湖<flag>触发", new HuntPointChatFlag(960, 699, 14.25f, 24.5f)));
+        Check(f.Host.Flag == new HuntPointChatFlag(134, 30, 8, 9) && !store.Contains(local));
+
+        f.Sender.SendRiftPoint(store, remote, requireSaved: true);
+        Check(store.Remove(remote) && store.IsEligible(remote));
+        f.Framework.Tick();
+        Check(!f.Sender.Busy && f.Host.Submitted.Count == 2);
+        f.Sender.SendRiftPoint(store, local, requireSaved: false);
+        store.Invalidate(local.WorldId, local.WorldName, local.Instance);
+        f.Framework.Tick();
+        Check(!f.Sender.Busy && f.Host.Submitted.Count == 2);
+    }
+
+    private static void RiftMacroMigration()
+    {
+        const string old = "/sh 下一站【<记录服务器>】<名字>踩点 <flag><分线>，请带上小异亚。";
+        const string expected = "/sh 请有小异亚的玩家携带小异亚前往\uE0DA<记录服务器><flag>触发";
+        const string personal = "/p 下一站【<记录服务器>】<flag><分线>，跟队。";
+        Check(new Configuration().RiftMacro == expected);
+        var config = new Configuration { RiftMacro = old };
+        Check(config.UpgradeRiftMacroDefault() && config.RiftMacro == expected);
+        config.RiftMacro = old;
+        Check(!config.UpgradeRiftMacroDefault() && config.RiftMacro == old);
+        config = new Configuration { RiftMacro = personal };
+        config.UpgradeRiftMacroDefault();
+        Check(config.RiftMacro == personal && !config.UpgradeRiftMacroDefault());
     }
 
     private static void STrainNativeChannels()

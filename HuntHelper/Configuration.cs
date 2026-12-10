@@ -19,7 +19,19 @@ namespace HuntHelper
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
         [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
         public List<Utilities.HuntRiftStop> RiftStops { get; set; } = new();
-        public string RiftMacro { get; set; } = "/sh 下一站【<记录服务器>】<名字>踩点 <flag><分线>，请带上小异亚。";
+        public const string DefaultRiftMacro = "/sh 请有小异亚的玩家携带小异亚前往\uE0DA<记录服务器><flag>触发";
+        public string RiftMacro { get; set; } = DefaultRiftMacro;
+        public bool RiftMacroDefaultMigrated { get; set; }
+
+        public bool UpgradeRiftMacroDefault()
+        {
+            if (RiftMacroDefaultMigrated) return false;
+            const string previousDefault = "/sh 下一站【<记录服务器>】<名字>踩点 <flag><分线>，请带上小异亚。";
+            if (string.IsNullOrWhiteSpace(RiftMacro) || RiftMacro == previousDefault)
+                RiftMacro = DefaultRiftMacro;
+            RiftMacroDefaultMigrated = true;
+            return true;
+        }
 
         public void SaveRiftMacro(string text)
         {

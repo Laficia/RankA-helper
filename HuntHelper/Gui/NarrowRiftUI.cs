@@ -11,8 +11,8 @@ using Scope = (uint WorldId, string WorldName, uint Instance);
 namespace HuntHelper.Gui;
 
 internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient client,
-    Func<bool> macroBusy, Func<HuntRiftStop, string> sendMacro,
-    Func<string> getMacro, Action<string> saveMacro) : IDisposable
+    Func<bool> macroBusy, Func<HuntRiftStop, bool, string> sendMacro,
+    Func<string> getMacro, Action<string> saveMacro, Func<uint> currentWorld) : IDisposable
 {
     private readonly TrainToolWindow window = new("S", "狭缝点位", "HHSTrainRift", 33);
     private readonly RiftQueueQueries queries = new(store, client);
@@ -113,17 +113,17 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         {
             if (ImGui.BeginChild("RiftCandidates", new Vector2(0, buttonHeight * Math.Min(4, cached.Length) + ImGui.GetStyle().WindowPadding.Y * 2), true))
             {
-                for (int i = 0; i < cached.Length; i++)
+                foreach (var point in cached)
                 {
-                    var point = cached[i];
                     bool exists = store.Contains(point);
-                    ImGui.PushID(i);
+                    ImGui.PushID(point.PointKey.ToString());
                     ImGui.BeginDisabled(exists);
                     if (ImGui.SmallButton(exists ? "已预存" : "预存") && store.IsEligible(point))
                         Change(() => store.TryAdd(point), () => selected = point);
                     ImGui.EndDisabled();
                     ImGui.SameLine();
                     ImGui.TextUnformatted($"({point.X:0.0}, {point.Y:0.0})");
+                    DrawPointButton(point, requireSaved: false);
                     ImGui.PopID();
                 }
             }
@@ -144,26 +144,18 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
                 for (int i = 0; i < visible.Count; i++)
                 {
                     var stop = visible[i];
-                    if (ImGui.Selectable($"{i + 1}. {stop.WorldName} · {LineLabel(stop.Instance)}   ({stop.X:0.0}, {stop.Y:0.0})", selected?.PointKey == stop.PointKey))
+                    ImGui.PushID(stop.PointKey.ToString());
+                    float labelWidth = Math.Max(1, ImGui.GetContentRegionAvail().X - PointButtonWidth() - ImGui.GetStyle().ItemSpacing.X);
+                    if (ImGui.Selectable($"{i + 1}. {stop.WorldName} · {LineLabel(stop.Instance)}   ({stop.X:0.0}, {stop.Y:0.0})",
+                        selected?.PointKey == stop.PointKey, ImGuiSelectableFlags.None, new Vector2(labelWidth, 0)))
                         selected = stop;
                     if (ImGui.IsItemHovered()) ImGui.SetTooltip($"熊站候选 · 取自 {stop.FetchedAt.ToLocalTime():MM-dd HH:mm}");
+                    DrawPointButton(stop, requireSaved: true);
+                    ImGui.PopID();
                 }
             }
             ImGui.EndChild();
             var current = selected == null ? null : visible.FirstOrDefault(s => s.PointKey == selected.PointKey);
-            ImGui.BeginDisabled(current == null || macroBusy());
-            if (ImGui.Button("发送踩点宏") && current != null && store.Contains(current) && store.IsEligible(current))
-                status = sendMacro(current);
-            ImGui.EndDisabled();
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            {
-                ImGui.BeginTooltip();
-                ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 28 * ImGui.GetFontSize());
-                ImGui.TextUnformatted(getMacro());
-                ImGui.PopTextWrapPos();
-                ImGui.EndTooltip();
-            }
-            ImGui.SameLine();
             ImGui.BeginDisabled(current == null || current == visible[0]);
             if (ImGui.Button("上移") && current != null) Change(() => store.Move(current, -1));
             ImGui.EndDisabled();
@@ -196,6 +188,28 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
     }
 
     private static string LineLabel(uint line) => line == 0 ? "无分线" : $"{line} 线";
+
+    private static float PointButtonWidth() => ImGui.CalcTextSize("点位").X + 2 * ImGui.GetStyle().FramePadding.X;
+
+    private void DrawPointButton(HuntRiftStop point, bool requireSaved)
+    {
+        ImGui.SameLine();
+        var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
+        ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - PointButtonWidth()));
+        ImGui.BeginDisabled(macroBusy() || !store.IsEligible(point));
+        if (ImGui.SmallButton("点位"))
+            status = sendMacro(point, requireSaved);
+        ImGui.EndDisabled();
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
+        ImGui.BeginTooltip();
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 30 * ImGui.GetFontSize());
+        ImGui.TextUnformatted($"{point.WorldName} · {LineLabel(point.Instance)} · 天外天垓 ({point.X:0.0}, {point.Y:0.0})");
+        var macro = getMacro();
+        ImGui.TextUnformatted(HuntPointMacro.TryRenderNativeText(macro, point.AsMacroTarget(), "S", currentWorld(), out var text)
+            ? text : macro);
+        ImGui.PopTextWrapPos();
+        ImGui.EndTooltip();
+    }
 
     private void Change(Func<bool> action, Action? onChanged = null)
     {

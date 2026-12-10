@@ -35,6 +35,10 @@ public sealed class HuntPointMacroManager : IDisposable
     public void Send(HuntTrainMob mob, string rank)
         => SendTemplate(rank == "S" ? _config.PointMacros.S : _config.PointMacros.A, mob, rank);
 
+    internal void SendRiftPoint(HuntRiftStore store, HuntRiftStop stop, bool requireSaved) =>
+        SendTemplate(_config.RiftMacro, stop.AsMacroTarget(), "S",
+            () => store.IsEligible(stop) && (!requireSaved || store.Contains(stop)));
+
     public void SendTemplate(string template, HuntTrainMob? mob, string rank)
         => SendTemplate(template, mob, rank, null);
 

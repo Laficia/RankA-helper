@@ -166,7 +166,9 @@ namespace HuntHelper
             SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration, Automation.GetMapInstances);
             HuntFinderUI = new HuntFinderUI(Automation, Configuration);
             Configuration.PointMacros ??= new();
-            if (Configuration.PointMacros.UpgradeLegacyDefaults()) Configuration.Save();
+            var macroDefaultsChanged = Configuration.PointMacros.UpgradeLegacyDefaults();
+            macroDefaultsChanged |= Configuration.UpgradeRiftMacroDefault();
+            if (macroDefaultsChanged) Configuration.Save();
             PointMacros = new HuntPointMacroManager(Configuration, playerState, clientState, framework);
             PointMacroUI = new HuntPointMacroUI(Configuration.PointMacros, Configuration.Save, () => PointMacros.Busy, () => PointMacros.Status, PointMacros.Cancel,
                 (text, rank) => PointMacros.SendTemplate(text, (rank == "S" ? SRankUI : HuntTrainUI)?.SelectedMacroMob, rank),
@@ -181,12 +183,11 @@ namespace HuntHelper
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
                 () => SonarRecorder.SStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
             var riftStops = new HuntRiftStore(Configuration.RiftStops ??= new(), Configuration.Save);
-            SRankUI.RiftWindow = new NarrowRiftUI(riftStops, new BearNarrowRiftClient(), () => PointMacros.Busy, stop =>
+            SRankUI.RiftWindow = new NarrowRiftUI(riftStops, new BearNarrowRiftClient(), () => PointMacros.Busy, (stop, requireSaved) =>
                 {
-                    PointMacros.SendTemplate(Configuration.RiftMacro, stop.AsMacroTarget(), "S",
-                        () => riftStops.IsEligible(stop) && riftStops.Contains(stop));
+                    PointMacros.SendRiftPoint(riftStops, stop, requireSaved);
                     return PointMacros.Status;
-                }, () => Configuration.RiftMacro, Configuration.SaveRiftMacro);
+                }, () => Configuration.RiftMacro, Configuration.SaveRiftMacro, () => playerState.CurrentWorld.RowId);
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
             bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
