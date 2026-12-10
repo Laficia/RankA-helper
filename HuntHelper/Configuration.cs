@@ -15,7 +15,7 @@ namespace HuntHelper
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
         public bool UseNativeHuntWindows { get; private set; }
         public Vector2 NativeFinderWindowSize { get; set; } = new(600, 540);
-        public Vector2 NativeMacroWindowSize { get; set; } = new(640, 560);
+        public Vector2 NativeMacroWindowSize { get; set; } = new(508, 612);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
         public bool SonarSyncAKills { get; set; } = true;
         public bool SonarSyncSKills { get; set; } = true;

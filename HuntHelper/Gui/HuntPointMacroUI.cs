@@ -20,7 +20,10 @@ public sealed partial class HuntPointMacroUI
     private readonly MacroCollectionDrag _drag = new();
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
-    private bool _showVariables;
+    private bool _expandOnOpen;
+    private const string VariableHelpText = "<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）";
+    private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
+    private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
     private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
     private string _etInput = "", _etResult = "";
     private bool _focusEtInput;
@@ -39,7 +42,7 @@ public sealed partial class HuntPointMacroUI
     public void Open(string rank = "A")
     {
         _openedFromRank = _sourceRank = rank == "S" ? "S" : "A"; _selected = _sourceRank == "S" ? "s" : "a";
-        _status = ""; _open = true; _drag.Cancel();
+        _status = ""; _open = true; _expandOnOpen = true; _drag.Cancel();
     }
 
     internal void ToggleWindow(string rank)
@@ -63,14 +66,23 @@ public sealed partial class HuntPointMacroUI
         if (!_open) { _drag.Cancel(); return; }
         if (NativePresentation) { _drag.Cancel(); return; }
         var scale = ImGui.GetFontSize() / 14f;
-        ImGui.SetNextWindowSize(new Vector2(640, 540) * scale, ImGuiCond.FirstUseEver);
-        ImGui.SetNextWindowSizeConstraints(new Vector2(300, 330), new Vector2(float.MaxValue));
+        // The reference layout measures 507 × 612 pixels at a 20 px font.
+        var maximum = HuntTrainWindowLayout.MaximumSize(scale);
+        var minimum = Vector2.Min(new(300, 330), maximum);
+        ImGui.SetNextWindowSize(Vector2.Clamp(new Vector2(355, 428) * scale, minimum, maximum), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSizeConstraints(minimum, maximum);
+        if (_expandOnOpen)
+        {
+            ImGui.SetNextWindowCollapsed(false);
+            _expandOnOpen = false;
+        }
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, minimum);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 6) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4.5f) * scale);
         if (ImGui.Begin(WindowTitle, ref _open))
         {
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            if (neutral.Button("变量说明", new Vector2(88, 28) * scale)) _showVariables = !_showVariables;
+            bool firstHeaderButton = true;
             if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
             if (HeaderButton("ET 换算")) ToggleEtWindow();
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
@@ -82,8 +94,9 @@ public sealed partial class HuntPointMacroUI
             bool HeaderButton(string label)
             {
                 var width = 88 * scale;
-                if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X)
+                if (!firstHeaderButton && ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X)
                     ImGui.SameLine();
+                firstHeaderButton = false;
                 return neutral.Button(label, new Vector2(width, 28 * scale));
             }
             var entries = _library.Entries;
@@ -103,7 +116,7 @@ public sealed partial class HuntPointMacroUI
         }
         else _drag.Cancel();
         ImGui.End();
-        ImGui.PopStyleVar(2);
+        ImGui.PopStyleVar(3);
     }
 
     private void ToggleEtWindow()
@@ -220,14 +233,22 @@ public sealed partial class HuntPointMacroUI
             ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X) ImGui.SameLine();
         MutedWrapped(binding);
         var text = draft.Item2;
-        ImGui.InputTextMultiline("##MacroTemplate", ref text, 6000, new Vector2(-1, 112 * scale)); Remember("text");
+        var style = ImGui.GetStyle();
+        var helpHeight = ImGui.CalcTextSize(VariableHelpText, wrapWidth: available).Y
+            + ImGui.CalcTextSize(GameCommandHelpText, wrapWidth: available).Y;
+        var saveHeight = 28 * scale;
+        var remaining = ImGui.GetWindowSize().Y - style.WindowPadding.Y - ImGui.GetCursorPosY();
+        var fullEditorHeight = 112 * scale;
+        var minimumEditorHeight = MathF.Min(fullEditorHeight, ImGui.GetFontSize() * 3 + 2 * style.FramePadding.Y);
+        var editorHeight = Math.Clamp(remaining - helpHeight - saveHeight - 3 * style.ItemSpacing.Y,
+            minimumEditorHeight, fullEditorHeight);
+        ImGui.InputTextMultiline("##MacroTemplate", ref text, 6000, new Vector2(-1, editorHeight)); Remember("text");
         _drafts[entry.Id] = (name, text);
-        if (_showVariables)
-        {
-            ImGui.TextWrapped("<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）");
-            MutedWrapped("游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位");
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("普通游戏命令交由游戏解析。/micon、/merror、/mlock 等需要宏栏上下文，当前预设宏会在发送前提示；不直接当作聊天发送。");
-        }
+        ImGui.TextWrapped(VariableHelpText);
+        Remember("variables");
+        MutedWrapped(GameCommandHelpText);
+        Remember("game-commands");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(GameCommandHelpTooltip);
         var accent = new TrainTheme(TrainButtonTone.Accent);
         if (accent.Button("保存宏", new Vector2(88, 28) * scale))
         {

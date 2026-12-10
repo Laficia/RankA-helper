@@ -13,12 +13,13 @@ internal static class NativeMacroChecks
         ui.Open("S"); var snapshot = ui.NativeSnapshot();
         Check(snapshot.Visible && saves == 0 && sends.Count == 0);
         Console.WriteLine("PASS Native macro snapshot opens without saving or sending and retains HHS context");
-        Check(!snapshot.Rows.Any(r => r.Key == "variables"));
-        ui.NativeDispatch(new("variables"));
-        Check(ui.NativeSnapshot().Rows.Any(r => r.Key == "variables") && saves == 0 && sends.Count == 0);
-        ui.NativeDispatch(new("variables"));
-        Check(!ui.NativeSnapshot().Rows.Any(r => r.Key == "variables"));
-        Console.WriteLine("PASS Compact native macro help starts collapsed and toggles without saving or sending");
+        Check(snapshot.Toolbar.All(t => t.Id != "variables"));
+        Check(snapshot.Rows.SkipWhile(r => r.Kind != NativeFormKind.Multiline).Take(4).Select(r => r.Key)
+            .SequenceEqual(["text:s", "variables", "game-commands", "save-row"]));
+        Check(snapshot.Rows.Single(r => r.Key == "variables").Label.Contains("<wait.数字>"));
+        Check(snapshot.Rows.Where(r => r.Key is "variables" or "game-commands").All(r => r.WrapLabel));
+        Check(snapshot.Rows.Single(r => r.Key == "game-commands").Tooltip.Contains("/micon"));
+        Console.WriteLine("PASS Native macro editor opens with variable and command help beneath the template and above Save");
         ui.NativeDispatch(new("text:s", "/sh <name><flag> <wait.2>\n/echo 中文 <sever>"));
         Check(!ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected);
         ui.NativeDispatch(new("et"));

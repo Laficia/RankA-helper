@@ -47,6 +47,57 @@ internal static class WindowResizeChecks
         Require(_size.X<420 && ImGui.GetStyle().WindowMinSize.X==420,$"Host minimum or UI scaling blocks compact width: {_size}");
         ImGui.GetStyle().WindowMinSize=original;
         Console.WriteLine("PASS Native window shrinks below 420 despite a host minimum and 150% UI scale");
+        CheckFunctionWindowSize();
+    }
+
+    private static void CheckFunctionWindowSize()
+    {
+        var io = ImGui.GetIO();
+        var originalDisplay = io.DisplaySize;
+        var originalFontScale = io.FontGlobalScale;
+        var settings = new HuntHelper.Utilities.HuntPointMacroSettings();
+        var library = new HuntHelper.Utilities.HuntMacroLibrary(settings);
+        var custom = library.Add();
+        library.Unpin("a");
+        library.Pin(custom.Id);
+        var editor = new HuntPointMacroUI(settings, () => { }, () => false, () => "", () => { });
+        float scale = 1;
+        void Draw()
+        {
+            ImGui.NewFrame();
+            scale = ImGui.GetFontSize() / 14f;
+            editor.Draw();
+            ImGui.Render();
+        }
+        try
+        {
+            io.DisplaySize = new(1000, 900);
+            editor.Open(); Draw(); Draw();
+            var window = ImGuiP.FindWindowByName(HuntPointMacroUI.WindowTitle);
+            var wanted = Vector2.Max(new(300,330), new Vector2(355,428) * scale);
+            Require(!window.Collapsed && Vector2.Distance(window.Size, wanted) <= 2, "Incorrect initial function window size");
+            io.FontGlobalScale = originalFontScale * 20 / (14 * scale);
+            ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(507, 612)); Draw(); Draw();
+            Require(editor.ItemBounds["save"].Max.Y <= window.Pos.Y + window.Size.Y &&
+                editor.ItemBounds["text"].Max.Y - editor.ItemBounds["text"].Min.Y >= 3 * scale * 14,
+                $"Viewport {window.Pos} + {window.Size}, editor {editor.ItemBounds["text"]}, save {editor.ItemBounds["save"]}, scale {scale}");
+            ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(460, 520));
+            ImGui.SetWindowCollapsed(HuntPointMacroUI.WindowTitle, true); Draw();
+            Require(window.Collapsed, "Active window must still allow manual collapse");
+            editor.ToggleWindow("A"); Draw();
+            editor.Open(); Draw(); Draw();
+            Require(!window.Collapsed && window.Size == new Vector2(460, 520), "Reopening should expand and keep the resized dimensions");
+            io.DisplaySize = new(284, 250); Draw(); Draw();
+            Require(window.Size.X <= io.DisplaySize.X && window.Size.Y <= io.DisplaySize.Y, "Function window exceeds a small viewport");
+            Console.WriteLine("PASS Function window opens at the scaled reference size, retains resizing on reopen and fits small viewports");
+        }
+        finally
+        {
+            editor.ToggleWindow("A");
+            io.FontGlobalScale = originalFontScale;
+            io.DisplaySize = originalDisplay;
+            Draw();
+        }
     }
 
     private static void Frame()

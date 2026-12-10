@@ -24,6 +24,10 @@ internal static class PointMacroUiChecks
     {
         Reset(); Check(_saves == 0 && _cancels == 0 && Sent.Count == 0);
         Console.WriteLine("PASS Native compact macro editor opens without saving or sending");
+        var bounds = Editor.ItemBounds;
+        Check(bounds["text"].Max.Y <= bounds["variables"].Min.Y && bounds["variables"].Max.Y <= bounds["game-commands"].Min.Y
+            && bounds["game-commands"].Max.Y <= bounds["save"].Min.Y);
+        Console.WriteLine("PASS Compact macro help is displayed below the editor and above Save on first open");
         Click("et-button"); Frame(); Frame();
         var et = ImGuiP.FindWindowByName("###HHTEtConverter");
         Check(!et.IsNull && et.Active && !et.Collapsed && Editor.ItemBounds.ContainsKey("et-input"));

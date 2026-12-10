@@ -140,6 +140,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     {
         var field = new Field { Root = new ResNode(), Label = null!, Row = row };
         field.Root.AttachNode(scroll!.ContentNode); field.Label = Text(field.Root);
+        if (row.WrapLabel)
+            field.Label.TextFlags = (field.Label.TextFlags & ~TextFlags.Ellipsis) | TextFlags.MultiLine | TextFlags.WordWrap;
         switch (row.Kind)
         {
             case NativeFormKind.Check:
@@ -193,8 +195,14 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             case NativeFormKind.Label: case NativeFormKind.Heading:
                 var lines = row.Label.Split('\n').Length;
                 height = Math.Clamp(lines * 18 + 6, 28, 70);
+                if (row.WrapLabel)
+                {
+                    // Reflow at the assigned width before measuring the number of rendered lines.
+                    field.Label.String = row.Label;
+                    height = MathF.Max(height, field.Label.GetTextDrawSize(considerScale: false).Y + 6);
+                }
+                else field.Label.AddTextFlags(TextFlags.MultiLine);
                 Place(field.Label, 2, 0, width, height);
-                field.Label.AddTextFlags(TextFlags.MultiLine);
                 if (row.Kind == NativeFormKind.Heading) field.Label.TextColor = Accent;
                 break;
             case NativeFormKind.Check:
