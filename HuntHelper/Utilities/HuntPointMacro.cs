@@ -11,7 +11,7 @@ public sealed record HuntMacroPart(string Text, bool IsFlag = false, int WaitSec
 /// <summary>Pure template expansion. Values come from the clicked record, never the player's map flag.</summary>
 public static class HuntPointMacro
 {
-    private static readonly Regex Tokens = new(@"<flag>|<服务器>|<sever>|<world>|<名字>|<name>|<等级>|<lv>|<rank>|<地图>|<map>|<分线>|<ins>|<instance>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Tokens = new(@"<flag>|<记录服务器>|<服务器>|<sever>|<world>|<名字>|<name>|<等级>|<lv>|<rank>|<地图>|<map>|<分线>|<ins>|<instance>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex RemovedCoordinates = new(@"<x>|<y>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Channel = new(@"^/(?:p|party|sh|shout|s|say|y|yell|a|alliance|fc|freecompany|e|echo|l[1-8]?|linkshell[1-8]?|cwl[1-8]?|cwlinkshell[1-8]?)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex WaitMarkers = new(@"<\s*wait[^>]*(?:>|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -77,6 +77,8 @@ public static class HuntPointMacro
                 var value = key switch
                 {
                     "<服务器>" or "<sever>" or "<world>" => target.WorldID == currentWorld ? "本地" : target.WorldName,
+                    "<记录服务器>" => HuntMacroWorldName.IsValid(target.WorldID, target.WorldName)
+                        ? target.WorldName : throw new ArgumentException("所选记录的服务器名称无效，请重新选择记录"),
                     "<名字>" or "<name>" => target.Name,
                     "<等级>" or "<lv>" or "<rank>" => rank,
                     "<地图>" or "<map>" => target.MapName,

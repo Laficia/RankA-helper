@@ -16,13 +16,14 @@ internal static class MacroLibraryChecks
         ("The S train catalog retains the nine supplied texts, FF14 glyphs and native target tokens", STrainCatalog),
         ("S train templates create independent unpinned pages and preserve Unicode and copy behavior on reload", STrainPages),
         ("S preset provenance locks S source and checks unset time only on the two timed announcement templates", STrainSendRules),
+        ("Cross-server S announcements retain the exact S record world in both channels and refuse an invalid world", RecordWorld),
     ];
     private static void Check(bool ok) { if (!ok) throw new Exception("Macro collection assertion failed"); }
     private static void STrainCatalog()
     {
         var expected = new Dictionary<string, string>
         {
-            ["next-world"] = "无下一站【<服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！",
+            ["next-world"] = "无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！",
             ["next-local"] = "无下一站【本服】怪<flag>，请等待触发倒计时/定，不要抢开！",
             ["time-unset"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， /【未定】",
             ["time-et"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， 【时间】",
@@ -39,8 +40,10 @@ internal static class MacroLibraryChecks
             var copyOnly = template.Id == "route" || template.Id.StartsWith("recruit-", StringComparison.Ordinal);
             Check(template.CopyOnly == copyOnly);
             Check(template.Text == (copyOnly ? message : "/sh " + message + "\n/y " + message));
-            var nativeMessage = message.Replace("【<服务器>】", "【手打服务器】", StringComparison.Ordinal);
-            Check(template.NativeText == (copyOnly ? nativeMessage : "/sh " + nativeMessage + "\n/y " + nativeMessage));
+            var nativeMessage = message.Replace("【<记录服务器>】", "【水晶塔】", StringComparison.Ordinal);
+            Check(template.TryGetNativeText(102, "水晶塔", out var text));
+            Check(text == (copyOnly ? nativeMessage : "/sh " + nativeMessage + "\n/y " + nativeMessage));
+            if (template.Id != "next-world") Check(template.TryGetNativeText(0, null, out var standalone) && standalone == text);
         }
         // Verify that ordinary game placeholders and icon characters survive the actual send formatter.
         var announcement = HuntSTrainTemplates.All.Single(t => t.Id == "time-unset");
@@ -91,6 +94,46 @@ internal static class MacroLibraryChecks
         }
         foreach (var id in new[] { ordinary.Id, "a", "s" })
             Check(!loaded.Find(id)!.NeedsTime && loaded.Find(id)!.SendRank("A") == "A");
+    }
+
+    private static void RecordWorld()
+    {
+        var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
+        var mob = new HuntHelper.Managers.Hunts.Models.HuntTrainMob("S", 1, 134, 30, 0, "地图", new(20, 25),
+            DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
+        Check(template.TryGetNativeText(102, "水晶塔", out var expected));
+        foreach (var playerWorld in new uint[] { 101, 102 })
+        {
+            var send = HuntPointChatDelivery.Build(HuntPointMacro.Expand(template.Text, mob, "S", playerWorld));
+            Check(send.All(l => l.UsesFlag) && send.Select(l => l.Text).SequenceEqual(expected.Split('\n')));
+        }
+        var settings = new HuntPointMacroSettings();
+        var library = new HuntMacroLibrary(settings);
+        var legacy = library.AddTemplate(template);
+        var oldText = template.Text.Replace("<记录服务器>", "<服务器>", StringComparison.Ordinal) + "\n/p <服务器>";
+        library.Save(legacy.Id, "旧版改名", oldText);
+        var old = library.Find(legacy.Id)!;
+        Check(old.Text == oldText && old.SendText == template.Text + "\n/p <服务器>");
+        var local = HuntPointChatDelivery.Build(HuntPointMacro.Expand(old.SendText, mob, "S", 102));
+        Check(local.Take(2).Select(l => l.Text).SequenceEqual(expected.Split('\n')) && local.Last().Text == "/p 本地");
+        var ordinary = library.Add();
+        library.Save(ordinary.Id, "旧版改名", oldText);
+        Check(library.Find(ordinary.Id)!.SendText == oldText);
+        var pasted = "/sh 【手打服务器】<flag>\n/y 【伊修加德】<flag>";
+        library.Save(legacy.Id, "旧版游戏宏", pasted);
+        library.Save(ordinary.Id, "自己的游戏宏", pasted);
+        Check(library.Find(legacy.Id)!.SendText == "/sh 【<记录服务器>】<flag>\n/y 【伊修加德】<flag>");
+        Check(library.Find(legacy.Id)!.Text == pasted && library.Find(ordinary.Id)!.SendText == pasted);
+        Check(!template.TryGetNativeText(0, "水晶塔", out var missingId) && missingId == "");
+        foreach (var unsafeName in new[] { "", "水晶塔\n/sh 文字", "水晶塔\u2028/y 文字", "<targethpp>", "【手打服务器】", "区服 102", "本地", "水晶塔\u200B" })
+        {
+            Check(!template.TryGetNativeText(102, unsafeName, out var text) && text.Length == 0);
+            var invalid = mob.WithWorld(new(102, unsafeName, "", 0));
+            var rejected = false;
+            try { HuntPointMacro.Expand(template.Text, invalid, "S", 102); }
+            catch (ArgumentException) { rejected = true; }
+            Check(rejected);
+        }
     }
     private static void Existing()
     {

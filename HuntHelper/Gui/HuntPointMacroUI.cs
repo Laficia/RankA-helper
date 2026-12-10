@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 using System;
 using System.Collections.Generic;
@@ -18,6 +19,7 @@ public sealed partial class HuntPointMacroUI
     private readonly Action<string, string>? _send;
     private readonly Func<string, string>? _target;
     private readonly Func<string, bool> _copy;
+    private readonly Func<HuntTrainMob?>? _selectedSMob;
     private readonly MacroCollectionDrag _drag = new();
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
@@ -37,10 +39,11 @@ public sealed partial class HuntPointMacroUI
     internal Dictionary<string, (Vector2 Min, Vector2 Max)> ItemBounds { get; } = new();
 
     public HuntPointMacroUI(HuntPointMacroSettings settings, Action save, Func<bool> busy, Func<string> status,
-        Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null)
+        Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null,
+        Func<HuntTrainMob?>? selectedSMob = null)
     {
         _library = new(settings); _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
-        _send = send; _target = target; _copy = copy ?? WriteClipboard;
+        _send = send; _target = target; _copy = copy ?? WriteClipboard; _selectedSMob = selectedSMob;
         if (_library.Repair()) _save();
     }
     public void Open(string rank = "A")
@@ -153,6 +156,12 @@ public sealed partial class HuntPointMacroUI
         _templateWindow.Toggle();
     }
 
+    private string? CurrentTemplateNativeText()
+    {
+        var record = _template.Id == "next-world" ? _selectedSMob?.Invoke() : null;
+        return _template.TryGetNativeText(record?.WorldID ?? 0, record?.WorldName, out var text) ? text : null;
+    }
+
     private void DrawTemplateContents()
     {
         ImGui.SetNextItemWidth(-1);
@@ -173,13 +182,15 @@ public sealed partial class HuntPointMacroUI
             ImGui.EndCombo();
         }
         ImGui.Separator();
+        const string chooseRecord = "请先在 /hhs 选中有服务器信息的 S 怪记录。";
+        var preview = CurrentTemplateNativeText();
         ImGui.PushTextWrapPos(0);
-        ImGui.TextUnformatted(_template.NativeText);
+        ImGui.TextUnformatted(preview ?? chooseRecord);
         ImGui.PopTextWrapPos();
         if (_template.CopyOnly)
             MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
-        else if (_template.NativeText != _template.Text)
-            MutedWrapped("复制到游戏宏栏后填写服务器名。新建到狩猎车后使用记录中的服务器。");
+        else if (_template.Id == "next-world" && preview != null)
+            MutedWrapped("服务器取自 /hhs 当前选中的 S 怪。改选记录后可重新复制。");
         else if (_template.Text.Contains("【时间】", StringComparison.Ordinal))
             MutedWrapped("使用前将【时间】改为开怪或倒计时的时间。");
 
@@ -194,9 +205,11 @@ public sealed partial class HuntPointMacroUI
         }
         Remember("template-add");
         ImGui.SameLine();
+        ImGui.BeginDisabled(preview == null);
         if (ImGui.Button(_template.CopyOnly ? "复制文本" : "复制游戏宏"))
-            _templateStatus = CopyText(_template.NativeText);
+            _templateStatus = CurrentTemplateNativeText() is { } current ? CopyText(current) : chooseRecord;
         Remember("template-copy");
+        ImGui.EndDisabled();
         if (_templateStatus.Length != 0) ImGui.TextWrapped(_templateStatus);
     }
 
@@ -217,7 +230,7 @@ public sealed partial class HuntPointMacroUI
         if (entry.CopyOnly) _status = CopyText(entry.Text);
         else if (entry.NeedsTime) _status = "请先把【时间】改为计划时间并保存。";
         else if (_busy()) _status = "坐标宏正在发送，请稍候或取消剩余发送。";
-        else if (_send != null) { _send(entry.Text, entry.SendRank(_sourceRank)); _status = ""; }
+        else if (_send != null) { _send(entry.SendText, entry.SendRank(_sourceRank)); _status = ""; }
         else _status = "发送接口尚未就绪";
     }
 

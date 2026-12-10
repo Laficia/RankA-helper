@@ -5,7 +5,21 @@ namespace HuntHelper.Utilities;
 
 internal sealed record HuntSTrainTemplate(string Id, string Name, string Text, bool CopyOnly = false)
 {
-    internal string NativeText => Text.Replace("【<服务器>】", "【手打服务器】", StringComparison.Ordinal);
+    internal bool TryGetNativeText(uint recordWorldId, string? recordWorldName, out string text)
+    {
+        if (Id != "next-world")
+        {
+            text = Text;
+            return true;
+        }
+        if (!HuntMacroWorldName.IsValid(recordWorldId, recordWorldName))
+        {
+            text = string.Empty;
+            return false;
+        }
+        text = Text.Replace("<记录服务器>", recordWorldName, StringComparison.Ordinal);
+        return true;
+    }
 }
 
 internal static class HuntSTrainTemplates
@@ -18,7 +32,7 @@ internal static class HuntSTrainTemplates
 
     internal static IReadOnlyList<HuntSTrainTemplate> All { get; } = Array.AsReadOnly(new[]
     {
-        InBothChannels("next-world", "跨服下一站", NextStopPrefix + "【<服务器>】" + NextStopSuffix),
+        InBothChannels("next-world", "跨服下一站", NextStopPrefix + "【<记录服务器>】" + NextStopSuffix),
         InBothChannels("next-local", "本服下一站", NextStopPrefix + "【本服】" + NextStopSuffix),
         InBothChannels("time-unset", "S 怪时间未定", CurrentTarget + "\uE0D2/\uE0D0【未定】"),
         InBothChannels("time-et", "S 怪 ET 开怪", CurrentTarget + "\uE0D2【时间】"),

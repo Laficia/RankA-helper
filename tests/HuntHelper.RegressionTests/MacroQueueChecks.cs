@@ -27,6 +27,7 @@ internal static class MacroQueueChecks
         ("logout world changes cancellation and disposal abort a waiting macro immediately", WaitCancellation),
         ("a trailing or wait-only macro remains busy until its local delay completes", TrailingWait),
         ("record values and direct submissions cannot inject wait markers into outgoing chat", WaitInjection),
+        ("Cross-world S templates bind the actual selected world even when local and keep its flag for both channels", STrainWorldSnapshot),
         ("S train templates retain native glyphs and placeholders on paced shout and yell submission", STrainNativeChannels),
         ("native action target mount marker countdown and hotbar commands reach the game parser unchanged", NativeCommands),
         ("game player target position and sound placeholders remain native without a hunt record", NativeTokens),
@@ -46,12 +47,34 @@ internal static class MacroQueueChecks
             Check(f.Host.Submitted.Count == 1 && f.Sender.Busy);
             f.Now = 1200; f.Framework.Tick();
 
-            var expected = template.Text.Replace("<服务器>", "水晶塔", StringComparison.Ordinal).Split('\n');
+            var expected = template.Text.Replace("<记录服务器>", "水晶塔", StringComparison.Ordinal).Split('\n');
             Check(f.Host.Submitted.Select(s => s.Text).SequenceEqual(expected) && !f.Sender.Busy);
             Check(expected[0].StartsWith("/sh ") && expected[1].StartsWith("/y "));
             Check(f.Host.Submitted.All(s => needsFlag
                 ? s.Flag is { TerritoryId: 134, MapId: 30, X: 18, Z: 12 } : s.Flag == null));
         }
+    }
+
+    private static void STrainWorldSnapshot()
+    {
+        using var f = new Fixture();
+        var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
+        var record = Mob();
+        f.Player.CurrentWorld = new(record.WorldID, null);
+        f.Sender.SendTemplate(template.Text, record, "S");
+        record = record.WithWorld(new(103, "伊修加德", "", 0));
+        record.Position = new(26, 31);
+        f.Framework.Tick();
+        f.Now = 1200; f.Framework.Tick();
+        Check(template.TryGetNativeText(102, "水晶塔", out var first));
+        Check(f.Host.Submitted.Select(s => s.Text).SequenceEqual(first.Split('\n')));
+        Check(f.Host.Submitted.All(s => s.Text.Contains("【水晶塔】") && s.Flag is { X: 18, Z: 12 }));
+        f.Sender.SendTemplate(template.Text, record, "S");
+        f.Framework.Tick();
+        f.Now = 2400; f.Framework.Tick();
+        Check(template.TryGetNativeText(103, "伊修加德", out var second));
+        Check(f.Host.Submitted.Skip(2).Select(s => s.Text).SequenceEqual(second.Split('\n')));
+        Check(f.Host.Submitted.Skip(2).All(s => s.Text.Contains("【伊修加德】") && s.Flag is { X: 26, Z: 31 }));
     }
 
     private static void NativeCommands()

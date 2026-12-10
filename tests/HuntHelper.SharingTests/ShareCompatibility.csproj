@@ -9,6 +9,7 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntImportOrder.cs" Link="Production\HuntImportOrder.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\ARankMapOrder.cs" Link="Current\ARankMapOrder.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\TrainSnapshotStore.cs" Link="Production\TrainSnapshotStore.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath></Reference>

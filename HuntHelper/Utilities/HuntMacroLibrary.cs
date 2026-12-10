@@ -12,6 +12,13 @@ public sealed record HuntMacroEntry(string Id, string Name, string Text, string 
 
     internal bool NeedsTime => STrainTemplateId is "time-et" or "time-lt" &&
         Text.Contains("【时间】", StringComparison.Ordinal);
+
+    // 1.0.0.58 copies used the relative server token in this field. Expand the original
+    // field with the record's actual server at send time, preserving the player's saved text.
+    internal string SendText => STrainTemplateId == "next-world"
+        ? Text.Replace("【<服务器>】", "【<记录服务器>】", StringComparison.Ordinal)
+              .Replace("【手打服务器】", "【<记录服务器>】", StringComparison.Ordinal)
+        : Text;
 }
 
 /// <summary>A/S retain their existing fields. Custom pages and collection reference stable IDs.</summary>

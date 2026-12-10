@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using HuntHelper.Gui;
+using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 
 internal static class PointMacroUiChecks
@@ -11,15 +12,16 @@ internal static class PointMacroUiChecks
     private static bool _busy;
     private static readonly List<(string Text,string Rank)> Sent = new();
     private static readonly List<string> Copied = new();
+    private static HuntTrainMob? SelectedS;
     private static float _width = 700;
     private static void Reset()
     {
-        Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); _width = 700;
+        Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); SelectedS = null; _width = 700;
         ImGui.GetIO().DisplaySize = new(900, 760); ImGui.GetIO().AddMousePosEvent(-100, -100);
         ImGui.GetIO().AddMouseButtonEvent(0,false);
         Editor = new(Settings, () => _saves++, () => _busy, () => "", () => _cancels++,
             (text,rank) => Sent.Add((text,rank)), rank => "使用当前选中怪物：银泪湖 · 测试怪物（"+rank+"）",
-            text => { Copied.Add(text); return true; });
+            text => { Copied.Add(text); return true; }, selectedSMob: () => SelectedS);
         Editor.Open(); Frame(); Frame();
     }
     public static void Run()
@@ -78,8 +80,17 @@ internal static class PointMacroUiChecks
         SetText("text", "/echo personal draft");
         Click("templates-button"); Frame(); Frame();
         Check(ImGuiP.FindWindowByName("###HHTSTrainTemplates").Active && _saves == 0 && Copied.Count == 0 && Sent.Count == 0);
+        Click("template-copy"); Check(Copied.Count == 0 && Sent.Count == 0);
+        SelectedS = new() { WorldID = 100, WorldName = "水晶塔" }; Frame();
         Click("template-copy");
-        Check(Copied.Single() == HuntSTrainTemplates.All[0].NativeText && Copied[0].Contains("【手打服务器】") && Sent.Count == 0);
+        Check(HuntSTrainTemplates.All[0].TryGetNativeText(100, "水晶塔", out var water) && Copied.Single() == water &&
+              Copied[0].Split('\n').All(line => line.Contains("【水晶塔】") && line.Contains("<flag>")) && Sent.Count == 0);
+        SelectedS = new() { WorldID = 101, WorldName = "银泪湖" }; Frame(); Click("template-copy");
+        Check(Copied.Count == 2 && Copied.Last().Split('\n').All(line => line.Contains("【银泪湖】") && !line.Contains("水晶塔")));
+        SelectedS.Dead = true; Frame(); Click("template-copy");
+        Check(Copied.Count == 3 && Copied.Last() == Copied[1]);
+        SelectedS = null; Frame(); Click("template-copy"); Check(Copied.Count == 3);
+        Console.WriteLine("PASS The A function window reads HHS, refreshes both chant lines on selection changes, supports historical records and preserves the clipboard without a server");
         Click("template-add");
         Check(_saves == 1 && Settings.Custom.Single().Text == HuntSTrainTemplates.All[0].Text &&
               Settings.Collection.SequenceEqual(new[] { "a", "s" }) && Settings.A == HuntPointMacroSettings.DefaultTemplate);
@@ -98,10 +109,10 @@ internal static class PointMacroUiChecks
         Frame(); Click("copy-text");
         Check(Copied.Last() == route.Text + "水晶塔" && Sent.Count == 0 && route.Text == HuntSTrainTemplates.All.Last().Text);
         Click("save"); Start("tab:" + route.Id); Drop("drop"); Click("collection:" + route.Id);
-        Check(Copied.Count == 3 && Copied.Last() == route.Text && Sent.Count == 0);
+        Check(Copied.Count == 5 && Copied.Last() == route.Text && Sent.Count == 0);
         Console.WriteLine("PASS Plain route template can be edited, copied, saved and pinned; its compact tile only copies saved text");
 
-        var raw = string.Join("\n", HuntSTrainTemplates.All.Take(5).Select(t => t.NativeText));
+        var raw = string.Join("\n", HuntSTrainTemplates.All.Take(5).Select(t => t.TryGetNativeText(100, "水晶塔", out var text) ? text : throw new Exception("Invalid S-world fixture")));
         PasteText("text", raw);
         Click("copy-text");
         Check(Copied.Last() == raw && Sent.Count == 0);
