@@ -23,10 +23,10 @@
 沿用原来的卫月第三方订阅地址：
 
 ```
-https://raw.githubusercontent.com/Laficia/RankA-helper/main/pluginmaster.json
+https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
-此前使用 `HuntHelperCN` 地址添加的订阅继续有效。
+此前使用 `RankA-helper` 或 `HuntHelperCN` 地址添加的订阅继续保持同步有效。
 
 在卫月插件安装器中刷新仓库并搜索 **LuckyStarMOGAI**。程序集与配置独立于 LuckyStar、HHT。请先停止原 LuckyStar 和 HHT 找怪，避免同时控制导航。
 

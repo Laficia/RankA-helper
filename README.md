@@ -7,10 +7,10 @@
 在国服卫月的「设置 → 第三方插件库」加入以下地址，刷新后搜索 **RankA helper**。
 
 ```text
-https://raw.githubusercontent.com/Laficia/RankA-helper/main/pluginmaster.json
+https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
-以前用 `HuntHelperCN` 地址添加的订阅可以继续使用。从旧插件迁移时，先停用旧插件并保留配置，再安装 RankA helper。首次启用会复制旧版设置和记录。
+以前用 `RankA-helper` 或 `HuntHelperCN` 地址添加的订阅继续保持同步可用。从旧插件迁移时，先停用旧插件并保留配置，再安装 RankA helper。首次启用会复制旧版设置和记录。
 
 [使用指南](USER_GUIDE.zh-CN.md) · [下载安装包](https://github.com/Laficia/RankA-helper/releases/latest) · [回退版本](https://github.com/Laficia/RankA-helper/tree/source/rollback)
 
