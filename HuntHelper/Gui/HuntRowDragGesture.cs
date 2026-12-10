@@ -50,10 +50,19 @@ internal sealed class HuntRowDragGesture<T> where T : class
 
     public List<T>? Finish(float scale, System.Func<T, T, bool>? canDropOn = null)
     {
+        if (FinishDrop(scale, canDropOn) is not {} drop) return null;
+        var order = _rows.ToList();
+        order.Remove(drop.Source);
+        order.Insert(order.IndexOf(drop.Target) + (drop.After ? 1 : 0), drop.Source);
+        return order.SequenceEqual(_rows) ? null : order;
+    }
+
+    public (T Source, T Target, bool After)? FinishDrop(float scale, System.Func<T, T, bool>? canDropOn = null)
+    {
         // Hit testing and draw commands must use the name column's clip rectangle,
         // rather than the last action/death column rendered by the caller.
         ImGui.TableSetColumnIndex(0);
-        List<T>? result = null;
+        (T Source, T Target, bool After)? result = null;
         if (Dragging && _pressed is { } source && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
         {
             ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
@@ -73,12 +82,7 @@ internal sealed class HuntRowDragGesture<T> where T : class
                 draw.AddLine(new(target.Min.X, y), new(right, y), cue, 2 * scale);
                 draw.PopClipRect();
                 if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
-                {
-                    var order = _rows.ToList();
-                    order.Remove(source);
-                    order.Insert(order.IndexOf(target.Row) + (after ? 1 : 0), source);
-                    if (!order.SequenceEqual(_rows)) result = order;
-                }
+                    result = (source, target.Row, after);
                 break;
             }
             // Scroll the table while holding a record near its top/bottom edge.

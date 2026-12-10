@@ -2,10 +2,8 @@ using Dalamud.Bindings.ImGui;
 using HuntHelper.Managers;
 using HuntHelper.Utilities;
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using Scope = (uint WorldId, string WorldName, uint Instance);
 
 namespace HuntHelper.Gui;
 
@@ -18,10 +16,8 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
     private HuntFinderWorldCatalog catalog = HuntFinderWorldCatalog.Empty;
     private string group = "";
     private bool showBatchProgress;
-    private bool resetCandidateScroll;
-    private IReadOnlyList<Scope>? lastScopes;
-    private IReadOnlyList<Scope> visibleScopes = [];
-    private readonly List<HuntRiftStop> candidates = [];
+    private bool resetRouteScroll;
+    private readonly HuntRowDragGesture<HuntRiftStop> routeDrag = new();
     private HuntRiftStop? selected;
     private string status = "";
     private string? macroDraft;
@@ -33,7 +29,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         queries.Open();
         var loaded = MapHelpers.GetImportableWorlds(currentWorld, out var chineseRegion);
         catalog = chineseRegion ? new(loaded, true) : HuntFinderWorldCatalog.Empty;
-        lastScopes = null;
+        routeDrag.Cancel();
         showBatchProgress = false;
         status = catalog.Worlds.Count == 0
             ? (MapHelpers.WorldCatalogError.Length > 0 ? MapHelpers.WorldCatalogError : "等待国服服务器名单。")
@@ -81,43 +77,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         if (showBatchProgress && queries.BatchProgress.Length != 0) ImGui.TextWrapped(queries.BatchProgress);
         else if (queries.DirectoryStatus.Length != 0) ImGui.TextWrapped($"全区计时：{queries.DirectoryStatus}");
         ImGui.Separator();
-        DrawCandidates();
-        ImGui.Separator();
-        var visible = store.Stops;
-        ImGui.TextUnformatted($"可踩车序（{visible.Count}）");
-        if (visible.Count == 0) ImGui.TextDisabled("仅显示已核实的本轮预存点位。");
-        else
-        {
-            var height = ImGui.GetTextLineHeightWithSpacing() * Math.Min(visible.Count, 6) + 2 * ImGui.GetStyle().WindowPadding.Y;
-            if (ImGui.BeginChild("RiftRoute", new Vector2(0, height), true))
-            {
-                for (int i = 0; i < visible.Count; i++)
-                {
-                    var stop = visible[i];
-                    ImGui.PushID(stop.PointKey.ToString());
-                    float labelWidth = Math.Max(1, ImGui.GetContentRegionAvail().X - PointButtonWidth() - ImGui.GetStyle().ItemSpacing.X);
-                    if (ImGui.Selectable($"{i + 1}. {stop.WorldName} · {LineLabel(stop.Instance)}   ({stop.X:0.0}, {stop.Y:0.0})",
-                        selected?.PointKey == stop.PointKey, ImGuiSelectableFlags.None, new Vector2(labelWidth, 0)))
-                        selected = stop;
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip($"熊站候选 · 取自 {stop.FetchedAt.ToLocalTime():MM-dd HH:mm}");
-                    DrawPointButton(stop, requireSaved: true);
-                    ImGui.PopID();
-                }
-            }
-            ImGui.EndChild();
-            var current = selected == null ? null : visible.FirstOrDefault(s => s.PointKey == selected.PointKey);
-            ImGui.BeginDisabled(current == null || current == visible[0]);
-            if (ImGui.Button("上移") && current != null) Change(() => store.Move(current, -1));
-            ImGui.EndDisabled();
-            ImGui.SameLine();
-            ImGui.BeginDisabled(current == null || current == visible[^1]);
-            if (ImGui.Button("下移") && current != null) Change(() => store.Move(current, 1));
-            ImGui.EndDisabled();
-            ImGui.SameLine();
-            ImGui.BeginDisabled(current == null);
-            if (ImGui.Button("移除") && current != null) Change(() => store.Remove(current), () => selected = null);
-            ImGui.EndDisabled();
-        }
+        DrawRoute();
         if (ImGui.CollapsingHeader("踩点宏"))
         {
             var draft = macroDraft ?? getMacro();
@@ -142,71 +102,72 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         queries.CancelBatch();
         group = value;
         showBatchProgress = false;
-        resetCandidateScroll = true;
-        lastScopes = null;
+        resetRouteScroll = true;
+        routeDrag.Cancel();
         status = "";
     }
 
-    private void DrawCandidates()
+    private void DrawRoute()
     {
-        if (!ReferenceEquals(lastScopes, queries.OpenScopes))
+        var visible = store.Stops;
+        if (group.Length != 0)
+            visible = visible.Where(s => catalog.CurrentGroup(s.WorldId) == group).ToArray();
+        routeDrag.Begin(group, visible);
+        ImGui.TextUnformatted($"可踩车序（{visible.Count}）");
+        if (visible.Count == 0)
         {
-            lastScopes = queries.OpenScopes;
-            var targetWorlds = catalog.VisibleWorlds(group).Select(w => (w.WorldID, w.WorldName)).ToHashSet();
-            visibleScopes = lastScopes.Where(s => targetWorlds.Contains((s.WorldId, s.WorldName))).ToArray();
+            ImGui.TextDisabled("所选范围暂无已核实的点位。");
+            return;
         }
-        candidates.Clear();
-        foreach (var scope in visibleScopes)
-            candidates.AddRange(queries.Candidates(scope));
-        ImGui.TextUnformatted($"天外天垓 · 熊站候选（{candidates.Count}）");
-        if (candidates.Count == 0) return;
-
-        var rowHeight = ImGui.GetTextLineHeightWithSpacing();
-        var height = rowHeight * Math.Min(6, candidates.Count) + 2 * ImGui.GetStyle().WindowPadding.Y;
-        if (ImGui.BeginChild("RiftCandidates", new Vector2(0, height), true))
+        ImGui.SameLine();
+        ImGui.TextDisabled("长按行拖动排序");
+        var rowHeight = ImGui.GetTextLineHeight() + 2 * ImGui.GetStyle().CellPadding.Y;
+        var height = rowHeight * Math.Min(visible.Count, 6);
+        if (ImGui.BeginTable("RiftRoute", 2, ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg, new Vector2(0, height)))
         {
-            if (resetCandidateScroll)
+            if (resetRouteScroll)
             {
                 ImGui.SetScrollY(0);
-                resetCandidateScroll = false;
+                resetRouteScroll = false;
             }
-            var rowSize = new Vector2(1, ImGui.GetTextLineHeight());
-            foreach (var point in candidates)
+            ImGui.TableSetupColumn("服线与坐标", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, PointButtonWidth());
+            for (int i = 0; i < visible.Count; i++)
             {
-                if (!ImGui.IsRectVisible(rowSize))
-                {
-                    ImGui.Dummy(rowSize);
-                    continue;
-                }
-                bool exists = store.Contains(point);
-                ImGui.PushID(point.PointKey.ToString());
-                ImGui.BeginDisabled(exists);
-                if (ImGui.SmallButton(exists ? "已预存" : "预存") && store.IsEligible(point))
-                    Change(() => store.TryAdd(point), () => selected = point);
-                ImGui.EndDisabled();
-                ImGui.SameLine();
-                ImGui.TextUnformatted($"{point.WorldName} · {LineLabel(point.Instance)}   ({point.X:0.0}, {point.Y:0.0})");
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip($"{queries.Summary(point.Scope, DateTimeOffset.UtcNow)} · {point.FetchedAt.ToLocalTime():HH:mm} 获取");
-                DrawPointButton(point, requireSaved: false);
+                var stop = visible[i];
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
+                ImGui.TableSetColumnIndex(0);
+                // Reserve the row for scrolling without formatting every off-screen server and point.
+                if (!ImGui.IsRectVisible(new Vector2(1, ImGui.GetTextLineHeight()))) continue;
+                ImGui.PushID(stop.PointKey.ToString());
+                if (routeDrag.Selectable(stop, $"{i + 1}. {stop.WorldName} · {LineLabel(stop.Instance)}   ({stop.X:0.0}, {stop.Y:0.0})",
+                    selected?.PointKey == stop.PointKey))
+                    selected = stop;
+                if (!routeDrag.Dragging && ImGui.IsItemHovered())
+                    ImGui.SetTooltip($"{queries.Summary(stop.Scope, DateTimeOffset.UtcNow)} · {stop.FetchedAt.ToLocalTime():MM-dd HH:mm} 获取");
+                ImGui.TableSetColumnIndex(1);
+                DrawPointButton(stop);
                 ImGui.PopID();
             }
+            if (routeDrag.FinishDrop(ImGui.GetFontSize() / 16f) is {} drop)
+                Change(() => store.MoveTo(drop.Source, drop.Target, drop.After, visible));
+            ImGui.EndTable();
         }
-        ImGui.EndChild();
+        var current = selected == null ? null : visible.FirstOrDefault(s => s.PointKey == selected.PointKey);
+        ImGui.BeginDisabled(current == null);
+        if (ImGui.Button("移除") && current != null) Change(() => store.Remove(current), () => selected = null);
+        ImGui.EndDisabled();
     }
 
     private static string LineLabel(uint line) => line == 0 ? "无分线" : $"{line} 线";
 
     private static float PointButtonWidth() => ImGui.CalcTextSize("点位").X + 2 * ImGui.GetStyle().FramePadding.X;
 
-    private void DrawPointButton(HuntRiftStop point, bool requireSaved)
+    private void DrawPointButton(HuntRiftStop point)
     {
-        ImGui.SameLine();
-        var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), right - PointButtonWidth()));
         ImGui.BeginDisabled(macroBusy() || !store.IsEligible(point));
         if (ImGui.SmallButton("点位"))
-            status = sendMacro(point, requireSaved);
+            status = sendMacro(point, true);
         ImGui.EndDisabled();
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
         ImGui.BeginTooltip();

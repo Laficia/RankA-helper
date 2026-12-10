@@ -64,13 +64,13 @@ internal sealed class HuntRiftStore
         verified.Remove((worldId, worldName, instance));
 
     internal void ApplyVerification(uint worldId, string worldName, uint instance, BearRiftWindow window,
-        IReadOnlyList<HuntRiftStop> candidates) => Update((worldId, worldName, instance), window, candidates);
+        IReadOnlyList<HuntRiftStop> candidates, bool addToRoute = false) => Update((worldId, worldName, instance), window, candidates, addToRoute);
 
     internal void RefreshVerifiedTimer(uint worldId, string worldName, uint instance, BearRiftWindow window) =>
         Update((worldId, worldName, instance), window, null);
 
     private void Update((uint WorldId, string WorldName, uint Instance) scope, BearRiftWindow window,
-        IReadOnlyList<HuntRiftStop>? candidates)
+        IReadOnlyList<HuntRiftStop>? candidates, bool addToRoute = false)
     {
         var now = utcNow();
         if (window.WorldName != scope.WorldName || window.Instance != scope.Instance || window.CycleId <= 0 ||
@@ -91,7 +91,23 @@ internal sealed class HuntRiftStore
         var matches = open ? candidates?.Select(p => (p.X, p.Y)).ToHashSet() : [];
         verified[scope] = matches != null ? new(window, matches, open ? now : null)
             : sameCycle ? prior! with { Window = window } : new(window, [], null);
+        ReconcileRoute(scope, window, matches, addToRoute ? candidates : null, now);
+    }
 
+    // A new explicit fetch can use a recent map, including an empty one, without extending its lifetime.
+    internal bool AddCachedToRoute((uint WorldId, string WorldName, uint Instance) scope, IReadOnlyList<HuntRiftStop> candidates)
+    {
+        var now = utcNow();
+        if (!verified.TryGetValue(scope, out var entry) || !entry.Window.IsFresh(now) ||
+            !entry.Window.IsOpen(now) || !entry.PointsAvailable(now, TimeSpan.Zero)) return false;
+        ReconcileRoute(scope, entry.Window, entry.Points, candidates, now);
+        return true;
+    }
+
+    private void ReconcileRoute((uint WorldId, string WorldName, uint Instance) scope, BearRiftWindow window,
+        HashSet<(float, float)>? matches, IReadOnlyList<HuntRiftStop>? toAdd, DateTimeOffset now)
+    {
+        var open = window.IsOpen(now);
         // A confirmed new kill, maintenance cycle or a removed candidate retires its old stop.
         // A local route on startup has no verification. Keep those rows until their own world/line is checked.
         List<HuntRiftStop>? before = null;
@@ -110,6 +126,16 @@ internal sealed class HuntRiftStore
                 stops[i] = migrated;
             else
                 stops.RemoveAt(i);
+        }
+        if (open && toAdd is { Count: > 0 })
+        {
+            var known = stops.Where(s => s.Scope == scope).Select(s => s.PointKey).ToHashSet();
+            foreach (var point in toAdd)
+            {
+                if (point.Scope != scope || !IsEligible(point) || !known.Add(point.PointKey)) continue;
+                before ??= new(stops);
+                stops.Add(point);
+            }
         }
         if (before != null) Persist(() => { stops.Clear(); stops.AddRange(before); });
     }
@@ -154,6 +180,32 @@ internal sealed class HuntRiftStore
         if (target < 0 || target >= stops.Count) return false;
         (stops[index], stops[target]) = (stops[target], stops[index]);
         Persist(() => (stops[index], stops[target]) = (stops[target], stops[index]));
+        return true;
+    }
+
+    internal bool MoveTo(HuntRiftStop source, HuntRiftStop target, bool after, IReadOnlyList<HuntRiftStop>? visibleOrder = null)
+    {
+        if (source.PointKey == target.PointKey || !IsEligible(source) || !IsEligible(target)) return false;
+        var visibleKeys = visibleOrder?.Select(s => s.PointKey).ToHashSet();
+        var slots = Enumerable.Range(0, stops.Count).Where(i => IsEligible(stops[i]) &&
+            (visibleKeys == null || visibleKeys.Contains(stops[i].PointKey))).ToArray();
+        var before = slots.Select(i => stops[i]).ToList();
+        var reordered = new List<HuntRiftStop>(before);
+        int from = reordered.FindIndex(s => s.PointKey == source.PointKey);
+        int to = reordered.FindIndex(s => s.PointKey == target.PointKey);
+        if (from < 0 || to < 0) return false;
+        if (after) to++;
+        if (from < to) to--;
+        if (from == to) return false;
+        var moving = reordered[from];
+        reordered.RemoveAt(from);
+        reordered.Insert(to, moving);
+        void Assign(IReadOnlyList<HuntRiftStop> rows)
+        {
+            for (int i = 0; i < slots.Length; i++) stops[slots[i]] = rows[i];
+        }
+        Assign(reordered);
+        Persist(() => Assign(before));
         return true;
     }
 
