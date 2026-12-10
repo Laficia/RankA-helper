@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.17.0",
+    "AssemblyVersion": "0.0.18.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.17/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.17/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.17/latest.zip",
-    "LastUpdate": 1796880963,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
+    "LastUpdate": 1796906777,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "0.0.17：重构 /zm 界面与状态栏（修复状态文字断行，新增完整折行留言与行内屏蔽词标红预览、游戏图标快捷插入、左侧状态徽标/排序/右键菜单、预设「直发/草稿」区分与全量编辑）；修复切角色导致班次卡死、保存后短时启动使用旧数据、跨分类载入预设装等刷新、空留言预设、原生按钮225ms延迟及更新模式误显示、多屏蔽词最小化改写和常用招募符号字体缺失。"
+    "Changelog": "定时招募发布或续期后，若游戏返回的设置与当前班次不一致，会原地更改一次并重新核对。更改失败时提示原因，仍会按班次结束已确认的招募。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
