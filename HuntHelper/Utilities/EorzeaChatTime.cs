@@ -19,6 +19,22 @@ internal static partial class EorzeaChatTime
     [GeneratedRegex(Marker + Clock + @"(?![A-Za-z0-9_]|[\p{Zs}\t]*:[\p{Zs}\t]*[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EtTimePattern();
 
+    [GeneratedRegex(@"\A(?:" + Marker + ")?" + Clock + @"\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SingleEtTimePattern();
+
+    internal static string FormatInput(string input, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return "";
+        var match = SingleEtTimePattern().Match(input.Normalize(NormalizationForm.FormKC).Trim());
+        if (!match.Success) return "请输入有效时间（00:00～23:59）。";
+        var minute = ReadMinute(match);
+        return FormattableString.Invariant($"ET {minute / 60:00}:{minute % 60:00} → ") + Format([minute], now, zone);
+    }
+
+    private static int ReadMinute(Match match) =>
+        int.Parse(match.Groups["hour"].ValueSpan, CultureInfo.InvariantCulture) * 60 +
+        int.Parse(match.Groups["minute"].ValueSpan, CultureInfo.InvariantCulture);
+
     internal static IReadOnlyList<int> ParseMinutes(string text)
     {
         // Avoid normalizing ordinary chat. NFKC folds full-width ET, numerals, colon and spaces.
@@ -30,9 +46,7 @@ internal static partial class EorzeaChatTime
         var times = new List<int>();
         foreach (Match match in EtTimePattern().Matches(text))
         {
-            int hour = int.Parse(match.Groups["hour"].ValueSpan, CultureInfo.InvariantCulture);
-            int minute = int.Parse(match.Groups["minute"].ValueSpan, CultureInfo.InvariantCulture);
-            int target = hour * 60 + minute;
+            int target = ReadMinute(match);
             if (!times.Contains(target)) times.Add(target);
         }
         return times;

@@ -36,7 +36,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
     private ResNode? body;
     private ScrollingNode<ResNode>? scroll;
     private TextNode? worldLabel, nearbyPlayers, footer, emptyTitle, emptyHint;
-    private TextButtonNode? finder, huntMap, recording, macros, more, legacy, allWorlds;
+    private TextButtonNode? finder, huntMap, recording, functions, more, allWorlds;
     private TextureButtonNode? resize;
     private bool showTools, setup, dragDone;
     private readonly NativePressGesture press = new();
@@ -83,13 +83,12 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         showTools = false;
         worldButtons.Clear(); versionButtons.Clear(); tools.Clear(); items.Clear();
         body = new ResNode(); body.AttachNode(this);
-        finder = Button(body, "找怪", () => Send(NativeTrainAction.Finder));
+        finder = Button(body, "找怪", () => Send(snapshot?.Rank == "S" ? NativeTrainAction.StopMovement : NativeTrainAction.Finder));
         huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.ToggleHuntMap));
         huntMap.TextTooltip = "单击打开或关闭狩猎地图（/hh）";
         recording = Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
-        macros = Button(body, "预设宏", () => Send(NativeTrainAction.Macros));
+        functions = Button(body, "功能", () => Send(NativeTrainAction.Macros));
         more = Button(body, "更多", () => { showTools = !showTools; Layout(); });
-        legacy = Button(body, "原版窗口", () => Send(NativeTrainAction.Legacy));
         worldLabel = Label(body, "");
         nearbyPlayers = Label(body, snapshot?.NearbyPlayersText ?? "");
         nearbyPlayers.AlignmentType = AlignmentType.Right;
@@ -100,8 +99,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
             ("备份撤销", NativeTrainAction.Backups), ("设置", NativeTrainAction.Settings),
             ("清理死亡", NativeTrainAction.ClearDead), ("恢复存活", NativeTrainAction.Revive),
             ("清空标签", NativeTrainAction.Clear), ("清除全部", NativeTrainAction.ClearAll),
-            (snapshot?.Rank == "S" ? "A怪记录" : "S怪记录", NativeTrainAction.OtherRank),
-            ("原版窗口", NativeTrainAction.Legacy) })
+            (snapshot?.Rank == "S" ? "A怪记录" : "S怪记录", NativeTrainAction.OtherRank) })
         {
             var button = Button(body, label, () => Send(action));
             if (action == NativeTrainAction.ClearDead) button.TextTooltip = "只删除本车所有服务器中「死亡」已勾选的记录，可撤销。";
@@ -235,17 +233,16 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         body.Position = ContentStartPosition;
         var width = MathF.Max(310, Size.X - ContentStartPosition.X * 2);
         body.Size = new(width, MathF.Max(180, Size.Y - ContentStartPosition.Y - 12));
-        finder!.String = snapshot.Patrol ? "停止找怪" : snapshot.Moving ? "停止移动" : "找怪";
-        finder.IsVisible = snapshot.Rank == "A" || snapshot.Moving;
+        finder!.String = snapshot.Rank == "A" ? "找怪" : "停止移动";
+        finder.IsVisible = snapshot.Rank == "A" || (snapshot.Moving && !snapshot.Patrol);
         recording!.String = snapshot.Recording ? "停止录制" : "开始录制";
         recording.IsChecked = snapshot.Recording;
         var toolbar = NativeTrainToolbar.Arrange(width, finder.IsVisible);
         foreach (var slot in toolbar)
         {
-            var node = slot.Key switch { "finder" => finder, "huntMap" => huntMap, "recording" => recording, "macros" => macros, "more" => more, _ => legacy };
+            var node = slot.Key switch { "finder" => finder, "huntMap" => huntMap, "recording" => recording, "functions" => functions, "more" => more, _ => throw new ArgumentOutOfRangeException(nameof(slot)) };
             Place(node!, slot.Position.X, slot.Position.Y, slot.Width);
         }
-        legacy!.TextTooltip = "切换为紧凑原版界面；也可使用 /hht legacy";
         more!.IsChecked = showTools;
         float x = 0, y = toolbar.Max(slot => slot.Position.Y) + 34;
         foreach (var tool in tools) tool.IsVisible = showTools;

@@ -121,7 +121,7 @@ internal sealed class NativeTrainRuntime : IDisposable
                 if (request.Key == "close") slot.UserClosed = true;
                 forms.Enqueue((kind, request));
             }, changed => sizes.Enqueue((kind, changed)), InteractiveWorld) {
-                InternalName = "HHTNative" + kind, Title = kind == "Finder" ? "A 怪找怪" : "预设宏",
+                InternalName = "HHTNative" + kind, Title = kind == "Finder" ? "A 怪找怪" : "功能窗口",
                 Size = Vector2.Clamp(size, new(380, 380), new(1600, 1600)) };
         if (slot.Window == null) return;
         slot.Window.SetPatrolInput(kind == "Finder" && patrolActive());

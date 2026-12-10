@@ -17,7 +17,7 @@ internal static class NativeTrainChecks
         ("native row menus retain exact world and record identity", RowMenu),
         ("native server deletion targets the right-clicked server", WorldMenu),
         ("native version clear retains the clicked version and server", VersionMenu),
-        ("native toolbar always lays out legacy switch without overlap", ToolbarSwitch),
+        ("native toolbar has one function entry and wraps without overlap", ToolbarFunctions),
         ("native left press selects exactly once on inside release", PressClick),
         ("native held movement becomes a drag and never clicks on release", PressDrag),
         ("native outside releases and cancelled gestures cannot select", PressCancel),
@@ -28,14 +28,13 @@ internal static class NativeTrainChecks
     private static NativeTrainSnapshot Snapshot(params NativeTrainRow[] rows) =>
         new(true, "A", 101, "测试服", "附近人数：0", false, false, false, "", [], [], rows);
     private static void Require(bool condition) { if (!condition) throw new Exception("Native train presentation contract failed"); }
-    private static void ToolbarSwitch()
+    private static void ToolbarFunctions()
     {
         foreach (var finder in new[] { false, true }) foreach (var width in new[] { 310f, 350f, 420f, 560f, 900f })
         {
             var slots = NativeTrainToolbar.Arrange(width, finder);
-            Require(slots.Last().Key == "legacy" && slots[^2].Key == "more");
-            Require(slots.Count == (finder ? 6 : 5));
-            Require(slots[finder ? 1 : 0].Key == "huntMap");
+            var expected = new[] { "huntMap", "recording", "functions", "more" };
+            Require(slots.Select(s => s.Key).SequenceEqual(finder ? expected.Prepend("finder") : expected));
             Require(slots.All(s => s.Position.X >= 0 && s.Position.X + s.Width <= width));
             for (int i = 0; i < slots.Count; i++) for (int j = i + 1; j < slots.Count; j++)
                 Require(slots[i].Position.Y != slots[j].Position.Y || slots[i].Position.X + slots[i].Width <= slots[j].Position.X);

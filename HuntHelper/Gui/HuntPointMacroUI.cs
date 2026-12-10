@@ -21,6 +21,10 @@ public sealed partial class HuntPointMacroUI
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
     private bool _showVariables;
+    private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
+    private string _etInput = "", _etResult = "";
+    private bool _focusEtInput;
+    internal const string WindowTitle = "功能窗口###HuntPointMacros";
     private string _selected = "a", _sourceRank = "A", _openedFromRank = "A", _status = "";
     private string? _delete;
     internal Dictionary<string, (Vector2 Min, Vector2 Max)> ItemBounds { get; } = new();
@@ -50,6 +54,12 @@ public sealed partial class HuntPointMacroUI
     }
     public void Draw()
     {
+        DrawMacroWindow();
+        if (_etWindow.IsOpen) _etWindow.Draw(DrawEtContents);
+    }
+
+    private void DrawMacroWindow()
+    {
         if (!_open) { _drag.Cancel(); return; }
         if (NativePresentation) { _drag.Cancel(); return; }
         var scale = ImGui.GetFontSize() / 14f;
@@ -57,14 +67,25 @@ public sealed partial class HuntPointMacroUI
         ImGui.SetNextWindowSizeConstraints(new Vector2(300, 330), new Vector2(float.MaxValue));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 6) * scale);
-        if (ImGui.Begin("预设宏##HuntPointMacros", ref _open))
+        if (ImGui.Begin(WindowTitle, ref _open))
         {
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
             if (neutral.Button("变量说明", new Vector2(88, 28) * scale)) _showVariables = !_showVariables;
-            if (OpenNativeUi != null) { ImGui.SameLine(); if (neutral.Button("原生窗口", new Vector2(88, 28) * scale)) OpenNativeUi(); }
-            if (_busy()) { if (ImGui.GetWindowContentRegionMax().X - ImGui.GetCursorPosX() - ImGui.GetItemRectSize().X >= 96 * scale) ImGui.SameLine(); if (neutral.Button("取消发送", new Vector2(88, 28) * scale)) _cancel(); }
+            if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
+            if (HeaderButton("ET 换算")) ToggleEtWindow();
+            var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            if (_busy() && HeaderButton("取消发送")) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
+            ItemBounds["et-button"] = etButtonBounds;
+
+            bool HeaderButton(string label)
+            {
+                var width = 88 * scale;
+                if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X)
+                    ImGui.SameLine();
+                return neutral.Button(label, new Vector2(width, 28 * scale));
+            }
             var entries = _library.Entries;
             if (_library.Find(_selected) == null) _selected = "a";
             _drag.Begin(_sourceRank + ":" + string.Join(",", entries.Select(e => e.Id)) + ":" + string.Join(",", _library.Collection));
@@ -84,6 +105,26 @@ public sealed partial class HuntPointMacroUI
         ImGui.End();
         ImGui.PopStyleVar(2);
     }
+
+    private void ToggleEtWindow()
+    {
+        _etWindow.Toggle();
+        if (!_etWindow.IsOpen) return;
+        _focusEtInput = true;
+        UpdateEtResult();
+    }
+
+    private void DrawEtContents()
+    {
+        ImGui.TextUnformatted("艾欧泽亚时间");
+        ImGui.SetNextItemWidth(-1);
+        if (_focusEtInput) { ImGui.SetKeyboardFocusHere(); _focusEtInput = false; }
+        if (ImGui.InputTextWithHint("##EtInput", "例如 12:00、1200", ref _etInput, 48)) UpdateEtResult();
+        Remember("et-input");
+        if (_etResult.Length > 0) ImGui.TextWrapped(_etResult);
+    }
+
+    private void UpdateEtResult() => _etResult = EorzeaChatTime.FormatInput(_etInput, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
 
     private void DrawCollection(float scale)
     {

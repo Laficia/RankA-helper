@@ -47,6 +47,12 @@ public sealed partial class HuntFinderUI
             _selectedMaps.Add(_automation.Context.Territory);
     }
 
+    internal void ToggleWindow()
+    {
+        if (_open) _open = false;
+        else Open();
+    }
+
     private void StartPatrol()
     {
         if (_automation.CrystalTravelPending) { _feedback = _automation.CrystalTravelStatus; return; }

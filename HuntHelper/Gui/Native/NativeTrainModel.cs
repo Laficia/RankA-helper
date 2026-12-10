@@ -30,12 +30,12 @@ internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World
 internal enum NativeTrainAction
 {
     Close, Finder, Recording, Macros, OtherRank, World,
-    // 6 was the current-world shortcut. The compact toolbar stores these IDs in player settings.
-    Version = 7, Legacy,
-    Select, Map, Teleport, Move, Coordinates, Dead, Import, Export, Backups, Settings,
+    // Preserve the IDs stored by the compact toolbar (6 and 8 were retired shortcuts).
+    Version = 7,
+    Select = 9, Map, Teleport, Move, Coordinates, Dead, Import, Export, Backups, Settings,
     ClearDead, Revive, Clear, ReorderRow, ReorderWorld, ReorderVersion,
     SelectOnly, RowUp, RowDown, RemoveRow, ShiftWorld, DeleteWorld, ShiftVersion, ClearVersion,
-    ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds,
+    ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds, StopMovement,
 }
 
 internal sealed record NativeClearSnapshot(string Token, string Rank, string Scope, int Count, int WorldCount, bool AllWorlds);

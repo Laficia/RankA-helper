@@ -24,7 +24,7 @@ public partial class HuntTrainUI : IDisposable
     private readonly HuntPointMacroManager? _macros;
     private readonly Action? _toggleMacros;
     private readonly NavigationManager _navigation;
-    private readonly Action _openFinder;
+    private readonly Action _toggleFinder;
     private readonly Action _toggleHuntMap;
     private readonly Func<bool> _patrolActive;
     private readonly Action _stopPatrol;
@@ -109,7 +109,7 @@ public partial class HuntTrainUI : IDisposable
     }
 
     public HuntTrainUI(TrainManager trainManager, Configuration config, NavigationManager navigation, Managers.Automation.HuntAutomationManager automation,
-        Action openFinder, Action toggleHuntMap, Func<bool> patrolActive, Action stopPatrol, Func<HuntTrainMob, int?> aRankVersion,
+        Action toggleFinder, Action toggleHuntMap, Func<bool> patrolActive, Action stopPatrol, Func<HuntTrainMob, int?> aRankVersion,
         IReadOnlyList<HuntRosterEntry> roster,
         string rankLabel = "A", Func<string>? relayStatus = null, Action? toggleOther = null, HuntPointMacroManager? macros = null, Action? toggleMacros = null)
     {
@@ -122,7 +122,7 @@ public partial class HuntTrainUI : IDisposable
         _trainManager.RecordInserted += OnRecordInserted;
         _navigation = navigation;
         _automation = automation;
-        _openFinder = openFinder; _toggleHuntMap = toggleHuntMap; _patrolActive = patrolActive; _stopPatrol = stopPatrol;
+        _toggleFinder = toggleFinder; _toggleHuntMap = toggleHuntMap; _patrolActive = patrolActive; _stopPatrol = stopPatrol;
         _roster = new HuntRoster(roster);
         _versions = new TrainVersionFilter(aRankVersion, _roster, rankLabel) { ShowEmptyRosters = _settings.HuntTrainShowMissingRoster };
         _settings.HuntTrainVersionTabOrders ??= new();
@@ -373,12 +373,8 @@ public partial class HuntTrainUI : IDisposable
             changed |= ImGui.Checkbox($"使用 {next} 时传送到最近的水晶", ref _teleportMeOnCommand);
             if (!_isS) changed |= ImGui.Checkbox("外部导入时打开狩猎车", ref _showTrainUIDuringIPCImport);
         }
-        // The S window has no finder button that can double as the movement stop button.
-        if (_isS && _navigation.OwnsMovement && ImGui.Button("停止移动"))
-        {
-            if (_patrolActive()) _stopPatrol();
-            else _navigation.Stop();
-        }
+        if (!_patrolActive() && _navigation.OwnsMovement && ImGui.Button("停止移动"))
+            _navigation.Stop();
         if (!changed) return;
         SaveSettings();
         _config.Save();

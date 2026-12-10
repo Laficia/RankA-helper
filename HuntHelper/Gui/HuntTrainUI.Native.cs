@@ -88,12 +88,6 @@ public partial class HuntTrainUI
     internal void NativeDispatch(NativeTrainRequest request)
     {
         if (request.Action == NativeTrainAction.Close) { CancelNativeClear(); _huntTrainWindowVisible = false; return; }
-        if (request.Action == NativeTrainAction.Legacy)
-        {
-            CancelNativeClear();
-            _config.SetNativeHuntWindows(false);
-            return;
-        }
         if (request.Action is NativeTrainAction.ConfirmClear or NativeTrainAction.CancelClear)
         {
             if (_nativeClearRecords == null || request.Key != _nativeClearToken) return;
@@ -102,6 +96,12 @@ public partial class HuntTrainUI
         }
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
         if (request.Action == NativeTrainAction.AllWorlds) { SelectAllWorlds(); return; }
+        if (request.Action == NativeTrainAction.Finder) { _toggleFinder(); return; }
+        if (request.Action == NativeTrainAction.StopMovement)
+        {
+            if (!_patrolActive() && _navigation.OwnsMovement) _navigation.Stop();
+            return;
+        }
         if (request.Action == NativeTrainAction.ToggleHuntMap) { _toggleHuntMap(); return; }
         if (request.Action == NativeTrainAction.Macros) { _toggleMacros?.Invoke(); return; }
         if (request.Action == NativeTrainAction.OtherRank) { _toggleOther?.Invoke(); return; }
@@ -119,9 +119,6 @@ public partial class HuntTrainUI
         if (mob != null && !VisibleIndices.Contains(index)) return;
         switch (request.Action)
         {
-            case NativeTrainAction.Finder:
-                if (_patrolActive()) _stopPatrol(); else if (_navigation.OwnsMovement) _navigation.Stop(); else _openFinder();
-                break;
             case NativeTrainAction.Recording: _trainManager.RecordTrain = !_trainManager.RecordTrain; break;
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);

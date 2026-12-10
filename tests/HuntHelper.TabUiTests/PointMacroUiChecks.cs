@@ -24,6 +24,13 @@ internal static class PointMacroUiChecks
     {
         Reset(); Check(_saves == 0 && _cancels == 0 && Sent.Count == 0);
         Console.WriteLine("PASS Native compact macro editor opens without saving or sending");
+        Click("et-button"); Frame(); Frame();
+        var et = ImGuiP.FindWindowByName("###HHTEtConverter");
+        Check(!et.IsNull && et.Active && !et.Collapsed && Editor.ItemBounds.ContainsKey("et-input"));
+        SetText("et-input", "1200");
+        Click("et-button"); Frame();
+        Check(!et.Active && _saves == 0 && Sent.Count == 0 && ImGuiP.FindWindowByName(HuntPointMacroUI.WindowTitle).Active);
+        Console.WriteLine("PASS Compact function toolbar opens a focused editable ET window and closes it without changing macros");
         Check(Editor.ItemBounds.Where(p => p.Key.StartsWith("tab:") || p.Key.StartsWith("collection:") || p.Key == "add")
             .All(p => Math.Abs(p.Value.Max.Y - p.Value.Min.Y - 28 * ImGui.GetFontSize() / 14f) < .1f));
         Console.WriteLine("PASS Compact macro collection pages and add button share one 28-pixel height");
@@ -62,7 +69,7 @@ internal static class PointMacroUiChecks
     private static void Frame()
     {
         ImGui.NewFrame(); ImGui.SetNextWindowPos(new(20,20)); ImGui.SetNextWindowSize(new(_width,680));
-        Editor.Draw(); ImGui.SetWindowSize("预设宏##HuntPointMacros", new(_width,680)); ImGui.Render();
+        Editor.Draw(); ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(_width,680)); ImGui.Render();
     }
     private static Vector2 Center(string key){var b=Editor.ItemBounds[key];return(b.Min+b.Max)/2;}
     private static void Point(Vector2 p){ImGui.GetIO().AddMousePosEvent(p.X,p.Y);Frame();}

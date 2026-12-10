@@ -4,9 +4,10 @@ using System.Numerics;
 
 namespace HuntHelper.Gui;
 
-internal sealed class TrainToolWindow(string rank, string label, string id, float widthInEm)
+internal sealed class TrainToolWindow(string title, float widthInEm)
 {
-    private readonly string _title = $"{(rank == "S" ? "S 怪记录" : "狩猎车")} · {label}###{id}{rank}";
+    internal TrainToolWindow(string rank, string label, string id, float widthInEm)
+        : this($"{(rank == "S" ? "S 怪记录" : "狩猎车")} · {label}###{id}{rank}", widthInEm) { }
     private bool _open;
     private bool _focus;
     private bool _centerAfterLayout;
@@ -64,7 +65,7 @@ internal sealed class TrainToolWindow(string rank, string label, string id, floa
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse |
             ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking;
-        if (ImGui.Begin(_title, ref _open, flags)) drawContents();
+        if (ImGui.Begin(title, ref _open, flags)) drawContents();
         _lastPosition = ImGui.GetWindowPos();
         _lastSize = ImGui.GetWindowSize();
         ImGui.End();

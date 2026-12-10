@@ -13,6 +13,8 @@ internal static class EorzeaChatTimeChecks
         ("ET chat accepts full-width and ASCII times and deduplicates in message order", Parse),
         ("ET chat skips unrelated numbers, invalid clock values and embedded English words", Reject),
         ("ET schedules the current minute now and passed minutes on the next 70-minute cycle", Schedule),
+        ("Manual ET converter accepts marked and unmarked clocks and returns the next local time across midnight", ManualInput),
+        ("Manual ET converter rejects incomplete, invalid or multiple times and clears an empty result", InvalidInput),
         ("ET formats the target in local time and marks the new date at midnight", LocalDate),
         ("Reported ET12：00 and spaced chat forms produce one compact local time annotation", ReportedLinkshellMessage),
         ("ET1200 and localized ET glyphs accept compact, colon and full-width clock times", CompactAndIcons),
@@ -20,6 +22,27 @@ internal static class EorzeaChatTimeChecks
         ("ET annotates the original CWLS row locally with its map payload and supports a private Echo test", SameChatLine),
         ("ET1200 and boxed clock messages annotate the original row exactly once", AnnotateGameClocks),
     ];
+
+    private static void ManualInput()
+    {
+        var now = DateTimeOffset.UnixEpoch.AddHours(15).AddMinutes(50);
+        var zone = TimeZoneInfo.CreateCustomTimeZone("CN", TimeSpan.FromHours(8), "CN", "CN");
+        foreach (var text in new[] { "  ET 07:00 ", "７：００", "７００", "07：00", "ＥＴ０７００", "\uE0DB0700" })
+            if (EorzeaChatTime.FormatInput(text, now, zone) != "ET 07:00 → 本地 01-02 00:40")
+                throw new Exception($"Incorrect local date or time for {text}");
+        if (EorzeaChatTime.FormatInput("0000", DateTimeOffset.UnixEpoch, zone) != "ET 00:00 → 本地 08:00")
+            throw new Exception("Current ET minute should use the current local time");
+    }
+
+    private static void InvalidInput()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        foreach (var text in new[] { "24:00", "1260", "ET", "12:", "ET12:00 ET13:00", "12345", "test 1200", "12:00am", "12:00," })
+            if (EorzeaChatTime.FormatInput(text, now, TimeZoneInfo.Utc) != "请输入有效时间（00:00～23:59）。")
+                throw new Exception($"Invalid ET input was accepted: {text}");
+        if (EorzeaChatTime.FormatInput("  ", now, TimeZoneInfo.Utc) != "")
+            throw new Exception("Empty input retained a calculated time");
+    }
 
     private static void Parse()
     {

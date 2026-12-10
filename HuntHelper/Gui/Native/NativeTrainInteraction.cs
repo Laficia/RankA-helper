@@ -13,7 +13,7 @@ internal static class NativeTrainToolbar
     {
         var result = new List<NativeToolbarSlot>();
         float x = 0, y = 0;
-        foreach (var (key, size) in new[] { ("finder", 74f), ("huntMap", 80f), ("recording", 84f), ("macros", 76f), ("more", 56f), ("legacy", 84f) })
+        foreach (var (key, size) in new[] { ("finder", 74f), ("huntMap", 80f), ("recording", 84f), ("functions", 66f), ("more", 56f) })
         {
             if (key == "finder" && !finder) continue;
             if (x > 0 && x + size > width) { x = 0; y += 34; }

@@ -20,6 +20,13 @@ internal static class NativeMacroChecks
         Check(!ui.NativeSnapshot().Rows.Any(r => r.Key == "variables"));
         Console.WriteLine("PASS Compact native macro help starts collapsed and toggles without saving or sending");
         ui.NativeDispatch(new("text:s", "/sh <name><flag> <wait.2>\n/echo 中文 <sever>"));
+        Check(!ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected);
+        ui.NativeDispatch(new("et"));
+        Check(ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected);
+        ui.NativeDispatch(new("et"));
+        Check(!ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected &&
+              ui.NativeSnapshot().Rows.Single(r => r.Key == "text:s").Value.Contains("中文") && saves == 0 && sends.Count == 0);
+        Console.WriteLine("PASS Native ET toolbar toggles its converter and preserves the unsaved S macro");
         ui.NativeDispatch(new("send", "s"));
         Check(sends.Single() == (HuntPointMacroSettings.DefaultTemplate, "S") && saves == 0);
         ui.NativeDispatch(new("save")); ui.NativeDispatch(new("send", "s"));
