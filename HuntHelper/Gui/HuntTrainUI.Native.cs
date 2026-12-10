@@ -98,7 +98,7 @@ public partial class HuntTrainUI
             return;
         }
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
-        if (request.Action == NativeTrainAction.OpenHuntMap) { _openHuntMap(); return; }
+        if (request.Action == NativeTrainAction.ToggleHuntMap) { _toggleHuntMap(); return; }
         // Discard stale row actions if the player changes tabs before a native click is processed.
         if (request.World != _trainManager.SelectedWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);

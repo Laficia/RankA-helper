@@ -18,7 +18,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Speech.Synthesis;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace HuntHelper.Gui
@@ -169,22 +168,20 @@ namespace HuntHelper.Gui
         //window bools      
         private bool _showDatabaseListWindow = false;
 
-        private bool _mapVisible = false;
         private bool _focusMapOnOpen;
-        public bool MapVisible
+        internal bool MapVisible
         {
-            get => _mapVisible;
-            set => _mapVisible = value;
+            get => _configuration.MapWindowVisible;
+            set
+            {
+                _configuration.MapWindowVisible = value;
+                _focusMapOnOpen = value;
+            }
         }
+
+        internal void ToggleWindow() => MapVisible = !MapVisible;
 
         private bool _settingsVisible = false;
-
-        internal void OpenWindow()
-        {
-            MapVisible = _configuration.MapWindowVisible = true;
-            _focusMapOnOpen = true;
-            CheckMapImageVer();
-        }
 
         public bool SettingsVisible
         {
@@ -197,6 +194,7 @@ namespace HuntHelper.Gui
             MapDataManager mapDataManager, IGameGui gameGui)
         {
             _configuration = configuration;
+            MapVisible = false;
 
             _clientState = clientState;
             _playerState = playerState;
@@ -288,7 +286,7 @@ namespace HuntHelper.Gui
 
             ImGui.SetNextWindowSize(new Vector2(_currentWindowSize, _currentWindowSize), ImGuiCond.Always);
             ImGui.SetNextWindowSizeConstraints(new Vector2(512, -1), new Vector2(float.MaxValue, -1)); //disable manual resize vertical
-            ImGui.SetNextWindowPos(_mapWindowPos, ImGuiCond.Appearing);
+            ImGui.SetNextWindowPos(_mapWindowPos, _focusMapOnOpen ? ImGuiCond.Always : ImGuiCond.Appearing);
             if (_focusMapOnOpen)
             {
                 ImGui.SetNextWindowCollapsed(false);
@@ -298,7 +296,8 @@ namespace HuntHelper.Gui
             ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(0, 0));
             ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(_mapWindowColour.X, _mapWindowColour.Y, _mapWindowColour.Z, _mapWindowOpacityAsPercentage / 100f));
-            if (ImGui.Begin("狩猎地图###Hunt Helper", ref _mapVisible, (ImGuiWindowFlags)_huntWindowFlag))
+            var open = MapVisible;
+            if (ImGui.Begin("狩猎地图###Hunt Helper", ref open, (ImGuiWindowFlags)_huntWindowFlag))
             {
                 _currentWindowSize = (int)ImGui.GetWindowSize().X;
                 _mapWindowPos = ImGui.GetWindowPos();
@@ -387,6 +386,7 @@ namespace HuntHelper.Gui
             ImGui.PopStyleColor();
             ImGui.End();
             ImGui.PopStyleVar(2);
+            if (!open) MapVisible = false;
         }
         private void DrawOptionsWindow()
         {
@@ -1198,14 +1198,7 @@ namespace HuntHelper.Gui
             _mapImageOpacityAsPercentage = toApply.MapOpacity;
             _mapWindowOpacityAsPercentage = toApply.WindowOpacity;
             _useMapImages = toApply.UseMap;
-            Task.Run(() => ChangeMapWindowPosition(toApply));
-        }
-
-        private void ChangeMapWindowPosition(Preset toApply)
-        {
-            MapVisible = false;
             _mapWindowPos = toApply.WindowPosition;
-            Thread.Sleep(50);
             MapVisible = true;
         }
 
@@ -1877,7 +1870,7 @@ namespace HuntHelper.Gui
 
 
 
-        public void CheckMapImageVer()
+        private void CheckMapImageVer()
         {
             if (_disposed || !_useMapImages || !MapVisible || _mapImagesRequested) return;
             _mapImagesRequested = true;

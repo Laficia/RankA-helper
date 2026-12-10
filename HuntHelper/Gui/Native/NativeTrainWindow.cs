@@ -84,8 +84,8 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         worldButtons.Clear(); versionButtons.Clear(); tools.Clear(); items.Clear();
         body = new ResNode(); body.AttachNode(this);
         finder = Button(body, "找怪", () => Send(NativeTrainAction.Finder));
-        huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.OpenHuntMap));
-        huntMap.TextTooltip = "打开狩猎地图（/hh）";
+        huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.ToggleHuntMap));
+        huntMap.TextTooltip = "单击打开或关闭狩猎地图（/hh）";
         recording = Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
         macros = Button(body, "预设宏", () => Send(NativeTrainAction.Macros));
         more = Button(body, "更多", () => { showTools = !showTools; Layout(); });

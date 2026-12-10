@@ -60,14 +60,14 @@ internal static class CompactToolbarChecks
         }
 
         Frame(); Frame();
-        uint mapId = (uint)NativeTrainAction.OpenHuntMap;
+        uint mapId = (uint)NativeTrainAction.ToggleHuntMap;
         Check(order.SequenceEqual(new uint[] { 19, 20, 17, mapId, 2, 21, 16, 15 }), "stored toolbar action IDs changed");
         var record = bounds[NativeTrainAction.Recording];
         var import = bounds[NativeTrainAction.Import];
         Check(order.Count == 8 && record.Min.Y == bounds[NativeTrainAction.ClearDead].Min.Y &&
             record.Max.X == import.Max.X && record.Min.Y < import.Min.Y, "recording defaults to the first row on the right");
-        Check(bounds[NativeTrainAction.OpenHuntMap].Min.X > bounds[NativeTrainAction.Backups].Max.X &&
-            bounds[NativeTrainAction.OpenHuntMap].Max.X < record.Min.X, "hunt map fits between backup and recording");
+        Check(bounds[NativeTrainAction.ToggleHuntMap].Min.X > bounds[NativeTrainAction.Backups].Max.X &&
+            bounds[NativeTrainAction.ToggleHuntMap].Max.X < record.Min.X, "hunt map fits between backup and recording");
         Aim(NativeTrainAction.Recording); Mouse(true); Mouse(false);
         Check(clicks.SequenceEqual(new[] { NativeTrainAction.Recording }) && saves == 0, "short click activates exactly once");
         Hold(NativeTrainAction.Clear); Mouse(false);
@@ -137,5 +137,13 @@ internal static class CompactToolbarChecks
         Frame(); Frame();
         Check(order.SequenceEqual(new uint[] { 16, 2, 20, 15, 19, 17, mapId, 21 }) && saves == beforeMigration + 1,
             "upgrading a custom toolbar keeps all old positions relative to each other");
+
+        var beforeMapClicks = clicks.Count;
+        Aim(NativeTrainAction.ToggleHuntMap); Mouse(true); Mouse(false);
+        Aim(NativeTrainAction.ToggleHuntMap); Mouse(true); Mouse(false);
+        Check(mapId == 36 && clicks.Skip(beforeMapClicks).SequenceEqual(new[] {
+            NativeTrainAction.ToggleHuntMap, NativeTrainAction.ToggleHuntMap }),
+            "two consecutive map clicks must dispatch exactly two toggles using the saved icon ID");
+        Console.WriteLine("PASS The compact map icon dispatches one toggle per click and retains its saved toolbar position");
     }
 }

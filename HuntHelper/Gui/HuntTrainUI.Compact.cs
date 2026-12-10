@@ -293,7 +293,7 @@ public partial class HuntTrainUI
             NativeTrainAction.ClearDead => (FontAwesomeIcon.History, "清理死亡\n移除当前标签中已标记死亡的记录。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n查看操作前的备份，选择要恢复的记录。"),
-            NativeTrainAction.OpenHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n打开 /hh 狩猎地图。"),
+            NativeTrainAction.ToggleHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n单击打开或关闭 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, "清空当前标签\n清除当前服务器、当前标签的记录，可从备份撤销。"),

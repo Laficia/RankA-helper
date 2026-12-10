@@ -25,7 +25,7 @@ public partial class HuntTrainUI : IDisposable
     private readonly Action? _openMacros;
     private readonly NavigationManager _navigation;
     private readonly Action _openFinder;
-    private readonly Action _openHuntMap;
+    private readonly Action _toggleHuntMap;
     private readonly Func<bool> _patrolActive;
     private readonly Action _stopPatrol;
     private readonly TrainVersionFilter _versions;
@@ -85,7 +85,7 @@ public partial class HuntTrainUI : IDisposable
     }
 
     public HuntTrainUI(TrainManager trainManager, Configuration config, NavigationManager navigation, Managers.Automation.HuntAutomationManager automation,
-        Action openFinder, Action openHuntMap, Func<bool> patrolActive, Action stopPatrol, Func<HuntTrainMob, int?> aRankVersion,
+        Action openFinder, Action toggleHuntMap, Func<bool> patrolActive, Action stopPatrol, Func<HuntTrainMob, int?> aRankVersion,
         IReadOnlyList<HuntRosterEntry> roster, Func<(uint World, uint Territory, uint Instance, bool Ready)> location,
         string rankLabel = "A", Func<string>? relayStatus = null, Action? openOther = null, HuntPointMacroManager? macros = null, Action? openMacros = null)
     {
@@ -97,7 +97,7 @@ public partial class HuntTrainUI : IDisposable
         _trainManager.RecordInserted += OnRecordInserted;
         _navigation = navigation;
         _automation = automation;
-        _openFinder = openFinder; _openHuntMap = openHuntMap; _patrolActive = patrolActive; _stopPatrol = stopPatrol;
+        _openFinder = openFinder; _toggleHuntMap = toggleHuntMap; _patrolActive = patrolActive; _stopPatrol = stopPatrol;
         _roster = new HuntRoster(roster);
         _instances = new HuntInstanceLayout(_settings.HuntTrainMapInstanceCounts ??= new());
         _location = location;

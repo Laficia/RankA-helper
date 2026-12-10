@@ -11,7 +11,7 @@ internal sealed class CompactTrainToolbar
 {
     private static readonly uint[] DefaultOrder =
     [
-        (uint)NativeTrainAction.ClearDead, (uint)NativeTrainAction.Revive, (uint)NativeTrainAction.Backups, (uint)NativeTrainAction.OpenHuntMap, (uint)NativeTrainAction.Recording,
+        (uint)NativeTrainAction.ClearDead, (uint)NativeTrainAction.Revive, (uint)NativeTrainAction.Backups, (uint)NativeTrainAction.ToggleHuntMap, (uint)NativeTrainAction.Recording,
         (uint)NativeTrainAction.Clear, (uint)NativeTrainAction.Export, (uint)NativeTrainAction.Import,
     ];
     private const float ButtonHeight = 28;
@@ -24,8 +24,8 @@ internal sealed class CompactTrainToolbar
     {
         if (ImGui.IsKeyPressed(ImGuiKey.Escape)) drag.Cancel();
         var backupIndex = order.IndexOf((uint)NativeTrainAction.Backups);
-        bool addMapToSavedOrder = backupIndex >= 0 && !order.Contains((uint)NativeTrainAction.OpenHuntMap);
-        if (addMapToSavedOrder) order.Insert(backupIndex + 1, (uint)NativeTrainAction.OpenHuntMap);
+        bool addMapToSavedOrder = backupIndex >= 0 && !order.Contains((uint)NativeTrainAction.ToggleHuntMap);
+        if (addMapToSavedOrder) order.Insert(backupIndex + 1, (uint)NativeTrainAction.ToggleHuntMap);
         WorldTabOrder.Synchronize(order, DefaultOrder);
         bounds.Clear();
         var size = new Vector2(34, ButtonHeight) * scale;
