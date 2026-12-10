@@ -20,7 +20,7 @@ internal static class RosterChecks
         ("instance inference stays isolated by server and territory", InstanceIsolation),
         ("live non-instanced observations override stale historical instance counts", LiveSingle),
         ("unknown-instance imports cannot fill numbered instance slots", UnknownInstance),
-        ("per-map overrides persist and automatic mode removes only that override", InstanceOverrides),
+        ("legacy per-world overrides do not change automatically detected instances", LegacyOverridesIgnored),
         ("deleting a discovered instance restores only its own placeholder", DeleteInstance),
         ("disabling placeholders hides empty versions and falls back to remaining records", HiddenVersions),
         ("version tab order persists separately for each server", VersionOrder)
@@ -80,8 +80,8 @@ internal static class RosterChecks
         MappedCatalog().Snapshot(world, 7, records, map => layout.Instances(world, map, records));
     private static void MixedMaps()
     {
-        var layout = new HuntInstanceLayout(new());
-        layout.SetMode(101, 100, 3);
+        var layout = new HuntInstanceLayout();
+        layout.Observe(101, 100, 3);
         var snapshot = Snapshot(layout, Array.Empty<HuntTrainMob>());
         Check(snapshot.Progress == new HuntRosterProgress(0, 8));
         Check(snapshot.Missing.Count(s => s.TerritoryId == 100) == 6);
@@ -89,7 +89,7 @@ internal static class RosterChecks
     }
     private static void InstanceDiscovery()
     {
-        var layout = new HuntInstanceLayout(new()); layout.SetMode(101, 100, 3);
+        var layout = new HuntInstanceLayout(); layout.Observe(101, 100, 3);
         var rows = new[] { Sighting(1, 100, 1) };
         var snapshot = Snapshot(layout, rows);
         Check(snapshot.Progress == new HuntRosterProgress(1, 8));
@@ -98,7 +98,7 @@ internal static class RosterChecks
     }
     private static void InstanceIsolation()
     {
-        var layout = new HuntInstanceLayout(new()); layout.Observe(101, 100, 3);
+        var layout = new HuntInstanceLayout(); layout.Observe(101, 100, 3);
         var rows = new[] { Sighting(1, 100, 2), Sighting(1, 100, 9, 102), Sighting(3, 200, 0) };
         Check(layout.Instances(101, 100, rows).SequenceEqual(new uint[] { 1, 2, 3 }));
         Check(layout.Instances(101, 200, rows).SequenceEqual(new uint[] { 0 }));
@@ -107,41 +107,46 @@ internal static class RosterChecks
     }
     private static void LiveSingle()
     {
-        var layout = new HuntInstanceLayout(new()); var rows = new[] { Sighting(1, 100, 3) };
+        var layout = new HuntInstanceLayout(); var rows = new[] { Sighting(1, 100, 3) };
         Check(layout.Instances(101, 100, rows).Count == 3);
         layout.Observe(101, 100, 0);
         Check(layout.Instances(101, 100, rows).SequenceEqual(new uint[] { 0 }));
         Check(rows.Length == 1 && rows[0].Instance == 3);
-        layout.SetMode(101, 100, 2); Check(layout.Instances(101, 100, rows).Count == 2);
+        layout.Observe(101, 100, 2); Check(layout.Instances(101, 100, []).SequenceEqual(new uint[] { 1, 2 }));
     }
     private static void UnknownInstance()
     {
-        var layout = new HuntInstanceLayout(new()); layout.SetMode(101, 100, 2);
+        var layout = new HuntInstanceLayout(); layout.Observe(101, 100, 2);
         var rows = new[] { Sighting(1, 100, 0) };
         Check(Snapshot(layout, rows).Progress.Found == 0);
         Check(Snapshot(layout, rows).Missing.Count(s => s.Entry.NameId == 1) == 2);
         Check(rows[0].Instance == 0 && rows.Length == 1);
     }
-    private static void InstanceOverrides()
+    private static void LegacyOverridesIgnored()
     {
-        var config = new HuntHelper.Configuration(); var layout = new HuntInstanceLayout(config.HuntTrainMapInstanceCounts);
-        layout.SetMode(101, 100, 3); layout.SetMode(101, 200, 1); layout.SetMode(102, 100, 2);
-        var restored = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntHelper.Configuration>(Newtonsoft.Json.JsonConvert.SerializeObject(config))!;
-        var loaded = new HuntInstanceLayout(restored.HuntTrainMapInstanceCounts);
-        Check(loaded.Mode(101, 100) == 3 && loaded.Mode(101, 200) == 1 && loaded.Mode(102, 100) == 2);
-        loaded.SetMode(101, 100, 0);
-        Check(loaded.Mode(101, 100) == 0 && loaded.Mode(101, 200) == 1 && loaded.Mode(102, 100) == 2);
-        loaded.SetMode(101, 200, 0); Check(!restored.HuntTrainMapInstanceCounts.ContainsKey(101));
+        const string legacy = """{"HuntTrainMapInstanceCounts":{"101":{"100":9}},"SRankTrain":{"HuntTrainMapInstanceCounts":{"102":{"200":2}}}}""";
+        var config = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntHelper.Configuration>(legacy)!;
+        var saved = JObject.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(config));
+        Check(saved["HuntTrainMapInstanceCounts"] == null && saved["SRankTrain"]?["HuntTrainMapInstanceCounts"] == null);
+        var layout = new HuntInstanceLayout();
+        layout.Observe(0, 100, 9);
+        layout.Observe(101, 100, 10);
+        Check(layout.Instances(101, 100, []).SequenceEqual(new uint[] { 0 }));
+        var imported = new[] { Sighting(1, 100, 2) };
+        Check(layout.Instances(101, 100, imported).SequenceEqual(new uint[] { 1, 2 }));
+        layout.Observe(101, 100, 0);
+        Check(layout.Instances(101, 100, imported).SequenceEqual(new uint[] { 0 }));
+        Check(imported[0].Instance == 2 && layout.Instances(102, 200, imported).SequenceEqual(new uint[] { 0 }));
     }
     private static void DeleteInstance()
     {
-        var layout = new HuntInstanceLayout(new()); layout.SetMode(101, 100, 2);
+        var layout = new HuntInstanceLayout(); layout.Observe(101, 100, 2);
         var rows = new List<HuntTrainMob> { Sighting(1, 100, 1), Sighting(1, 100, 2) };
         Check(Snapshot(layout, rows).Progress.Found == 2);
         rows.RemoveAt(0);
         var missing = Snapshot(layout, rows).Missing.Where(s => s.Entry.NameId == 1).ToList();
         Check(missing.Count == 1 && missing[0].Instance == 1 && rows[0].Instance == 2);
-        var automatic = new HuntInstanceLayout(new());
+        var automatic = new HuntInstanceLayout();
         var automaticRows = new List<HuntTrainMob> { Sighting(1, 100, 1), Sighting(1, 100, 2) };
         Check(Snapshot(automatic, automaticRows).Progress.Total == 6);
         automaticRows.RemoveAt(1);

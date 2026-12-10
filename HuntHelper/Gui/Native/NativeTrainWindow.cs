@@ -277,11 +277,9 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         foreach (var group in grouped)
         {
             Item item;
-            if (snapshot.GroupByMap || snapshot.AllWorlds)
+            if (snapshot.AllWorlds)
             {
-                var key = snapshot.GroupByMap
-                    ? $"{snapshot.World}/{group.Territory}/{group.Instance}/{group.Rows[0].Key}"
-                    : $"server/{group.Rows[0].WorldId}";
+                var key = $"server/{group.WorldId}";
                 item = used < items.Count ? items[used] : CreateItem(); used++;
                 item.Hide(); item.Header = true; item.GroupKey = key;
                 Place(item.Name, 0, rowY, listWidth, 28);
@@ -290,7 +288,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
                 item.Name.Paint(Accent(), Accent());
                 item.Name.IsEnabled = true;
                 item.Name.IsChecked = false;
-                item.Name.TextTooltip = snapshot.GroupByMap ? "点击折叠或展开此地图" : "点击折叠或展开此服务器";
+                item.Name.TextTooltip = "点击折叠或展开此服务器";
                 rowY += 34;
                 if (collapsed.Contains(key)) continue;
             }
@@ -299,21 +297,18 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
                 item = used < items.Count ? items[used] : CreateItem(); used++;
                 item.Hide(); item.Header = false; item.Row = row;
                 var textWidth = MathF.Max(72, listWidth - 220);
-                var mapWidth = snapshot.GroupByMap ? 0 : Math.Clamp(textWidth * .44f, 42, 148);
-                var nameWidth = snapshot.GroupByMap ? textWidth : MathF.Max(32, textWidth - mapWidth - 8);
+                var mapWidth = Math.Clamp(textWidth * .44f, 42, 148);
+                var nameWidth = MathF.Max(32, textWidth - mapWidth - 8);
                 Place(item.Name, 4, rowY, nameWidth);
                 item.Name.String = row.Name + (row.Missing ? " · 未发现" : row.Dead ? " · 已死亡" : ""); item.Name.TextTooltip = row.Tooltip;
                 item.Name.IsChecked = row.Selected; item.Name.IsEnabled = !row.Missing;
                 item.Name.LabelNode.AlignmentType = AlignmentType.Left;
                 item.Name.Paint(row.Missing ? Semantic(false) : row.Dead ? Muted() : ColorHelper.GetColor(8), Accent());
-                if (!snapshot.GroupByMap)
-                {
-                    Place(item.Map, nameWidth + 12, rowY, mapWidth);
-                    item.Map.String = row.Map + (row.Instance == 0 ? "" : $" · {row.Instance}线");
-                    item.Map.IsChecked = false; item.Map.IsEnabled = !row.Missing;
-                    item.Map.TextTooltip = row.Map + "\n点击在游戏地图中查看此记录的点位";
-                    item.Map.Paint(Muted(), Accent());
-                }
+                Place(item.Map, nameWidth + 12, rowY, mapWidth);
+                item.Map.String = row.Map + (row.Instance == 0 ? "" : $" · {row.Instance}线");
+                item.Map.IsChecked = false; item.Map.IsEnabled = !row.Missing;
+                item.Map.TextTooltip = row.Map + "\n点击在游戏地图中查看此记录的点位";
+                item.Map.Paint(Muted(), Accent());
                 if (!row.Missing)
                 {
                     var actionX = listWidth - 212;

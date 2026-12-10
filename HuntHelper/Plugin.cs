@@ -150,7 +150,6 @@ namespace HuntHelper
             };
             SRankManager = new TrainManager(chatGui, gameGui, Path.Combine(pluginInterface.ConfigDirectory.FullName,"SRankTrain.json"),
                 playerState, mob => HuntManager.GetSRankVersion(mob.MobID).HasValue);
-            SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration);
             EorzeaClock = new EorzeaChatClock(chatGui);
 
             MapUi = new MapUI(this.Configuration, clientState, playerState, objectTable, HuntManager, MapDataManager, gameGui);
@@ -162,6 +161,7 @@ namespace HuntHelper
             StopCommandObserver = new NavigationStopCommandObserver(gameInterop, NavigationManager);
             Automation = new HuntAutomationManager(clientState, playerState, objectTable, condition, aeth, dataManager,
                 TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, SRankManager);
+            SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration, Automation.GetMapInstances);
             HuntFinderUI = new HuntFinderUI(Automation, Configuration);
             HuntFinderUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             Configuration.PointMacros ??= new();
@@ -174,12 +174,10 @@ namespace HuntHelper
                     : $"来源 {(rank == "S" ? "HHS" : "HHT")} 暂无选中怪物；可发送不含怪物变量的文字宏");
             HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.Open, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
-                () => { var c = Automation.Context; return (c.World, c.Territory, c.Instance, c.Ready && c.LoggedIn); },
-                relayStatus:()=>SonarRecorder.AStatus,openOther:()=>{if(SRankUI is { } ui) ui.HuntTrainWindowVisible=true;}, macros: PointMacros, openMacros: () => PointMacroUI.Open("A"));
+                relayStatus: () => SonarRecorder.AStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
             SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
-                ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster,
-                ()=>{var c=Automation.Context;return(c.World,c.Territory,c.Instance,c.Ready&&c.LoggedIn);},"S",
-                ()=>SonarRecorder.SStatus,()=>HuntTrainUI.HuntTrainWindowVisible=true, PointMacros, () => PointMacroUI.Open("S"));
+                ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
+                () => SonarRecorder.SStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
             bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
@@ -292,7 +290,7 @@ namespace HuntHelper
         private void ToggleHuntTrainUI(HuntTrainUI window, bool sRank = false)
         {
             if (window.HuntTrainWindowVisible && Configuration.UseNativeHuntWindows && NativeTrains.IsTrainCloseLocked(sRank)) return;
-            window.HuntTrainWindowVisible = !window.HuntTrainWindowVisible;
+            window.ToggleWindow();
         }
 
         private void ScanHuntTrain()

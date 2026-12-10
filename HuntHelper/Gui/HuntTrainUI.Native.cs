@@ -70,7 +70,7 @@ public partial class HuntTrainUI
         }).ToList();
         if (!AllWorldsSelected && rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
         {
-            var roster = _roster.Snapshot(world, version.Value, records, territory => _instances.Instances(world, territory, records));
+            var roster = _roster.Snapshot(world, version.Value, records, territory => _automation.GetMapInstances(world, territory));
             rows.AddRange(roster.Missing.Select(slot => new NativeTrainRow("", slot.TerritoryId, slot.Instance,
                 slot.TerritoryId == 0 ? "地图待识别" : MapHelpers.GetMapName(slot.TerritoryId), slot.Entry.Name,
                 true, false, false, false, false, "尚未发现", "该服务器、该分线尚无此怪记录", WorldId: world)));
@@ -78,7 +78,7 @@ public partial class HuntTrainUI
         var status = new[] { _relayStatus?.Invoke(), _macros?.Status, _navigation.LastMessage, _automation.CrystalTravelStatus, _trainActionMessage, _trainManager.ActionError }
             .LastOrDefault(message => !string.IsNullOrWhiteSpace(message)) ?? "";
         return new(nativeVisible, _rankLabel, world, current.WorldName, NearbyPlayersText, _trainManager.RecordTrain,
-            _patrolActive(), _navigation.OwnsMovement, _settings.NativeTrainGroupByMap, status,
+            _patrolActive(), _navigation.OwnsMovement, status,
             worldOrder.Select(id => worlds.First(w => w.WorldID == id)).Select(w => new NativeTrainTab(w.WorldID, $"{w.WorldName} ({w.Count})", w.WorldID == world)).ToArray(),
             versionOrder.Select(id => groups.First(g => VersionKey(g.Version) == id)).Select(g => new NativeTrainTab(VersionKey(g.Version), g.DisplayLabel, g.Version == version)).ToArray(), rows,
             _nativeClearRecords == null ? null : new NativeClearSnapshot(_nativeClearToken, _rankLabel, _nativeClearLabel,
@@ -103,6 +103,15 @@ public partial class HuntTrainUI
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
         if (request.Action == NativeTrainAction.AllWorlds) { SelectAllWorlds(); return; }
         if (request.Action == NativeTrainAction.ToggleHuntMap) { _toggleHuntMap(); return; }
+        if (request.Action == NativeTrainAction.Macros) { _toggleMacros?.Invoke(); return; }
+        if (request.Action == NativeTrainAction.OtherRank) { _toggleOther?.Invoke(); return; }
+        if (request.Action == NativeTrainAction.Export) { _exportWindow.Toggle(); return; }
+        if (request.Action == NativeTrainAction.Backups)
+        {
+            _backupWindow.Toggle();
+            if (!_backupWindow.IsOpen) { _pendingRestore = null; _openRestore = false; }
+            return;
+        }
         // Discard stale row actions if the player changes tabs before a native click is processed.
         if (request.World != DisplayWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);
@@ -114,8 +123,6 @@ public partial class HuntTrainUI
                 if (_patrolActive()) _stopPatrol(); else if (_navigation.OwnsMovement) _navigation.Stop(); else _openFinder();
                 break;
             case NativeTrainAction.Recording: _trainManager.RecordTrain = !_trainManager.RecordTrain; break;
-            case NativeTrainAction.Macros: _openMacros?.Invoke(); break;
-            case NativeTrainAction.OtherRank: _openOther?.Invoke(); break;
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);
                 _trainActionMessage = ""; break;
@@ -133,8 +140,6 @@ public partial class HuntTrainUI
                 var code = ""; try { code = ImGui.GetClipboardText(); } catch { }
                 _trainManager.Import(code); _nativePanel = "导入";
                 _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"; break;
-            case NativeTrainAction.Export: _exportWindow.Open(); break;
-            case NativeTrainAction.Backups: _backupWindow.Open(); break;
             case NativeTrainAction.Settings:
                 _nativePanel = "设置";
                 _focusTrainSettings = true;

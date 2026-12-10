@@ -20,14 +20,16 @@ public sealed class SonarChatRecorder : IDisposable
     private readonly HuntManager _hunts;
     private readonly TrainManager _a, _s;
     private readonly Configuration _config;
+    private readonly Func<uint, uint, IReadOnlyList<uint>> _mapInstances;
     private readonly Dictionary<char, uint> _glyphs = new();
     private readonly HuntRelayWorldCatalog _worlds = new(MapHelpers.GetImportableWorlds);
     public string AStatus { get; private set; } = string.Empty;
     public string SStatus { get; private set; } = string.Empty;
 
     public SonarChatRecorder(IChatGui chat, IClientState client, IDataManager data, HuntManager hunts,
-        TrainManager a, TrainManager s, Configuration config)
+        TrainManager a, TrainManager s, Configuration config, Func<uint, uint, IReadOnlyList<uint>> mapInstances)
     {
+        _mapInstances = mapInstances;
         _chat=chat;_client=client;_data=data;_hunts=hunts;_a=a;_s=s;_config=config;
         for(uint i=1;i<=9;i++) foreach(var glyph in i.GetInstanceGlyph()) _glyphs[glyph]=i;
         _chat.ChatMessage += OnChat;
@@ -97,9 +99,7 @@ public sealed class SonarChatRecorder : IDisposable
                 var syncEnabled = rank == "A" ? _config.SonarSyncAKills : _config.SonarSyncSKills;
                 if (!syncEnabled) return;
                 var targetManager = rank == "A" ? _a : _s;
-                var counts = rank == "A" ? _config.HuntTrainMapInstanceCounts : _config.SRankTrain.HuntTrainMapInstanceCounts;
-                if (relay.Mob.Instance == 0 && counts.TryGetValue(relay.Mob.WorldID, out var maps) &&
-                    maps.TryGetValue(relay.Mob.TerritoryID, out var count) && count > 1)
+                if (relay.Mob.Instance == 0 && _mapInstances(relay.Mob.WorldID, relay.Mob.TerritoryID)[0] != 0)
                 { Report(rank, "未标记死亡：击杀播报未指定分线"); return; }
                 var marked = targetManager.MarkSonarKilled(relay.Mob, DateTime.UtcNow, out var reason);
                 Report(rank, marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);

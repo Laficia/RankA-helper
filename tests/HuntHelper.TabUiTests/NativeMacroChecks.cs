@@ -46,6 +46,19 @@ internal static class NativeMacroChecks
         Check(settings.Custom.Count == 0 && !settings.Collection.Contains(custom));
         Console.WriteLine("PASS Native custom macro deletion requires confirmation and cannot delete built-in presets");
         ui.NativeDispatch(new("close")); Check(!ui.NativeSnapshot().Visible);
+        ui.ToggleWindow("A");
+        Check(ui.NativeSnapshot().Visible && ui.NativeSnapshot().Rows.Single(r => r.Key == "source").Value == "A");
+        ui.NativeDispatch(new("source", "S"));
+        ui.ToggleWindow("A");
+        Check(!ui.NativeSnapshot().Visible);
+        ui.ToggleWindow("A");
+        ui.ToggleWindow("S");
+        var switched = ui.NativeSnapshot();
+        Check(switched.Visible && switched.Rows.Single(r => r.Key == "source").Value == "S" &&
+            switched.Rows.Single(r => r.Key == "pages").Value == "s");
+        ui.ToggleWindow("S");
+        Check(!ui.NativeSnapshot().Visible && sends.Count == 2);
+        Console.WriteLine("PASS A/S toolbar toggles the macro window, switches rank and reopens after title close without sending");
     }
     private static void Check(bool value) { if (!value) throw new Exception("Native macro model contract failed"); }
 }

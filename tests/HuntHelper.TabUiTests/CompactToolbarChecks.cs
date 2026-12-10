@@ -30,7 +30,7 @@ internal static class CompactToolbarChecks
                 return clicked;
             }, out bool reordered);
             if (selected.HasValue) clicks.Add(selected.Value);
-            if (selected == NativeTrainAction.Export) exportWindow.Open();
+            if (selected == NativeTrainAction.Export) exportWindow.Toggle();
             if (reordered) saves++;
             ImGui.End();
             if (exportWindow.IsOpen)
@@ -117,21 +117,20 @@ internal static class CompactToolbarChecks
             "all-server export selected the wrong scope or did not copy");
         Console.WriteLine("PASS Compact Export opens a focused dialog, preserves scopes and retries the generated code after clipboard failure");
 
-        var exportsBeforeReopen = attempted.Count;
-        var copiesBeforeReopen = copied.Count;
-        Aim(NativeTrainAction.Export); Mouse(true); Mouse(false); Frame(); Frame();
-        Check(attempted.Count == exportsBeforeReopen && copied.Count == copiesBeforeReopen,
-            "bringing the dialog back unexpectedly exported again or overwrote the clipboard");
-        Click(new Vector2(window.Pos.X + style.WindowPadding.X + 20,
-            window.Pos.Y + window.Size.Y - style.WindowPadding.Y - buttonHeight / 2));
-        Check(attempted.Count == exportsBeforeReopen && copied.Count == copiesBeforeReopen + 1 && copied[^1] == "AllServers",
-            "bringing the dialog back lost the previous sharing code");
         var heightWithCode = window.Size.Y;
+        var exportsBeforeClose = attempted.Count;
+        var copiesBeforeClose = copied.Count;
+        Aim(NativeTrainAction.Export); Mouse(true); Mouse(false); Frame(); Frame();
+        Check(!exportWindow.IsOpen && !window.Active, "second click did not close the Export dialog");
+        Aim(NativeTrainAction.Export); Mouse(true); Mouse(false); Frame(); Frame();
+        Check(exportWindow.IsOpen && window.Active && window.Size.Y < heightWithCode,
+            "third click did not open a fresh export session");
         Click(window.Pos + new Vector2(window.Size.X - buttonHeight / 2, buttonHeight / 2));
         Check(!exportWindow.IsOpen, "the title bar close button did not close the dialog");
         Aim(NativeTrainAction.Export); Mouse(true); Mouse(false); Frame(); Frame();
-        Check(exportWindow.IsOpen && window.Size.Y < heightWithCode, "a new export session kept the closed session's code");
-        Console.WriteLine("PASS A second Export click retains the generated code and leaves the clipboard untouched until Copy is clicked");
+        Check(exportWindow.IsOpen && attempted.Count == exportsBeforeClose && copied.Count == copiesBeforeClose,
+            "toggling the Export dialog after closing with X changed the clipboard or export scope");
+        Console.WriteLine("PASS Export icon toggles visibility, reopens after X and never implicitly copies");
         order = new List<uint> { 16, 2, 20, 15, 19, 17, 21 };
         var beforeMigration = saves;
         Frame(); Frame();

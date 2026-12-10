@@ -21,7 +21,7 @@ public sealed partial class HuntPointMacroUI
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
     private bool _showVariables;
-    private string _selected = "a", _sourceRank = "A", _status = "";
+    private string _selected = "a", _sourceRank = "A", _openedFromRank = "A", _status = "";
     private string? _delete;
     internal Dictionary<string, (Vector2 Min, Vector2 Max)> ItemBounds { get; } = new();
 
@@ -34,8 +34,19 @@ public sealed partial class HuntPointMacroUI
     }
     public void Open(string rank = "A")
     {
-        _sourceRank = rank == "S" ? "S" : "A"; _selected = _sourceRank == "S" ? "s" : "a";
+        _openedFromRank = _sourceRank = rank == "S" ? "S" : "A"; _selected = _sourceRank == "S" ? "s" : "a";
         _status = ""; _open = true; _drag.Cancel();
+    }
+
+    internal void ToggleWindow(string rank)
+    {
+        if (_open && _openedFromRank == rank)
+        {
+            _open = false;
+            _drag.Cancel();
+            return;
+        }
+        Open(rank);
     }
     public void Draw()
     {

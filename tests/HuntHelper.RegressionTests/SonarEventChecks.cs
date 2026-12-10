@@ -6,12 +6,14 @@ using HuntHelper;
 using HuntHelper.Managers;
 using HuntHelper.Managers.Hunts;
 using HuntHelper.Managers.Hunts.Models;
+using HuntHelper.Utilities;
 
 internal static class SonarEventChecks
 {
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("Actual Sonar chat event marks A dead without requiring A recording", () => Test()),
+        ("Unnumbered Sonar kills respect only evidence for the target world and map", TestDetectedInstances),
         ("Disabled Sonar kill setting leaves existing records alive", () => Test(enabled: false)),
         ("Untagged player text cannot spoof a Sonar killed announcement", () => Test(sender: "玩家")),
         ("S killed messages never mark an A record with the same numeric id", () => Test(rank: "S")),
@@ -34,7 +36,19 @@ internal static class SonarEventChecks
     private sealed class Client : IClientState { public bool IsLoggedIn => true; }
     private sealed class Data : IDataManager
     { public TestSheet<T> GetExcelSheet<T>() where T : struct => new(); }
-    private static void Test(bool enabled = true, string sender = "Sonar", string rank = "A", string world = "银泪湖")
+    private static void TestDetectedInstances()
+    {
+        var layout = new HuntInstanceLayout();
+        layout.Observe(101, 134, 1);
+        Test(instances: layout, expectInstanced: true);
+        layout.Observe(101, 134, 0);
+        layout.Observe(102, 134, 3);
+        layout.Observe(101, 200, 2);
+        Test(instances: layout);
+    }
+
+    private static void Test(bool enabled = true, string sender = "Sonar", string rank = "A", string world = "银泪湖",
+        HuntInstanceLayout? instances = null, bool expectInstanced = false)
     {
         using var dir = new TemporaryDirectory(); var host = new Host();
         using var a = new TrainManager(host, host, Path.Combine(dir.Path, "a.json"), () => new HuntTrainWorld(101, "银泪湖", "", 0));
@@ -42,14 +56,17 @@ internal static class SonarEventChecks
         a.AddMob(new("女王蜂", 1, 134, 30, 0, "地图", new(20, 20), DateTime.UtcNow.AddMinutes(-1), worldId: 101, worldName: "银泪湖"));
         var config = new Configuration { SonarSyncAKills = enabled };
         var hunts = new HuntManager();
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), hunts, a, s, config);
+        instances ??= new HuntInstanceLayout();
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), hunts, a, s, config,
+            (w, t) => instances.Instances(w, t, a.GetTrainRecords(w).Concat(s.GetTrainRecords(w))));
         var message = new SeString(); message.Payloads.Add(new TextPayload($"Rank {rank}: 女王蜂 "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 20, 20));
         message.Payloads.Add(new TextPayload($" <{world}> was just killed"));
         host.Raise(new RelayMessage(new SeString { TextValue = sender }, message));
-        var expected = enabled && sender == "Sonar" && rank == "A" && world == "银泪湖";
+        var expected = !expectInstanced && enabled && sender == "Sonar" && rank == "A" && world == "银泪湖";
         if (a.HuntTrain.Single().Dead != expected || s.GetAllTrainRecords().Count != 0 || a.RecordTrain)
             throw new Exception("Sonar chat event routing failed");
+        if (expectInstanced && !recorder.AStatus.Contains("未指定分线")) throw new Exception("Missing numbered-area protection");
         if (expected && !recorder.AStatus.Contains("已标记死亡")) throw new Exception("Missing kill sync status");
     }
 
@@ -59,7 +76,7 @@ internal static class SonarEventChecks
         using var a = new TrainManager(host, host, Path.Combine(dir.Path, "a.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0));
         using var s = new TrainManager(host, host, Path.Combine(dir.Path, "s.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0), m => m.MobID == 2);
         var config = new Configuration();
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config, (_, _) => [0]);
         var message = new SeString();
         message.Payloads.Add(new TextPayload("Rank S: 测试S "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 18.5f, 12.5f));
@@ -95,7 +112,7 @@ internal static class SonarEventChecks
         var config = new Configuration();
         config.SRankTrain.HuntTrainCaptureSonar = false;
         s.RecordTrain = true;
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config, (_, _) => [0]);
         var message = new SeString();
         message.Payloads.Add(new TextPayload("Rank S: 测试S "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 18.5f, 12.5f));
@@ -112,7 +129,7 @@ internal static class SonarEventChecks
         using var s = new TrainManager(host, host, Path.Combine(dir.Path, "s.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0), m => m.MobID == 2);
         a.AddMob(new("女王蜂", 1, 134, 30, 0, "地图", new(20, 20), DateTime.UtcNow.AddMinutes(-2), worldId: 101, worldName: "银泪湖"));
         var config = new Configuration();
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config, (_, _) => [0]);
 
         // First: killed message when S record does not exist must NOT record a dead mob as alive
         var killMsg = new SeString();
@@ -138,7 +155,7 @@ internal static class SonarEventChecks
         using var s = new TrainManager(host, host, Path.Combine(dir.Path, "s.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0));
         a.AddMob(new("女王蜂", 1, 134, 30, 0, "地图", new(20, 20), DateTime.UtcNow.AddMinutes(-1), worldId: 101, worldName: "银泪湖"));
         var config = new Configuration { SonarSyncAKills = true };
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config, (_, _) => [0]);
         var message = new SeString();
         message.Payloads.Add(new TextPayload("Rank A: 女王蜂 "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 20, 20));
@@ -155,7 +172,7 @@ internal static class SonarEventChecks
         using var s = new TrainManager(host, host, Path.Combine(dir.Path, "s.json"), () => new HuntTrainWorld(101, "银泪湖", "豆豆柴", 0), m => m.MobID == 2);
         s.AddMob(new("测试S", 2, 134, 30, 0, "地图", new(10, 10), DateTime.UtcNow.AddHours(-2), dead: true, worldId: 101, worldName: "银泪湖"));
         var config = new Configuration();
-        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config);
+        using var recorder = new SonarChatRecorder(host, new Client(), new Data(), new HuntManager(), a, s, config, (_, _) => [0]);
         var message = new SeString();
         message.Payloads.Add(new TextPayload("Rank S: 测试S "));
         message.Payloads.Add(new MapLinkPayload(134, 30, 26.4f, 19.2f));

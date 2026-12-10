@@ -20,9 +20,9 @@ public partial class HuntTrainUI : IDisposable
     private readonly string _rankLabel;
     private readonly bool _isS;
     private readonly Func<string>? _relayStatus;
-    private readonly Action? _openOther;
+    private readonly Action? _toggleOther;
     private readonly HuntPointMacroManager? _macros;
-    private readonly Action? _openMacros;
+    private readonly Action? _toggleMacros;
     private readonly NavigationManager _navigation;
     private readonly Action _openFinder;
     private readonly Action _toggleHuntMap;
@@ -30,8 +30,6 @@ public partial class HuntTrainUI : IDisposable
     private readonly Action _stopPatrol;
     private readonly TrainVersionFilter _versions;
     private readonly HuntRoster _roster;
-    private readonly HuntInstanceLayout _instances;
-    private readonly Func<(uint World, uint Territory, uint Instance, bool Ready)> _location;
     private HuntRosterSnapshot? _rosterSnapshot;
     private readonly TrainVersionTabBar _versionTabs = new();
     private readonly Dictionary<uint, int> _selectedByWorld = new();
@@ -62,7 +60,6 @@ public partial class HuntTrainUI : IDisposable
 
     private bool _openMap = false;
     private bool _teleportMeOnCommand = false;
-    private bool _teleToAetheryte = false;
     private bool _showInChat = true;
     private bool _showTrainUIDuringIPCImport = true;
     #endregion
@@ -105,24 +102,28 @@ public partial class HuntTrainUI : IDisposable
         set => _huntTrainWindowVisible = value;
     }
 
+    internal void ToggleWindow()
+    {
+        _huntTrainWindowVisible = !_huntTrainWindowVisible;
+        if (!_huntTrainWindowVisible) CancelNativeClear();
+    }
+
     public HuntTrainUI(TrainManager trainManager, Configuration config, NavigationManager navigation, Managers.Automation.HuntAutomationManager automation,
         Action openFinder, Action toggleHuntMap, Func<bool> patrolActive, Action stopPatrol, Func<HuntTrainMob, int?> aRankVersion,
-        IReadOnlyList<HuntRosterEntry> roster, Func<(uint World, uint Territory, uint Instance, bool Ready)> location,
-        string rankLabel = "A", Func<string>? relayStatus = null, Action? openOther = null, HuntPointMacroManager? macros = null, Action? openMacros = null)
+        IReadOnlyList<HuntRosterEntry> roster,
+        string rankLabel = "A", Func<string>? relayStatus = null, Action? toggleOther = null, HuntPointMacroManager? macros = null, Action? toggleMacros = null)
     {
         _isS = rankLabel == "S"; _rankLabel = rankLabel;
         _exportWindow = new TrainExportWindow(rankLabel);
         _backupWindow = TrainToolWindow.Backups(rankLabel);
         _settings = _isS ? (config.SRankTrain ??= new()) : config;
-        _relayStatus = relayStatus; _openOther = openOther; _macros = macros; _openMacros = openMacros;
+        _relayStatus = relayStatus; _toggleOther = toggleOther; _macros = macros; _toggleMacros = toggleMacros;
         _trainManager = trainManager;
         _trainManager.RecordInserted += OnRecordInserted;
         _navigation = navigation;
         _automation = automation;
         _openFinder = openFinder; _toggleHuntMap = toggleHuntMap; _patrolActive = patrolActive; _stopPatrol = stopPatrol;
         _roster = new HuntRoster(roster);
-        _instances = new HuntInstanceLayout(_settings.HuntTrainMapInstanceCounts ??= new());
-        _location = location;
         _versions = new TrainVersionFilter(aRankVersion, _roster, rankLabel) { ShowEmptyRosters = _settings.HuntTrainShowMissingRoster };
         _settings.HuntTrainVersionTabOrders ??= new();
         _config = config;
@@ -133,8 +134,6 @@ public partial class HuntTrainUI : IDisposable
     public void Draw()
     {
         _versions.ShowEmptyRosters = _settings.HuntTrainShowMissingRoster;
-        var location = _location();
-        if (location.Ready) _instances.Observe(location.World, location.Territory, location.Instance);
         if (_showTrainUIDuringIPCImport && _trainManager.ImportFromIPC) { _huntTrainWindowVisible = true; }
         if (NativePresentation) DrawNativeDialogs();
         else DrawHuntTrainWindow();
@@ -164,7 +163,6 @@ public partial class HuntTrainUI : IDisposable
         _savedWindowPos = _huntTrainWindowPos;
         _openMap = _settings.HuntTrainNextOpensMap;
         _teleportMeOnCommand = _settings.HuntTrainNextTeleportMeOnCommand;
-        _teleToAetheryte = _settings.HuntTrainTeleportToAetheryte;
         _showInChat = _settings.HuntTrainShowFlagInChat;
         _showTrainUIDuringIPCImport = _settings.HuntTrainShowUIDuringIPCImport;
     }
@@ -176,7 +174,6 @@ public partial class HuntTrainUI : IDisposable
         _settings.HuntTrainWindowPos = _huntTrainWindowPos;
         _settings.HuntTrainNextOpensMap = _openMap;
         _settings.HuntTrainNextTeleportMeOnCommand = _teleportMeOnCommand;
-        _settings.HuntTrainTeleportToAetheryte = _teleToAetheryte;
         _settings.HuntTrainShowFlagInChat = _showInChat;
         _settings.HuntTrainShowUIDuringIPCImport = _showTrainUIDuringIPCImport;
     }
@@ -302,7 +299,7 @@ public partial class HuntTrainUI : IDisposable
             ClearVersionTab(target.Version);
         var version = _versions.Selected(world, _mobList);
         _rosterSnapshot = !AllWorldsSelected && _settings.HuntTrainShowMissingRoster && version is >= 2
-            ? _roster.Snapshot(world, version.Value, _mobList, territory => _instances.Instances(world, territory, _mobList))
+            ? _roster.Snapshot(world, version.Value, _mobList, territory => _automation.GetMapInstances(world, territory))
             : null;
         ClampSelection();
     }
@@ -328,12 +325,6 @@ public partial class HuntTrainUI : IDisposable
         var changed = false;
         if (ImGui.CollapsingHeader("显示与窗口", ImGuiTreeNodeFlags.DefaultOpen))
         {
-            ImGui.TextUnformatted("原生窗口列表样式");
-            if (ImGui.RadioButton("紧凑列表", !_settings.NativeTrainGroupByMap))
-            { _settings.NativeTrainGroupByMap = false; changed = true; }
-            ImGui.SameLine();
-            if (ImGui.RadioButton("地图分组", _settings.NativeTrainGroupByMap))
-            { _settings.NativeTrainGroupByMap = true; changed = true; }
             if (!NativePresentation)
             {
                 var location = _settings.CompactShowLocationColumn;
@@ -352,7 +343,6 @@ public partial class HuntTrainUI : IDisposable
             changed |= ImGui.Checkbox("在本地聊天栏显示下一站坐标", ref _showInChat);
         }
 
-        if (ImGui.CollapsingHeader("地图分线")) DrawInstanceSettings();
         if (ImGui.CollapsingHeader("录制与 Sonar"))
         {
             var capture = _settings.HuntTrainCaptureSonar;
@@ -380,10 +370,8 @@ public partial class HuntTrainUI : IDisposable
         {
             changed |= ImGui.Checkbox("在下一站命令中打开地图", ref _openMap);
             var next = _isS ? "/hhsn" : "/hhn";
-            var crystal = _isS ? "/hhsna" : "/hhna";
             changed |= ImGui.Checkbox($"使用 {next} 时传送到最近的水晶", ref _teleportMeOnCommand);
-            changed |= ImGui.Checkbox($"改为使用 {crystal} 时传送", ref _teleToAetheryte);
-            if (!_isS) changed |= ImGui.Checkbox("接收其他插件的导入记录时打开狩猎车", ref _showTrainUIDuringIPCImport);
+            if (!_isS) changed |= ImGui.Checkbox("外部导入时打开狩猎车", ref _showTrainUIDuringIPCImport);
         }
         // The S window has no finder button that can double as the movement stop button.
         if (_isS && _navigation.OwnsMovement && ImGui.Button("停止移动"))
@@ -394,38 +382,6 @@ public partial class HuntTrainUI : IDisposable
         if (!changed) return;
         SaveSettings();
         _config.Save();
-    }
-
-    private void DrawInstanceSettings()
-    {
-        if (AllWorldsSelected) { ImGui.TextDisabled("选择服务器标签后可设置该服的地图分线。"); return; }
-        var world = _trainManager.SelectedWorldId;
-        var name = _trainManager.GetImportWorlds().FirstOrDefault(w => w.WorldID == world)?.WorldName ?? $"区服 {world}";
-        ImGui.TextUnformatted($"当前所选服务器：{name}");
-        ImGui.TextWrapped("按本服记录和到访分线自动识别。也可以手动设置每张地图的分线数量。");
-        var version = _versions.Selected(world, _mobList);
-        foreach (var map in _roster.Entries.Where(e => e.TerritoryId != 0 && (version == null || e.Version == version))
-            .Select(e => e.TerritoryId).Distinct())
-        {
-            ImGui.PushID((int)map);
-            ImGui.TextUnformatted(MapHelpers.GetMapName(map));
-            ImGui.SameLine(); ImGui.SetNextItemWidth(145 * ImGuiHelpers.GlobalScale);
-            var mode = _instances.Mode(world, map);
-            static string Label(int value) => value == 0 ? "自动识别" : value == 1 ? "无分线" : $"{value} 条分线";
-            if (ImGui.BeginCombo("##MapInstanceCount", Label(mode)))
-            {
-                for (var count = 0; count <= 9; count++)
-                    if (ImGui.Selectable(Label(count), mode == count))
-                    { _instances.SetMode(world, map, count); _config.Save(); }
-                ImGui.EndCombo();
-            }
-            if (mode == 0)
-            {
-                var lines = _instances.Instances(world, map, _mobList);
-                ImGui.SameLine(); ImGui.TextDisabled(lines[0] == 0 ? "未确认分线 / 单份名单" : $"已识别至少 {lines.Count} 线");
-            }
-            ImGui.PopID();
-        }
     }
 
     private void ApplyTrainChange(Action change)
@@ -697,6 +653,7 @@ public partial class HuntTrainUI : IDisposable
             if (ImGui.Button("取消")) { _pendingRestore = null; ImGui.CloseCurrentPopup(); }
             if (_trainManager.ActionError != null) ImGui.TextWrapped(_trainManager.ActionError);
         }
+        else ImGui.CloseCurrentPopup();
         ImGui.EndPopup();
     }
 
@@ -713,7 +670,7 @@ public partial class HuntTrainUI : IDisposable
         if (!_mobList[_selectedIndex].Dead)
         {
             _trainManager.SendTrainFlag(_mobList, _selectedIndex, _openMap, _showInChat);
-            if (_teleportMeOnCommand && !_teleToAetheryte && CanTeleport(_mobList[_selectedIndex])) _teleportManager.TeleportToHunt(_mobList[_selectedIndex]);
+            if (_teleportMeOnCommand && CanTeleport(_mobList[_selectedIndex])) _teleportManager.TeleportToHunt(_mobList[_selectedIndex]);
         }
         else _trainManager.SendTrainFlag(-1, false, true);
     }
@@ -737,7 +694,6 @@ public partial class HuntTrainUI : IDisposable
             var aeth = _teleportManager.GetNearestAetheryte(mob.TerritoryID, mob.Position);
             if (aeth == null) return;
             _trainManager.OpenMap((AetheryteData)aeth, mob);
-            if (_teleportMeOnCommand && _teleToAetheryte && CanTeleport(_mobList[nextIndex])) _teleportManager.TeleportToHunt(_mobList[nextIndex]);
         }
     }
 

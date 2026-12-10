@@ -19,7 +19,7 @@ internal static class TrainExportWindowChecks
                 var export = new TrainExportWindow(rank);
                 var backups = TrainToolWindow.Backups(rank);
                 var title = testBackups ? $"###HHTTrainBackups{rank}" : $"###HHTTrainExport{rank}";
-                Action open = testBackups ? backups.Open : export.Open;
+                Action toggle = testBackups ? backups.Toggle : export.Toggle;
                 void Frame(Action? beforeDraw = null)
                 {
                     ImGui.NewFrame();
@@ -40,7 +40,7 @@ internal static class TrainExportWindowChecks
                 }
 
                 io.DisplaySize = Vector2.One;
-                open();
+                toggle();
                 Frame(); Frame();
                 io.DisplaySize = new(960, 540);
                 Frame(); Frame(); Frame();
@@ -84,8 +84,12 @@ internal static class TrainExportWindowChecks
                     ImGui.Begin("Export focus test", ImGuiWindowFlags.NoSavedSettings);
                     ImGui.SetWindowFocus();
                     ImGui.End();
-                    open();
+                    toggle();
                 });
+                Frame();
+                Require(!window.Active && !(testBackups ? backups.IsOpen : export.IsOpen),
+                    "second toolbar click did not close the dialog");
+                toggle();
                 Frame(); Frame();
                 Require(!window.Collapsed && CenterOffset().Length() <= 3 && ImGui.GetCurrentContext().NavWindow == window,
                     $"reopen left collapsed={window.Collapsed}, offset={CenterOffset()}, focused={ImGui.GetCurrentContext().NavWindow == window}, size={window.Size}");

@@ -119,10 +119,10 @@ public partial class HuntTrainUI
         var world = DisplayWorldId;
         if (!_isS && Button(new TrainTheme(TrainButtonTone.Accent), finder, finderMin, 88))
             NativeDispatch(new(NativeTrainAction.Finder, world));
-        if (Button(neutral, "宏", macroMin, 54)) _openMacros?.Invoke();
+        if (Button(neutral, "宏", macroMin, 54)) _toggleMacros?.Invoke();
         if (Button(neutral, "原生窗口", nativeMin, 88))
             _config.SetNativeHuntWindows(true);
-        if (Button(neutral, otherRank, otherMin, 86)) _openOther?.Invoke();
+        if (Button(neutral, otherRank, otherMin, 86)) _toggleOther?.Invoke();
         ImGui.PopStyleVar();
 
         ImGui.TableSetColumnIndex(1);
@@ -306,12 +306,12 @@ public partial class HuntTrainUI
         {
             NativeTrainAction.ClearDead => (FontAwesomeIcon.History, $"清理死亡\n只删除所有服务器中「死亡」已勾选的 {_rankLabel} 怪，可撤销。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
-            NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n查看操作前的备份，选择要恢复的记录。"),
+            NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n点击查看备份，再点关闭。"),
             NativeTrainAction.ToggleHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n单击打开或关闭 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n删除全部服务器中当前版本标签的记录，包括未勾选死亡的记录。可撤销。" : "清空当前标签\n删除当前服务器、当前标签的记录，包括未勾选死亡的记录。可撤销。"),
-            NativeTrainAction.Export => (FontAwesomeIcon.SignOutAlt, "导出\n选择要复制到剪贴板的车序范围。"),
+            NativeTrainAction.Export => (FontAwesomeIcon.SignOutAlt, "导出\n点击选择车序导出范围，再点关闭。"),
             _ => (FontAwesomeIcon.SignInAlt, "导入\n从剪贴板读取狩猎车序代码。"),
         };
         var theme = new TrainTheme(TrainButtonTone.Accent);

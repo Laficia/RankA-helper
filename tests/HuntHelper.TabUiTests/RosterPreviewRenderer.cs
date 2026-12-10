@@ -118,7 +118,6 @@ internal static unsafe class RosterPreviewRenderer
             ImGui.EndTable();
         }
         ImGui.Spacing(); ImGui.Checkbox("显示未发现 A 怪占位（默认关闭）", ref showMissing);
-        ImGui.TextDisabled("地图分线设置：自动识别 / 无分线 / 2～9 线");
         ImGui.Separator();
         ImGui.Button("开始记录"); ImGui.SameLine(); ImGui.Button("导出"); ImGui.SameLine(); ImGui.Button("导入");
         ImGui.End();

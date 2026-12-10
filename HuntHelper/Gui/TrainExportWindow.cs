@@ -14,14 +14,11 @@ internal sealed class TrainExportWindow(string rank)
 
     internal bool IsOpen => _window.IsOpen;
 
-    internal void Open()
+    internal void Toggle()
     {
-        if (!_window.IsOpen)
-        {
-            _code = null;
-            _status = string.Empty;
-        }
-        _window.Open();
+        _window.Toggle();
+        _code = null;
+        _status = string.Empty;
     }
 
     internal void Draw(string version, Func<TrainExportScope, string?> createCode, Func<string, bool> copyCode, bool singleServerSelected = true)

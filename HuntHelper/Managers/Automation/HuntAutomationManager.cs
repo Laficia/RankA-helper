@@ -39,6 +39,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private DRPatrolPreview? _preview;
     private readonly IGameConfig _gameConfig;
     private readonly IFramework _framework;
+    private readonly HuntInstanceLayout _mapInstances = new();
+    private long _nextInstanceObservation;
     private readonly CoverageRangeLease _coverageRange;
     private System.Threading.Tasks.Task? _rangeRestoreTask;
     private readonly string _coverageDataPath;
@@ -137,6 +139,26 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             Maps.Add(route);
             _mapsByTerritory[route.TerritoryId] = route;
         }
+        _framework.Update += ObserveCurrentInstance;
+    }
+
+    private void ObserveCurrentInstance(IFramework framework)
+    {
+        var now = Environment.TickCount64;
+        if (now < _nextInstanceObservation) return;
+        _nextInstanceObservation = now + 500;
+        if (!_client.IsLoggedIn || !_player.IsLoaded || _objects.LocalPlayer == null ||
+            _client.TerritoryType == 0 || _client.MapId == 0 || _condition[ConditionFlag.BetweenAreas] ||
+            _condition[ConditionFlag.BetweenAreas51] || _condition[ConditionFlag.LoggingOut] ||
+            _condition[ConditionFlag.ReadyingVisitOtherWorld] || _condition[ConditionFlag.WaitingToVisitOtherWorld]) return;
+        _mapInstances.Observe(_player.CurrentWorld.RowId, _client.TerritoryType, MapHelpers.CurrentInstance);
+    }
+
+    internal IReadOnlyList<uint> GetMapInstances(uint world, uint territory)
+    {
+        var records = _trains.GetTrainRecords(world);
+        return _mapInstances.Instances(world, territory,
+            _sTrains == null ? records : records.Concat(_sTrains.GetTrainRecords(world)));
     }
 
     private void OnWorldDeleted(uint id) { if (id == Context.World && Session.Active) Session.Stop("已删除当前服记录，停止找怪"); }
@@ -711,6 +733,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _framework.Update -= ObserveCurrentInstance;
         _preview = null;
         Session.Stop("插件已卸载");
         _crystalTravel.Cancel("插件已卸载");

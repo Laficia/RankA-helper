@@ -1,12 +1,15 @@
 using HuntHelper.Gui.Native;
+using HuntHelper;
+using Newtonsoft.Json;
 using System.Numerics;
 
 internal static class NativeTrainChecks
 {
     internal static readonly (string Name, Action Run)[] Tests = [
-        ("native map groups preserve player map and monster order", GroupOrder),
-        ("native map groups never merge separate instances", InstanceIsolation),
-        ("both native aggregate layouts preserve server and train order with duplicate hunts", AllServers),
+        ("native compact rows retain player order across maps", CompactOrder),
+        ("native compact rows keep their own map and instance", InstanceIsolation),
+        ("retired crystal teleport and map grouping settings migrate safely", OldTrainSettings),
+        ("native aggregate rows preserve server and train order with duplicate hunts", AllServers),
         ("native placeholders remain distinguishable from real dead records", Placeholders),
         ("native drag targets use screen origin and active window scale", ScreenDrag),
         ("native horizontal and vertical insertions use scaled target centers", DragDirection),
@@ -23,7 +26,7 @@ internal static class NativeTrainChecks
     private static NativeTrainRow Row(string key, uint map, uint instance = 0, bool missing = false, bool dead = false) =>
         new(key, map, instance, $"地图{map}", key, missing, dead, false, !missing, !missing, "", "");
     private static NativeTrainSnapshot Snapshot(params NativeTrainRow[] rows) =>
-        new(true, "A", 101, "测试服", "附近人数：0", false, false, false, false, "", [], [], rows);
+        new(true, "A", 101, "测试服", "附近人数：0", false, false, false, "", [], [], rows);
     private static void Require(bool condition) { if (!condition) throw new Exception("Native train presentation contract failed"); }
     private static void ToolbarSwitch()
     {
@@ -71,22 +74,38 @@ internal static class NativeTrainChecks
         Require(!gesture.Dragging && !gesture.Release(new(100, 100), true));
         gesture.Begin(new(200, 200)); Require(gesture.Release(new(200, 200), true));
     }
-    private static void GroupOrder()
+    private static void CompactOrder()
     {
         var train = Snapshot(Row("B1", 2), Row("A1", 1), Row("B2", 2), Row("B3", 2));
-        var groups = train.Groups;
-        Require(groups.Select(g => g.Territory).SequenceEqual(new uint[] { 2, 1, 2 }));
-        Require(groups.SelectMany(g => g.Rows).SequenceEqual(train.Rows));
-        Require(groups[2].Rows.Select(r => r.Key).SequenceEqual(new[] { "B2", "B3" }));
+        var compact = train.DisplayGroups.Single();
+        Require(compact.Rows.SequenceEqual(train.Rows) && compact.Title.Length == 0);
         Require(train.SameRowOrder(train with { Status = "updated" }));
         Require(!train.SameRowOrder(train with { Versions = [new(6, "6A", true)] }));
         Require(!train.SameRowOrder(train with { Rows = train.Rows.Reverse().ToArray() }));
     }
     private static void InstanceIsolation()
     {
-        var groups = Snapshot(Row("1", 7, 1), Row("2", 7, 2), Row("3", 7, 1)).Groups;
-        Require(groups.Select(g => g.Instance).SequenceEqual(new uint[] { 1, 2, 1 }) && groups.All(g => g.Rows.Count == 1));
-        Require(groups[0].Title.EndsWith("1 线") && groups[1].Title.EndsWith("2 线"));
+        var rows = Snapshot(Row("1", 7, 1), Row("2", 7, 2), Row("3", 7, 1)).DisplayGroups.Single().Rows;
+        Require(rows.Select(r => r.Instance).SequenceEqual(new uint[] { 1, 2, 1 }));
+        Require(rows.All(r => r.Territory == 7 && r.Map == "地图7"));
+    }
+
+    private sealed class Profile : HuntTrainSettings { }
+
+    private static void OldTrainSettings()
+    {
+        const string advance = "\"HuntTrainNextTeleportMeOnCommand\":true";
+        const string crystal = "\"HuntTrainTeleportToAetheryte\":true";
+        foreach (var values in new[] { advance + "," + crystal, crystal + "," + advance })
+        {
+            var settings = JsonConvert.DeserializeObject<Profile>($"{{{values},\"NativeTrainGroupByMap\":true}}")!;
+            Require(!settings.HuntTrainNextTeleportMeOnCommand);
+            settings.HuntTrainNextTeleportMeOnCommand = true;
+            var saved = JsonConvert.SerializeObject(settings);
+            Require(!saved.Contains("HuntTrainTeleportToAetheryte") && !saved.Contains("NativeTrainGroupByMap"));
+            Require(JsonConvert.DeserializeObject<Profile>(saved)!.HuntTrainNextTeleportMeOnCommand);
+        }
+        Require(JsonConvert.DeserializeObject<HuntTrainSettings>($"{{{advance},\"HuntTrainTeleportToAetheryte\":false}}")!.HuntTrainNextTeleportMeOnCommand);
     }
     private static void AllServers()
     {
@@ -99,21 +118,18 @@ internal static class NativeTrainChecks
             var compact = combined.DisplayGroups;
             Require(compact.Select(g => g.Title).SequenceEqual(new[] { "乙服", "甲服" }));
             Require(compact.SelectMany(g => g.Rows).SequenceEqual(combined.Rows));
-            var grouped = (combined with { GroupByMap = true }).DisplayGroups;
-            Require(grouped.Count == 2 && grouped[0].Title == "乙服 · 地图7 · 1 线" && grouped[1].Title == "甲服 · 地图7 · 1 线");
-            Require(grouped[0].Rows.SequenceEqual(new[] { b }) && grouped[1].Rows.SequenceEqual(new[] { a, next }));
+            Require(compact[0].WorldId == b.WorldId && compact[0].Rows.SequenceEqual(new[] { b }));
+            Require(compact[1].WorldId == a.WorldId && compact[1].Rows.SequenceEqual(new[] { a, next }));
             Require(NativeTrainMenus.Row(combined.World, a.Key).All(choice => choice.Request.Key == a.Key && choice.Request.World == combined.World));
         }
     }
     private static void Placeholders()
     {
         var snapshot = Snapshot(Row("alive", 1), Row("dead", 1, dead: true), Row("", 1, missing: true));
-        Require(snapshot.Rows.Count(r => !r.Missing) == 2 && snapshot.Groups[0].Rows.Count == 3);
+        Require(snapshot.Rows.Count(r => !r.Missing) == 2 && snapshot.DisplayGroups.Single().Rows.Count == 3);
         Require(!snapshot.Rows[2].CanMove && !snapshot.Rows[2].CanTeleport && !snapshot.Rows[2].Dead);
-        var runs = Snapshot(Row("a", 1), Row("b", 2), Row("c", 1), Row("", 2, missing: true), Row("", 1, missing: true), Row("", 3, missing: true)).Groups;
-        Require(runs.Select(g => g.Territory).SequenceEqual(new uint[] { 1, 2, 1, 3 }));
-        Require(runs.SelectMany(g => g.Rows).Where(r => !r.Missing).Select(r => r.Key).SequenceEqual(new[] { "a", "b", "c" }));
-        Require(runs[0].Rows.Count == 1 && runs[1].Rows.Count == 2 && runs[2].Rows.Count == 2);
+        var mixed = Snapshot(Row("a", 1), Row("b", 2), Row("c", 1), Row("", 2, missing: true), Row("", 1, missing: true), Row("", 3, missing: true));
+        Require(mixed.DisplayGroups.Single().Rows.SequenceEqual(mixed.Rows));
     }
     private static void ScreenDrag()
     {

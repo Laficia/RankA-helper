@@ -15,7 +15,12 @@ internal sealed class TrainToolWindow(string rank, string label, string id, floa
 
     internal static TrainToolWindow Backups(string rank) => new(rank, "备份与撤销", "HHTTrainBackups", 31);
     internal bool IsOpen => _open;
-    internal void Open() => _open = _focus = true;
+    internal void Toggle()
+    {
+        _open = !_open;
+        _focus = _open;
+        _centerAfterLayout = false;
+    }
 
     internal void Draw(Action drawContents)
     {
