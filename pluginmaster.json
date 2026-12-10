@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.19.0",
+    "AssemblyVersion": "0.0.20.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
-    "LastUpdate": 1796910362,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.20/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.20/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.20/latest.zip",
+    "LastUpdate": 1796910869,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "修复「插入图标」弹窗打开后逐帧缩小的问题。选择图标或切换「显示全部」时保持弹窗尺寸和网格列数。"
+    "Changelog": "修复跨服确认取消后的班次恢复、关闭编辑窗后的招募核对，以及仅修改续期阈值时重复发布的问题。到点按已确认的招募编号结束，手动续期遇到无效倒计时会重新查询。修复排班列表裁切导致的布局错位、重复点选丢失草稿和复制后未定位新条目。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
