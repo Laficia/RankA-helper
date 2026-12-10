@@ -26,6 +26,8 @@ internal static class PatrolEnhancementChecks
         ("DR coverage pauses on combat keeps covered progress and resumes after leaving combat", DRCoverageCombatPauseResume),
         ("TrainManager marks missing patrol targets dead without deleting and revives on fresh live scan", TrainManagerPatrolPersistence),
         ("Configuration persists RecordedPatrol mode and RecheckMissingOnce default true", ConfigPersistence),
+        ("consecutive complete maps skip in a single tick without idle wait", ConsecutiveCompleteMapsSkipInSingleTick),
+        ("HuntDeathMonitor short-circuits safely on empty or out-of-zone records", DeathMonitorShortCircuitSafety),
     ];
 
     private static void Check(bool condition, string message = "Patrol enhancement assertion failed")
@@ -369,6 +371,38 @@ internal static class PatrolEnhancementChecks
         defaults.HuntFinderRecheckMissingOnce = false;
         var roundTrip = JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(defaults))!;
         Check(roundTrip.HuntFinderRouteMode == PatrolRouteMode.RecordedPatrol && !roundTrip.HuntFinderRecheckMissingOnce);
+    }
+
+    private static void ConsecutiveCompleteMapsSkipInSingleTick()
+    {
+        var host = new Host();
+        host.Context = host.Context with { Territory = 9, Map = 109 };
+        host.RecordedByMap[(101, 10)] = [new PatrolDetection(1, true), new PatrolDetection(2, true)];
+        host.RecordedByMap[(101, 11)] = [new PatrolDetection(3, true), new PatrolDetection(4, true)];
+        host.RecordedByMap[(101, 12)] = [new PatrolDetection(5, true)];
+
+        var session = new PatrolSession(host);
+        Check(session.Start([Route(10, 100), Route(11, 200), Route(12, 300)], PresetOptions(recheck: false), 0));
+        session.Tick(0);
+        Check(session.CurrentRoute?.TerritoryId == 12, $"Expected single tick to skip maps 10 & 11 directly to 12, got {session.CurrentRoute?.TerritoryId}");
+        Check(host.TeleportedTerritories.SequenceEqual(new uint[] { 12 }), "Expected immediate teleport to map 12 on the same tick");
+    }
+
+    private static void DeathMonitorShortCircuitSafety()
+    {
+        var monitor = new HuntDeathMonitor();
+        var zoneA = new PatrolContext(101, 10, 110, 0, new(100, 0, 0), true, true, false, false);
+        var zoneB = new PatrolContext(101, 11, 111, 0, new(100, 0, 0), true, true, false, false);
+        var mob = new HuntTrainMob("A怪", 5001, 11, 111, 0, "地图11", new(10, 10), DateTime.UtcNow, false, 101, "A服", "测试", new(100, 0, 0));
+
+        // Empty records and records in another zone must short-circuit without mutating dead state
+        Check(!monitor.Update(zoneA, Array.Empty<HuntTrainMob>(), Array.Empty<HuntObservation>(), 1000));
+        Check(!monitor.Update(zoneA, [mob], [new HuntObservation(5001, new(100, 0, 0), 0, 100)], 2000));
+        Check(!mob.Dead);
+
+        // Entering the matching zone with a corpse observation marks dead as expected
+        Check(monitor.Update(zoneB, [mob], [new HuntObservation(5001, new(100, 0, 0), 0, 100)], 3000));
+        Check(mob.Dead);
     }
 
     private sealed class NullGui : IChatGui, IGameGui

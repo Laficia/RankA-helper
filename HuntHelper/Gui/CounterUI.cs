@@ -146,7 +146,7 @@ public unsafe partial class CounterUI : IDisposable
 
     private void DrawWeeEaCounter()
     {
-        var count = _objectTable.Count(obj => obj.DataId == Constants.WeeEa);
+        var count = _objectTable.Count(obj => obj.BaseId == Constants.WeeEa);
 
         if (ImGui.BeginTable("CounterTable", 2, ImGuiTableFlags.Borders))
         {

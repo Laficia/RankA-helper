@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.IO;
 using System.IO.Compression;
@@ -24,7 +24,7 @@ public static class ExportImport
             var result = JsonConvert.DeserializeObject<T>(decompressed);
             return result ?? objectToDeserialiseTo;
         }
-        catch (Exception e)
+        catch (Exception)
         {
             /*PluginLog.Error(e.Message);
             PluginLog.Error(e.StackTrace);*/

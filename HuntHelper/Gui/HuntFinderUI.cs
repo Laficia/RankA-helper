@@ -24,6 +24,7 @@ public sealed partial class HuntFinderUI
     private HuntFinderWorldCatalog _worldCatalog = HuntFinderWorldCatalog.Empty;
     private uint _catalogWorld;
     private readonly HuntWorldPicker _worldPicker = new();
+    private readonly uint[] _singleWorldBuffer = new uint[1];
     private long _nextCatalogRefresh;
 
     public HuntFinderUI(HuntAutomationManager automation, Configuration config)
@@ -92,24 +93,23 @@ public sealed partial class HuntFinderUI
 
     private string RecordedPatrolSummary()
     {
-        var worlds = _config.HuntFinderMultiWorld
-            ? (_config.HuntFinderWorlds ??= new()).Distinct().ToList()
-            : _automation.Context.World != 0 ? new List<uint> { _automation.Context.World } : new List<uint>();
-        if (worlds.Count == 0) return "等待角色登录以读取已记录 A 怪点位。";
-        var total = 0;
-        var mapKeys = new HashSet<(uint, uint)>();
-        var worldHits = 0;
-        foreach (var worldId in worlds)
+        IReadOnlyList<uint> worlds;
+        if (_config.HuntFinderMultiWorld)
         {
-            var list = _automation.RecordedPatrolTargets(worldId, _expansion);
-            if (list.Count == 0) continue;
-            worldHits++;
-            total += list.Count;
-            foreach (var item in list) mapKeys.Add((item.WorldId, item.TerritoryId));
+            worlds = _config.HuntFinderWorlds ??= new();
+            if (worlds.Count == 0) return "等待角色登录以读取已记录 A 怪点位。";
         }
+        else
+        {
+            var currentWorld = _automation.Context.World;
+            if (currentWorld == 0) return "等待角色登录以读取已记录 A 怪点位。";
+            _singleWorldBuffer[0] = currentWorld;
+            worlds = _singleWorldBuffer;
+        }
+        _automation.GetRecordedPatrolCounts(worlds, _expansion, out var worldHits, out var mapCount, out var total);
         return total == 0
             ? "当前范围内没有未击杀的已记录 A 怪点位。"
-            : $"将巡逻 {worldHits} 个服务器、{mapKeys.Count} 张地图上的 {total} 个存活 A 怪记录；确认丢失后标为已击杀（不删除）。";
+            : $"将巡逻 {worldHits} 个服务器、{mapCount} 张地图上的 {total} 个存活 A 怪记录；确认丢失后标为已击杀（不删除）。";
     }
 
     private void RefreshWorlds()

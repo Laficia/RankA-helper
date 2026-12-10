@@ -71,11 +71,11 @@ namespace HuntHelper
         private NavigationStopCommandObserver StopCommandObserver { get; init; }
         private NavigationManager NavigationManager { get; init; }
 
-        public static ICallGateSubscriber<uint, byte, bool> TeleportIpc { get; private set; }
+        public static ICallGateSubscriber<uint, byte, bool> TeleportIpc { get; private set; } = null!;
         public static string PluginDir { get; set; } = string.Empty;
 
         private SubmitDataPrompt SubmitDataPrompt { get; set; }
-        private DebugUI DebugUI { get; set; }
+        private DebugUI DebugUI { get; set; } = null!;
 
 
         public Plugin(
@@ -272,6 +272,7 @@ namespace HuntHelper
             CommandManager.RemoveHandler("/hhsn");
             CommandManager.RemoveHandler("/hhsna");
             CommandManager.RemoveHandler(NextHuntInTrainCommand);
+            CommandManager.RemoveHandler(NextHuntInTrainAetheryteCommand);
             CommandManager.RemoveHandler(CounterCommand);
             CommandManager.RemoveHandler(SpawnPointCommand);
 

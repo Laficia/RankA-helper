@@ -30,8 +30,8 @@ public class MapHelpers
         {"奥阔帕恰山", "Urqopacha"}, {"克扎玛乌卡湿地", "Kozama'uka"}, {"亚克特尔树海", "Yak T'el"}, {"夏劳尼荒野", "Shaaloani"}, {"遗产之地", "Heritage Found"}, {"活着的记忆", "Living Memory"}//7.0
     };
 
-    public static IDataManager DataManager;
-    private static IClientState _clientState;
+    public static IDataManager DataManager = null!;
+    private static IClientState _clientState = null!;
 
     public static void SetUp(IDataManager dataManager, IClientState clientState)
     {

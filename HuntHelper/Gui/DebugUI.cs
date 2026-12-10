@@ -19,8 +19,8 @@ namespace HuntHelper.Gui
         private readonly IObjectTable _objectTable;
         private readonly HuntManager _huntManager;
 
-        private string _territoryName;
-        private string _worldName;
+        private string _territoryName = string.Empty;
+        private string _worldName = string.Empty;
         private uint _territoryId;
         private float _mapZoneScale;
         public float MapZoneMaxCoord => MapHelpers.MapScaleToMaxCoord(_mapZoneScale);

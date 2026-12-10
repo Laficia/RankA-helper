@@ -81,6 +81,22 @@ internal static class DRPathChecks
             var partial = f.Manager.LiftFlightPoint(low, 22f);
             Check(partial.Y > low.Y && partial.Y <= 45f);
         });
+        run("LiftFlightPath checks readiness once and reuses floor probe across close waypoints", () => {
+            using var f = new Fixture();
+            f.Plugin.At("vnavmesh.Query.Mesh.PointOnFloor").Function = (Func<Vector3, bool, float, Vector3?>)((p, _, _) =>
+                p with { Y = p.X < -600f ? 30f : 10f });
+            f.Plugin.At("vnavmesh.Query.Voxel.NearestPoint").Function = (Func<Vector3, float, float, Vector3?>)((p, _, _) => p);
+            var readyBefore = f.Plugin.At("vnavmesh.Nav.IsReady").Calls;
+            var floorBefore = f.Plugin.At("vnavmesh.Query.Mesh.PointOnFloor").Calls;
+            var path = new List<Vector3> { new(-624f, 32f, -244f), new(-624.8f, 34f, -244.5f), new(-500f, 12f, -200f) };
+            var lifted = f.Manager.LiftFlightPath(path, 22f);
+            Check(lifted.Count == 3);
+            Check(lifted[0] == new Vector3(-624f, 52f, -244f));
+            Check(lifted[1] == new Vector3(-624.8f, 52f, -244.5f));
+            Check(lifted[2] == new Vector3(-500f, 32f, -200f));
+            Check(f.Plugin.At("vnavmesh.Nav.IsReady").Calls - readyBefore == 1);
+            Check(f.Plugin.At("vnavmesh.Query.Mesh.PointOnFloor").Calls - floorBefore == 2);
+        });
     }
     private static void Check(bool condition) { if (!condition) throw new Exception("DR path IPC contract failed"); }
 }

@@ -119,7 +119,7 @@ namespace HuntHelper.Gui
         private int _huntWindowFlag = (int)(ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoTitleBar);
 
         //notification stuff
-        private string _ttsVoiceName;
+        private string _ttsVoiceName = string.Empty;
         private int _ttsVoiceVolume;
         private string _ttsAMessage = "<rank> Nearby";
         private string _ttsBMessage = "<rank> Nearby";
@@ -153,7 +153,6 @@ namespace HuntHelper.Gui
         private bool _displayS = true;
         #endregion
 
-        private bool _showDebug = false;
         private float _mapZoneScale = 100; //default to 100 as thats most common for hunt zones
 
         public float MapZoneMaxCoord => MapHelpers.MapScaleToMaxCoord(_mapZoneScale);

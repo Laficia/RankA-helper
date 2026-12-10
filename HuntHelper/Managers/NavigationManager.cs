@@ -411,51 +411,93 @@ public sealed class NavigationManager : IDisposable
     {
         lock (_requestLock)
         {
-            if (_disposed || minClearance <= 0 || !NavigationRules.IsFinite(point)) return point;
-            try
-            {
-                if (!_pointOnFloor.HasFunction || !_nearestFlightPoint.HasFunction || !_ready.HasFunction || !_ready.InvokeFunc())
-                    return point;
-                var floor = _pointOnFloor.InvokeFunc(point, false, 12f);
-                if (floor is not { } ground || !NavigationRules.IsFinite(ground)) return point;
-                var desiredY = ground.Y + minClearance;
-                if (point.Y >= desiredY) return point;
-
-                Vector3? TryOpenSky(float targetY, float verticalTolerance)
-                {
-                    var probe = new Vector3(point.X, targetY, point.Z);
-                    var resolved = _nearestFlightPoint.InvokeFunc(probe, 2.5f, verticalTolerance);
-                    if (resolved is not { } safe || !NavigationRules.IsFinite(safe)) return null;
-                    var dx = safe.X - point.X;
-                    var dz = safe.Z - point.Z;
-                    if (dx * dx + dz * dz > 6.25f || MathF.Abs(safe.Y - targetY) > verticalTolerance) return null;
-                    return safe;
-                }
-
-                // Probe the midpoint first so an overhang, bridge or cave roof never lifts a waypoint through solid geometry.
-                var midpointY = (point.Y + desiredY) * 0.5f;
-                Vector3? midpoint = null;
-                if (desiredY - point.Y > 6f)
-                {
-                    midpoint = TryOpenSky(midpointY, 2.5f);
-                    if (midpoint == null) return point;
-                }
-                if (TryOpenSky(desiredY, 3f) is { } lifted && lifted.Y > point.Y) return lifted;
-                return midpoint is { } partial && partial.Y > point.Y ? partial : point;
-            }
-            catch (Exception)
-            {
-                return point;
-            }
+            if (!CanLiftFlightLocked(minClearance)) return point;
+            Vector3? cachedFloor = null;
+            return LiftFlightPointLocked(point, minClearance, ref cachedFloor);
         }
     }
 
     public List<Vector3> LiftFlightPath(IReadOnlyList<Vector3> path, float minClearance)
     {
         var result = new List<Vector3>(path.Count);
-        foreach (var node in path)
-            result.Add(minClearance > 0 ? LiftFlightPoint(node, minClearance) : node);
+        if (path.Count == 0) return result;
+        lock (_requestLock)
+        {
+            if (!CanLiftFlightLocked(minClearance))
+            {
+                for (var i = 0; i < path.Count; i++) result.Add(path[i]);
+                return result;
+            }
+            Vector3? cachedFloor = null;
+            for (var i = 0; i < path.Count; i++)
+                result.Add(LiftFlightPointLocked(path[i], minClearance, ref cachedFloor));
+        }
         return result;
+    }
+
+    private bool CanLiftFlightLocked(float minClearance)
+    {
+        if (_disposed || minClearance <= 0) return false;
+        try
+        {
+            return _pointOnFloor.HasFunction && _nearestFlightPoint.HasFunction &&
+                   _ready.HasFunction && _ready.InvokeFunc();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private Vector3 LiftFlightPointLocked(Vector3 point, float minClearance, ref Vector3? cachedFloor)
+    {
+        if (!NavigationRules.IsFinite(point)) return point;
+        try
+        {
+            Vector3 ground;
+            if (cachedFloor is { } prev &&
+                MathF.Abs(prev.X - point.X) <= 1.5f && MathF.Abs(prev.Z - point.Z) <= 1.5f &&
+                MathF.Abs(prev.Y - point.Y) <= 12f)
+            {
+                ground = prev;
+            }
+            else
+            {
+                var floor = _pointOnFloor.InvokeFunc(point, false, 12f);
+                if (floor is not { } resolvedFloor || !NavigationRules.IsFinite(resolvedFloor)) return point;
+                ground = resolvedFloor;
+                cachedFloor = resolvedFloor;
+            }
+
+            var desiredY = ground.Y + minClearance;
+            if (point.Y >= desiredY) return point;
+
+            Vector3? TryOpenSky(float targetY, float verticalTolerance)
+            {
+                var probe = new Vector3(point.X, targetY, point.Z);
+                var resolved = _nearestFlightPoint.InvokeFunc(probe, 2.5f, verticalTolerance);
+                if (resolved is not { } safe || !NavigationRules.IsFinite(safe)) return null;
+                var dx = safe.X - point.X;
+                var dz = safe.Z - point.Z;
+                if (dx * dx + dz * dz > 6.25f || MathF.Abs(safe.Y - targetY) > verticalTolerance) return null;
+                return safe;
+            }
+
+            // Probe the midpoint first so an overhang, bridge or cave roof never lifts a waypoint through solid geometry.
+            var midpointY = (point.Y + desiredY) * 0.5f;
+            Vector3? midpoint = null;
+            if (desiredY - point.Y > 6f)
+            {
+                midpoint = TryOpenSky(midpointY, 2.5f);
+                if (midpoint == null) return point;
+            }
+            if (TryOpenSky(desiredY, 3f) is { } lifted && lifted.Y > point.Y) return lifted;
+            return midpoint is { } partial && partial.Y > point.Y ? partial : point;
+        }
+        catch (Exception)
+        {
+            return point;
+        }
     }
 
     public void Stop()

@@ -296,14 +296,13 @@ public sealed class PatrolSession
             return;
         }
 
-        if (State == PatrolState.PreparingMap)
+        while (State == PatrolState.PreparingMap)
         {
             var sameMap = c.Territory == route.TerritoryId && c.Map == route.MapId;
-            if (IsMapRecordedComplete(_world, route, sameMap ? c.Instance : null))
-            {
-                NextMap(now, $"{route.Name} 已收录齐 A 怪，跳过重复巡逻", mapCompleted: true);
-                return;
-            }
+            if (!IsMapRecordedComplete(_world, route, sameMap ? c.Instance : null)) break;
+            NextMap(now, $"{route.Name} 已收录齐 A 怪，跳过重复巡逻", mapCompleted: true);
+            if (State != PatrolState.PreparingMap || CurrentRoute is not { } nextRoute) return;
+            route = nextRoute;
         }
 
         if (c.Territory == route.TerritoryId && c.Map == route.MapId)
@@ -644,8 +643,32 @@ public sealed class PatrolSession
         var recorded = _host.RecordedDetections(worldId, route, instance, _options.RankA, _options.RankB);
         if (recorded.Count == 0) return false;
         var expected = route.Expansion == 0 ? 1 : 2;
-        var aCount = recorded.Where(d => d.Id != 0 && d.IsA).Select(d => d.Id).Distinct().Count();
-        var bCount = recorded.Where(d => d.Id != 0 && !d.IsA).Select(d => d.Id).Distinct().Count();
+        uint a1 = 0, a2 = 0, b1 = 0, b2 = 0;
+        var aCount = 0;
+        var bCount = 0;
+        for (var i = 0; i < recorded.Count; i++)
+        {
+            var d = recorded[i];
+            if (d.Id == 0) continue;
+            if (d.IsA)
+            {
+                if (aCount < expected && d.Id != a1 && d.Id != a2)
+                {
+                    if (aCount == 0) a1 = d.Id;
+                    else a2 = d.Id;
+                    aCount++;
+                }
+            }
+            else
+            {
+                if (bCount < expected && d.Id != b1 && d.Id != b2)
+                {
+                    if (bCount == 0) b1 = d.Id;
+                    else b2 = d.Id;
+                    bCount++;
+                }
+            }
+        }
         return (!_options.RankA || aCount >= expected) && (!_options.RankB || bCount >= expected);
     }
 
@@ -706,8 +729,8 @@ public sealed class PatrolSession
 
     private void ChoosePoint(PatrolRoute route)
     {
-        var remaining = Enumerable.Range(0, route.Points.Count).Where(i => !_visited.Contains(i));
-        PointIndex = remaining.First();
+        for (var i = 0; i < route.Points.Count; i++)
+            if (!_visited.Contains(i)) { PointIndex = i; break; }
         _travelConsidered = false; _forceClose = false; _extendedStop = false;
     }
 

@@ -41,20 +41,58 @@ public sealed class HuntDeathMonitor
             foreach (var track in _tracks.Values) { track.Seen = false; track.Damaged = false; track.MissingSince = -1; }
             _stay = stay;
         }
-        var existing = records.ToHashSet();
-        foreach (var removed in _tracks.Keys.Where(m => !existing.Contains(m)).ToList()) _tracks.Remove(removed);
-        var candidates = seen.GroupBy(m => m.NameId).ToDictionary(g => g.Key, g => g.ToList());
-        var changed = false;
+        if (records.Count == 0)
+        {
+            if (_tracks.Count > 0) _tracks.Clear();
+            return false;
+        }
+        if (_tracks.Count > 0)
+        {
+            var existing = records.ToHashSet();
+            foreach (var removed in _tracks.Keys.Where(m => !existing.Contains(m)).ToList()) _tracks.Remove(removed);
+        }
+
+        List<HuntTrainMob>? inZone = null;
         foreach (var mob in records)
         {
             if (mob.WorldID != context.World || mob.WorldID == 0 || mob.TerritoryID != context.Territory ||
                 mob.MapID != context.Map || mob.Instance != context.Instance) continue;
+            (inZone ??= new List<HuntTrainMob>()).Add(mob);
+        }
+        if (inZone == null) return false;
+
+        Dictionary<uint, List<HuntObservation>>? candidates = null;
+        if (seen.Count > 0)
+        {
+            candidates = new Dictionary<uint, List<HuntObservation>>();
+            foreach (var obs in seen)
+            {
+                if (!candidates.TryGetValue(obs.NameId, out var list))
+                    candidates[obs.NameId] = list = new List<HuntObservation>();
+                list.Add(obs);
+            }
+        }
+        var changed = false;
+        foreach (var mob in inZone)
+        {
             if (!_tracks.TryGetValue(mob, out var track)) _tracks[mob] = track = new();
             HuntObservation? match = null;
-            if (candidates.TryGetValue(mob.MobID, out var found))
+            if (candidates != null && candidates.TryGetValue(mob.MobID, out var found))
             {
-                var nearby = found.Where(o => !mob.WorldPosition.HasValue || Vector3.DistanceSquared(o.Position, mob.WorldPosition.Value) < 200 * 200);
-                if (nearby.Any()) match = nearby.MinBy(o => Vector3.DistanceSquared(o.Position, mob.WorldPosition ?? context.Position));
+                var anchor = mob.WorldPosition ?? context.Position;
+                var bestDist = float.MaxValue;
+                for (var i = 0; i < found.Count; i++)
+                {
+                    var o = found[i];
+                    if (mob.WorldPosition.HasValue && Vector3.DistanceSquared(o.Position, mob.WorldPosition.Value) >= 200 * 200)
+                        continue;
+                    var dist = Vector3.DistanceSquared(o.Position, anchor);
+                    if (!match.HasValue || dist < bestDist)
+                    {
+                        bestDist = dist;
+                        match = o;
+                    }
+                }
             }
             if (match is { } observation)
             {
