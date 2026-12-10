@@ -94,6 +94,7 @@ count+=FlowChecks.Run();
 count+=LegacyChecks.Run();
 count+=SSpawnChecks.Run();
 count+=DeathRecoveryChecks.Run();
+count+=BRankChecks.Run();
 FFXIVClientStructs.FFXIV.Client.Game.ActionManager.ReleaseTestMemory();
 Console.WriteLine($"ALL {count} CHECKS PASSED");
 
