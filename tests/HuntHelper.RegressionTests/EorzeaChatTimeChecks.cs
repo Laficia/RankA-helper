@@ -15,7 +15,10 @@ internal static class EorzeaChatTimeChecks
         ("ET schedules the current minute now and passed minutes on the next 70-minute cycle", Schedule),
         ("ET formats the target in local time and marks the new date at midnight", LocalDate),
         ("Reported ET12：00 and spaced chat forms produce one compact local time annotation", ReportedLinkshellMessage),
+        ("ET1200 and localized ET glyphs accept compact, colon and full-width clock times", CompactAndIcons),
+        ("A standalone ET glyph reports the current ET and local clock at the message timestamp", StandaloneIcon),
         ("ET annotates the original CWLS row locally with its map payload and supports a private Echo test", SameChatLine),
+        ("ET1200 and boxed clock messages annotate the original row exactly once", AnnotateGameClocks),
     ];
 
     private static void Parse()
@@ -61,6 +64,45 @@ internal static class EorzeaChatTimeChecks
         }
     }
 
+    private static void CompactAndIcons()
+    {
+        foreach (var marker in new[] { "ET", "\uE0D2", "\uE0D5", "\uE0D8", "\uE0DB" })
+        {
+            string msg = $"{marker}1200、{marker} 930、{marker}２３５９、{marker} ００：００、{marker}12:00";
+            if (!EorzeaChatTime.ParseMinutes(msg).SequenceEqual(new[] { 720, 570, 1439, 0 }))
+                throw new Exception($"Invalid times for marker {marker}");
+        }
+
+        if (!EorzeaChatTime.ParseMinutes("集合ＥＴ１２００").SequenceEqual(new[] { 720 }))
+            throw new Exception("Full-width ET1200 not recognized");
+        foreach (var text in new[] {
+            "NET1200", "ET12000", "ET1260", "ET 2400", "ET99", "ET12 00", "ET12:00 : 05",
+            "ET1200pm", "\uE0DB2460", "\uE0DB00000", "\uE0D01200", "\uE0D11200",
+            "\uE0D912:00", "\uE0DA12:00", "艾1200", "单纯数字1200" })
+        {
+            if (EorzeaChatTime.ParseMinutes(text).Count != 0)
+                throw new Exception($"Unexpected ET time in {text}");
+        }
+    }
+
+    private static void StandaloneIcon()
+    {
+        foreach (var text in new[] { "\uE0D2", " \uE0DB　", "\uE0D5", "\uE0D8" })
+            if (!EorzeaChatTime.IsStandaloneEtIcon(text) || EorzeaChatTime.ParseMinutes(text).Count != 0)
+                throw new Exception($"Not recognized as a standalone ET glyph: {text}");
+
+        foreach (var other in new[] { "ET", "艾", "\uE0DB1200", "\uE0DB2460", "看\uE0D2", "\uE0D2\uE0D2", "\uE0D1", "\uE0D9", "\uE0DA", "" })
+            if (EorzeaChatTime.IsStandaloneEtIcon(other))
+                throw new Exception($"Invalid standalone ET glyph: {other}");
+
+        var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        var start = DateTimeOffset.UnixEpoch;
+        if (EorzeaChatTime.FormatCurrent(start.AddSeconds(2100), zone) != "当前 ET 12:00 · 本地 08:35" ||
+            EorzeaChatTime.FormatCurrent(start.AddSeconds(4200).AddTicks(-1), zone) != "当前 ET 23:59 · 本地 09:09" ||
+            EorzeaChatTime.FormatCurrent(start.AddSeconds(4200), zone) != "当前 ET 00:00 · 本地 09:10")
+            throw new Exception("Wrong clocks for a standalone ET glyph");
+    }
+
     private sealed class ChatHost : IChatGui
     {
         public event Action<IHandleableChatMessage>? CheckMessageHandled;
@@ -102,5 +144,28 @@ internal static class EorzeaChatTimeChecks
         var afterDispose = new ChatLine(XivChatType.CrossLinkShell1, body);
         host.Show(afterDispose);
         if (!ReferenceEquals(body, afterDispose.Message)) throw new Exception("ET hook survived unload");
+    }
+
+    private static void AnnotateGameClocks()
+    {
+        var host = new ChatHost();
+        var time = DateTimeOffset.FromUnixTimeSeconds(4200 * 321);
+        string current = EorzeaChatTime.FormatCurrent(time, TimeZoneInfo.Local);
+        string noon = EorzeaChatTime.Format([720], time, TimeZoneInfo.Local);
+        using var clock = new EorzeaChatClock(host);
+        foreach (var (input, annotation) in new[] {
+            ("ET1200", noon), ("\uE0D2 1200", noon), ("\uE0DB１２：００", noon),
+            ("\uE0D2", current), (" \uE0DB ", current),
+            ("\uE0DA", ""), ("\uE0D11200", ""), ("\uE0DB2460", "") })
+        {
+            var body = new SeString();
+            body.Payloads.Add(new TextPayload(input));
+            var line = new ChatLine(XivChatType.CrossLinkShell1, body);
+            host.Show(line);
+            host.Show(line);
+            var expected = annotation.Length == 0 ? input : input + $" 〔{annotation}〕";
+            if (line.Message.TextValue != expected || line.OriginalMessage.TextValue != input)
+                throw new Exception($"Wrong chat annotation for {input}");
+        }
     }
 }

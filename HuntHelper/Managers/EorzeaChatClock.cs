@@ -22,13 +22,17 @@ internal sealed class EorzeaChatClock : IDisposable
     {
         // Echo also lets a player try /echo ET12：00 privately.
         if (message.IsHandled || (message.LogKind != XivChatType.Echo && !IsPlayerChat(message.LogKind))) return;
-        var times = EorzeaChatTime.ParseMinutes(message.OriginalMessage.ExtractText());
-        if (times.Count == 0) return;
+        var text = message.OriginalMessage.ExtractText();
+        var times = EorzeaChatTime.ParseMinutes(text);
+        if (times.Count == 0 && !EorzeaChatTime.IsStandaloneEtIcon(text)) return;
 
         long serverTime = message.Timestamp > 0 ? message.Timestamp : Framework.GetServerTime();
         var receivedAt = serverTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(serverTime) : DateTimeOffset.UtcNow;
         var current = message.Message;
-        var suffix = $" 〔{EorzeaChatTime.Format(times, receivedAt, TimeZoneInfo.Local)}〕";
+        var annotation = times.Count == 0
+            ? EorzeaChatTime.FormatCurrent(receivedAt, TimeZoneInfo.Local)
+            : EorzeaChatTime.Format(times, receivedAt, TimeZoneInfo.Local);
+        var suffix = $" 〔{annotation}〕";
         if (current.TextValue.EndsWith(suffix, StringComparison.Ordinal)) return;
         message.Message = new SeStringBuilder().Append(current).AddText(suffix).BuiltString;
     }
