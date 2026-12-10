@@ -8,10 +8,12 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormModel.cs" Link="Production\NativeFormModel.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Templates.cs" Link="Production\HuntPointMacroUI.Templates.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Native.cs" Link="Production\HuntPointMacroUI.Native.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath></Reference>
     <Compile Include="..\..\HuntHelper\Gui\MacroCollectionDrag.cs" Link="Production\MacroCollectionDrag.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroLibrary.cs" Link="Production\HuntMacroLibrary.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntSTrainTemplates.cs" Link="Production\HuntSTrainTemplates.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\EorzeaChatTime.cs" Link="Production\EorzeaChatTime.cs" />

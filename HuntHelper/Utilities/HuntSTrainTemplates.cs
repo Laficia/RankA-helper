@@ -1,25 +1,22 @@
 using System;
 using System.Collections.Generic;
+using HuntHelper.Managers.Hunts.Models;
 
 namespace HuntHelper.Utilities;
 
 internal sealed record HuntSTrainTemplate(string Id, string Name, string Text, bool CopyOnly = false)
 {
-    internal bool TryGetNativeText(uint recordWorldId, string? recordWorldName, out string text)
-    {
-        if (Id != "next-world")
-        {
-            text = Text;
-            return true;
-        }
-        if (!HuntMacroWorldName.IsValid(recordWorldId, recordWorldName))
-        {
-            text = string.Empty;
-            return false;
-        }
-        text = Text.Replace("<记录服务器>", recordWorldName, StringComparison.Ordinal);
-        return true;
-    }
+    // Legacy next-world pages used either a relative world token or a hand-filled prompt.
+    internal static string NormalizeWorldField(string id, string text) => id == "next-world"
+        ? text.Replace("【<服务器>】", "【<记录服务器>】", StringComparison.Ordinal)
+              .Replace("【手打服务器】", "【<记录服务器>】", StringComparison.Ordinal)
+        : text;
+
+    internal bool RequiresRecord => HuntPointMacro.RequiresRecordForNativeText(NormalizeWorldField(Id, Text));
+
+    internal bool TryRenderNativeText(HuntTrainMob? record, uint currentWorld, out string text) =>
+        HuntPointMacro.TryRenderNativeText(NormalizeWorldField(Id, Text), record, "S", currentWorld, out text);
+
 }
 
 internal static class HuntSTrainTemplates

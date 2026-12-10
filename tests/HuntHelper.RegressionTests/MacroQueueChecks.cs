@@ -61,18 +61,18 @@ internal static class MacroQueueChecks
         var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
         var record = Mob();
         f.Player.CurrentWorld = new(record.WorldID, null);
+        Check(template.TryRenderNativeText(record, f.Player.CurrentWorld.RowId, out var first));
         f.Sender.SendTemplate(template.Text, record, "S");
         record = record.WithWorld(new(103, "伊修加德", "", 0));
         record.Position = new(26, 31);
         f.Framework.Tick();
         f.Now = 1200; f.Framework.Tick();
-        Check(template.TryGetNativeText(102, "水晶塔", out var first));
         Check(f.Host.Submitted.Select(s => s.Text).SequenceEqual(first.Split('\n')));
         Check(f.Host.Submitted.All(s => s.Text.Contains("【水晶塔】") && s.Flag is { X: 18, Z: 12 }));
         f.Sender.SendTemplate(template.Text, record, "S");
         f.Framework.Tick();
         f.Now = 2400; f.Framework.Tick();
-        Check(template.TryGetNativeText(103, "伊修加德", out var second));
+        Check(template.TryRenderNativeText(record, f.Player.CurrentWorld.RowId, out var second));
         Check(f.Host.Submitted.Skip(2).Select(s => s.Text).SequenceEqual(second.Split('\n')));
         Check(f.Host.Submitted.Skip(2).All(s => s.Text.Contains("【伊修加德】") && s.Flag is { X: 26, Z: 31 }));
     }

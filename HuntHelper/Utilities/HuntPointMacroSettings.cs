@@ -13,6 +13,8 @@ public sealed class HuntPointMacroSettings
     public List<HuntCustomMacro> Custom { get; set; } = new();
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public List<string> Collection { get; set; } = new() { "a", "s" };
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    internal Dictionary<string, HuntSTrainTemplateOverride> STrainTemplateOverrides { get; set; } = new();
     public int DefaultsVersion { get; set; }
 
     public bool UpgradeLegacyDefaults()
@@ -30,6 +32,8 @@ public sealed class HuntPointMacroSettings
         "/sh 下一站【<服务器>】S怪<flag>，请等待触发倒计时/定，不要抢开！" or
         "/echo 【<服务器>】<等级>怪 <名字><flag><分线>";
 }
+
+internal sealed record HuntSTrainTemplateOverride(string? Name, string? Text);
 
 public sealed class HuntCustomMacro
 {

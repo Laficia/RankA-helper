@@ -171,7 +171,7 @@ namespace HuntHelper
                 rank => (rank == "S" ? SRankUI : HuntTrainUI)?.SelectedMacroMob is { } mob
                     ? $"使用当前选中怪物：{mob.WorldName} · {mob.Name}（{(rank == "S" ? "HHS" : "HHT")}）"
                     : $"来源 {(rank == "S" ? "HHS" : "HHT")} 暂无选中怪物；可发送不含怪物变量的文字宏",
-                selectedSMob: () => SRankUI?.SelectedMacroMob);
+                selectedSMob: () => SRankUI?.SelectedMacroMob, currentWorld: () => playerState.CurrentWorld.RowId);
             HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.ToggleWindow, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
                 relayStatus: () => SonarRecorder.AStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));

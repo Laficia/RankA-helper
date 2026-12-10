@@ -308,6 +308,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             var button = toolbar[i]; button.IsVisible = i < snapshot.Toolbar.Count; if (i >= snapshot.Toolbar.Count) continue;
             var entry = snapshot.Toolbar[i]; var w = ButtonWidth(entry.Label);
             if (x > 0 && x + w > width) { x = 0; toolbarY += 32; }
+            button.TextTooltip = entry.Tooltip;
             Place(button, x, toolbarY, w); button.String = entry.Label; button.IsChecked = entry.Selected; button.IsEnabled = entry.Enabled; button.OnClick = () => Send(entry.Id); x += w + 4;
         }
         var bounds = NativeFormLayout.Arrange(Size, ContentStartPosition, snapshot.Toolbar.Count == 0 ? 0 : (int)toolbarY / 32 + 1);

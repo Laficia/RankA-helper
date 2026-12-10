@@ -1,4 +1,5 @@
 using HuntHelper.Utilities;
+using HuntHelper.Managers.Hunts.Models;
 using Newtonsoft.Json;
 
 internal static class MacroLibraryChecks
@@ -17,8 +18,93 @@ internal static class MacroLibraryChecks
         ("S train templates create independent unpinned pages and preserve Unicode and copy behavior on reload", STrainPages),
         ("S preset provenance locks S source and checks unset time only on the two timed announcement templates", STrainSendRules),
         ("Cross-server S announcements retain the exact S record world in both channels and refuse an invalid world", RecordWorld),
+        ("All nine S catalog templates can be edited, copied into independent pages, and reloaded without changing existing pages", EditCatalog),
+        ("S catalog edits reset one template at a time and only require a world when the saved text references it", ResetCatalog),
+        ("Custom S copy text resolves every HHT field, preserves raw native parameters, and rejects injected record fields", NativeCatalogFields),
     ];
     private static void Check(bool ok) { if (!ok) throw new Exception("Macro collection assertion failed"); }
+    private static HuntTrainMob WorldRecord(uint id = 102, string name = "水晶塔") =>
+        new("S", 1, 134, 30, 0, "地图", new(20, 25), DateTime.UtcNow, worldId: id, worldName: name);
+    private static void NativeCatalogFields()
+    {
+        var library = new HuntMacroLibrary(new());
+        var mob = new HuntHelper.Managers.Hunts.Models.HuntTrainMob("女王蜂", 1, 134, 30, 2, "边区", new(20, 25),
+            DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
+        const string tokens = "<服务器>/<SEVER>/<world> 【<记录服务器>】 <名字>/<name> <地图>/<MAP> <等级>/<lv>/<rank> <分线>/<ins>/<instance>";
+        const string native = "\r\n/y  <flag> <pos> <t> <targethpp> <wait.2>\r\n/wait 1  ";
+        foreach (var id in new[] { "time-unset", "route" })
+        {
+            Check(library.SaveSTrainTemplate(id, "模板", tokens + native));
+            var template = library.GetSTrainTemplate(id);
+            Check(template.RequiresRecord && !template.TryRenderNativeText(null, 102, out var none) && none == "");
+            foreach (var (world, name) in new[] { (101u, "水晶塔"), (102u, "本地") })
+            {
+                Check(template.TryRenderNativeText(mob, world, out var actual));
+                Check(actual == $"{name}/{name}/{name} 【水晶塔】 女王蜂/女王蜂 边区/边区 S/S/S 2线/2线/2线" + native);
+            }
+            mob.Name = "异常<t>名称";
+            Check(!template.TryRenderNativeText(mob, 102, out var bad) && bad == "");
+            mob.Name = "女王蜂";
+        }
+        var noLine = new HuntHelper.Managers.Hunts.Models.HuntTrainMob("S 怪", 2, 134, 30, 0, "边区", new(20, 25),
+            DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
+        Check(HuntPointMacro.TryRenderNativeText("[<ins>]", noLine, "S", 102, out var instance) && instance == "[]");
+        Check(library.SaveSTrainTemplate("time-et", "", native));
+        var standalone = library.GetSTrainTemplate("time-et");
+        Check(!standalone.RequiresRecord && standalone.TryRenderNativeText(null, 0, out var untouched) && untouched == native);
+    }
+
+    private static void EditCatalog()
+    {
+        var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("{}")!;
+        var library = new HuntMacroLibrary(settings);
+        var otherPlayer = new HuntMacroLibrary(new());
+        var oldPage = library.AddTemplate(HuntSTrainTemplates.All[0]);
+        library.Pin(oldPage.Id);
+        var originalOrder = library.Collection.ToArray();
+
+        foreach (var original in HuntSTrainTemplates.All)
+        {
+            var name = "我的 " + original.Name;
+            var text = original.Text + "\r\n <t> <targethpp> <pos> <flag>  ";
+            Check(library.SaveSTrainTemplate(original.Id, name, text));
+            Check(!library.SaveSTrainTemplate(original.Id, name, text));
+            Check(library.IsSTrainTemplateCustomized(original.Id));
+            var current = library.GetSTrainTemplate(original.Id);
+            Check(current.Name == name && current.Text == text && current.CopyOnly == original.CopyOnly);
+            Check(otherPlayer.GetSTrainTemplate(original.Id) == original);
+            var newPage = library.AddTemplate(original);
+            Check(newPage.Name == name && newPage.Text == text && newPage.STrainTemplateId == original.Id);
+        }
+
+        var loaded = new HuntMacroLibrary(JsonConvert.DeserializeObject<HuntPointMacroSettings>(JsonConvert.SerializeObject(settings))!);
+        Check(loaded.Collection.SequenceEqual(originalOrder) && loaded.Find(oldPage.Id) == oldPage);
+        foreach (var original in HuntSTrainTemplates.All)
+            Check(loaded.GetSTrainTemplate(original.Id) == library.GetSTrainTemplate(original.Id));
+    }
+
+    private static void ResetCatalog()
+    {
+        var settings = new HuntPointMacroSettings();
+        var library = new HuntMacroLibrary(settings);
+        var original = library.GetSTrainTemplate("next-world");
+        Check(!library.SaveSTrainTemplate("unknown", "未知", "文本"));
+        Check(library.SaveSTrainTemplate("next-world", "固定站", "/sh 原生 <t> <flag>"));
+        var fixedTemplate = library.GetSTrainTemplate("next-world");
+        Check(!fixedTemplate.RequiresRecord && fixedTemplate.TryRenderNativeText(null, 0, out var fixedText) && fixedText == fixedTemplate.Text);
+        Check(library.SaveSTrainTemplate("route", "车序", "【<记录服务器>】地图→<记录服务器>"));
+        var route = library.GetSTrainTemplate("route");
+        Check(route.RequiresRecord && !route.TryRenderNativeText(null, 12, out _));
+        Check(route.TryRenderNativeText(WorldRecord(12), 12, out var worldText) && worldText == "【水晶塔】地图→水晶塔");
+        Check(library.ResetSTrainTemplate("next-world") && !library.ResetSTrainTemplate("next-world"));
+        Check(library.GetSTrainTemplate("next-world") == original && library.GetSTrainTemplate("route") == route);
+        Check(!library.IsSTrainTemplateCustomized("next-world") && library.IsSTrainTemplateCustomized("route"));
+        Check(library.SaveSTrainTemplate("route", "", "") && library.GetSTrainTemplate("route").Text.Length == 0);
+        var defaultRoute = HuntSTrainTemplates.All.Single(t => t.Id == "route");
+        Check(library.SaveSTrainTemplate("route", defaultRoute.Name, defaultRoute.Text));
+        Check(!library.IsSTrainTemplateCustomized("route") && library.GetSTrainTemplate("route") == defaultRoute);
+    }
+
     private static void STrainCatalog()
     {
         var expected = new Dictionary<string, string>
@@ -34,6 +120,7 @@ internal static class MacroLibraryChecks
             ["route"] = " 》【服务器】地图→地图→【服务器】地图→",
         };
         Check(HuntSTrainTemplates.All.Select(t => t.Id).SequenceEqual(expected.Keys));
+        var record = WorldRecord();
         foreach (var template in HuntSTrainTemplates.All)
         {
             var message = expected[template.Id];
@@ -41,9 +128,9 @@ internal static class MacroLibraryChecks
             Check(template.CopyOnly == copyOnly);
             Check(template.Text == (copyOnly ? message : "/sh " + message + "\n/y " + message));
             var nativeMessage = message.Replace("【<记录服务器>】", "【水晶塔】", StringComparison.Ordinal);
-            Check(template.TryGetNativeText(102, "水晶塔", out var text));
+            Check(template.TryRenderNativeText(record, 102, out var text));
             Check(text == (copyOnly ? nativeMessage : "/sh " + nativeMessage + "\n/y " + nativeMessage));
-            if (template.Id != "next-world") Check(template.TryGetNativeText(0, null, out var standalone) && standalone == text);
+            if (template.Id != "next-world") Check(template.TryRenderNativeText(null, 0, out var standalone) && standalone == text);
         }
         // Verify that ordinary game placeholders and icon characters survive the actual send formatter.
         var announcement = HuntSTrainTemplates.All.Single(t => t.Id == "time-unset");
@@ -99,9 +186,8 @@ internal static class MacroLibraryChecks
     private static void RecordWorld()
     {
         var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
-        var mob = new HuntHelper.Managers.Hunts.Models.HuntTrainMob("S", 1, 134, 30, 0, "地图", new(20, 25),
-            DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
-        Check(template.TryGetNativeText(102, "水晶塔", out var expected));
+        var mob = WorldRecord();
+        Check(template.TryRenderNativeText(mob, 102, out var expected));
         foreach (var playerWorld in new uint[] { 101, 102 })
         {
             var send = HuntPointChatDelivery.Build(HuntPointMacro.Expand(template.Text, mob, "S", playerWorld));
@@ -124,11 +210,18 @@ internal static class MacroLibraryChecks
         library.Save(ordinary.Id, "自己的游戏宏", pasted);
         Check(library.Find(legacy.Id)!.SendText == "/sh 【<记录服务器>】<flag>\n/y 【伊修加德】<flag>");
         Check(library.Find(legacy.Id)!.Text == pasted && library.Find(ordinary.Id)!.SendText == pasted);
-        Check(!template.TryGetNativeText(0, "水晶塔", out var missingId) && missingId == "");
+        Check(!template.TryRenderNativeText(WorldRecord(0), 102, out var missingId) && missingId == "");
+        var missingName = new HuntTrainMob("S", 1, 134, 30, 0, "地图", new(20, 25), DateTime.UtcNow, worldId: 102) { WorldName = "" };
+        var relative = template with { Text = "/p <服务器>" };
+        Check(!relative.TryRenderNativeText(missingName, 102, out var unresolved) && unresolved == "");
+        var rejectedRelative = false;
+        try { HuntPointMacro.Expand(relative.Text, missingName, "S", 102); }
+        catch (ArgumentException) { rejectedRelative = true; }
+        Check(rejectedRelative);
         foreach (var unsafeName in new[] { "", "水晶塔\n/sh 文字", "水晶塔\u2028/y 文字", "<targethpp>", "【手打服务器】", "区服 102", "本地", "水晶塔\u200B" })
         {
-            Check(!template.TryGetNativeText(102, unsafeName, out var text) && text.Length == 0);
             var invalid = mob.WithWorld(new(102, unsafeName, "", 0));
+            Check(!template.TryRenderNativeText(invalid, 102, out var text) && text.Length == 0);
             var rejected = false;
             try { HuntPointMacro.Expand(template.Text, invalid, "S", 102); }
             catch (ArgumentException) { rejected = true; }

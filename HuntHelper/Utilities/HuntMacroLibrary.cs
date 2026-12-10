@@ -15,10 +15,7 @@ public sealed record HuntMacroEntry(string Id, string Name, string Text, string 
 
     // 1.0.0.58 copies used the relative server token in this field. Expand the original
     // field with the record's actual server at send time, preserving the player's saved text.
-    internal string SendText => STrainTemplateId == "next-world"
-        ? Text.Replace("【<服务器>】", "【<记录服务器>】", StringComparison.Ordinal)
-              .Replace("【手打服务器】", "【<记录服务器>】", StringComparison.Ordinal)
-        : Text;
+    internal string SendText => STrainTemplateId is { } id ? HuntSTrainTemplate.NormalizeWorldField(id, Text) : Text;
 }
 
 /// <summary>A/S retain their existing fields. Custom pages and collection reference stable IDs.</summary>
@@ -44,6 +41,7 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
     public bool Repair()
     {
         var changed = false;
+        if (settings.STrainTemplateOverrides == null) { settings.STrainTemplateOverrides = new(); changed = true; }
         if (settings.Custom == null) { settings.Custom = new(); changed = true; }
         if (settings.Collection == null) { settings.Collection = new() { "a", "s" }; changed = true; }
         if (settings.A == null) { settings.A = ""; changed = true; }
@@ -71,8 +69,54 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
         return AddCustom(new HuntCustomMacro { Name = $"自定义 {number}" });
     }
 
-    internal HuntMacroEntry AddTemplate(HuntSTrainTemplate template) =>
-        AddCustom(new HuntCustomMacro { Name = template.Name, Text = template.Text, CopyOnly = template.CopyOnly, STrainTemplateId = template.Id });
+    internal HuntSTrainTemplate GetSTrainTemplate(string id)
+    {
+        var original = HuntSTrainTemplates.All.First(template => template.Id == id);
+        if (!settings.STrainTemplateOverrides.TryGetValue(id, out var edit) || edit == null) return original;
+        return original with { Name = edit.Name ?? original.Name, Text = edit.Text ?? original.Text };
+    }
+
+    internal bool IsSTrainTemplateCustomized(string id) =>
+        settings.STrainTemplateOverrides.TryGetValue(id, out var edit) && edit is not null;
+
+    internal bool SaveSTrainTemplate(string id, string name, string text)
+    {
+        var original = HuntSTrainTemplates.All.FirstOrDefault(template => template.Id == id);
+        if (original == null) return false;
+        name = string.IsNullOrWhiteSpace(name) ? original.Name : name.Trim();
+        // Store only changed fields, so later catalog updates still reach untouched fields.
+        var edit = new HuntSTrainTemplateOverride(name == original.Name ? null : name, text == original.Text ? null : text);
+        if (edit.Name == null && edit.Text == null) return ResetSTrainTemplate(id);
+        if (settings.STrainTemplateOverrides.TryGetValue(id, out var previous) && previous == edit) return false;
+        settings.STrainTemplateOverrides[id] = edit;
+        return true;
+    }
+
+    internal bool ResetSTrainTemplate(string id) => settings.STrainTemplateOverrides.Remove(id);
+
+    internal bool TryPersistSTrainTemplate(string id, string name, string text, Action save)
+    {
+        var overrides = settings.STrainTemplateOverrides;
+        var hadOverride = overrides.TryGetValue(id, out var previous);
+        if (!SaveSTrainTemplate(id, name, text)) return true;
+        try
+        {
+            save();
+            return true;
+        }
+        catch (Exception)
+        {
+            if (hadOverride) overrides[id] = previous!;
+            else overrides.Remove(id);
+            return false;
+        }
+    }
+
+    internal HuntMacroEntry AddTemplate(HuntSTrainTemplate template)
+    {
+        var current = GetSTrainTemplate(template.Id);
+        return AddCustom(new HuntCustomMacro { Name = current.Name, Text = current.Text, CopyOnly = current.CopyOnly, STrainTemplateId = current.Id });
+    }
 
     private HuntMacroEntry AddCustom(HuntCustomMacro item)
     {

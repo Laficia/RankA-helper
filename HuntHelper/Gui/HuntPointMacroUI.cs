@@ -20,6 +20,7 @@ public sealed partial class HuntPointMacroUI
     private readonly Func<string, string>? _target;
     private readonly Func<string, bool> _copy;
     private readonly Func<HuntTrainMob?>? _selectedSMob;
+    private readonly Func<uint>? _currentWorld;
     private readonly MacroCollectionDrag _drag = new();
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
@@ -40,10 +41,11 @@ public sealed partial class HuntPointMacroUI
 
     public HuntPointMacroUI(HuntPointMacroSettings settings, Action save, Func<bool> busy, Func<string> status,
         Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null,
-        Func<HuntTrainMob?>? selectedSMob = null)
+        Func<HuntTrainMob?>? selectedSMob = null, Func<uint>? currentWorld = null)
     {
         _library = new(settings); _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
         _send = send; _target = target; _copy = copy ?? WriteClipboard; _selectedSMob = selectedSMob;
+        _currentWorld = currentWorld;
         if (_library.Repair()) _save();
     }
     public void Open(string rank = "A")
@@ -96,6 +98,7 @@ public sealed partial class HuntPointMacroUI
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (HeaderButton("S 车模板")) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            if (ImGui.IsItemHovered()) ShowTemplateTooltip(_library.GetSTrainTemplate(_template.Id));
             if (_busy() && HeaderButton("取消发送")) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
@@ -150,69 +153,6 @@ public sealed partial class HuntPointMacroUI
 
     private void UpdateEtResult() => _etResult = EorzeaChatTime.FormatInput(_etInput, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
 
-    private void ToggleTemplates()
-    {
-        _templateStatus = "";
-        _templateWindow.Toggle();
-    }
-
-    private string? CurrentTemplateNativeText()
-    {
-        var record = _template.Id == "next-world" ? _selectedSMob?.Invoke() : null;
-        return _template.TryGetNativeText(record?.WorldID ?? 0, record?.WorldName, out var text) ? text : null;
-    }
-
-    private void DrawTemplateContents()
-    {
-        ImGui.SetNextItemWidth(-1);
-        bool select = ImGui.BeginCombo("##STrainTemplate", _template.Name, ImGuiComboFlags.HeightLarge);
-        Remember("template-select");
-        if (select)
-        {
-            foreach (var choice in HuntSTrainTemplates.All)
-            {
-                if (ImGui.Selectable(choice.Name, choice == _template))
-                {
-                    _template = choice;
-                    _templateStatus = "";
-                }
-                Remember("template-choice:" + choice.Id);
-                if (choice == _template) ImGui.SetItemDefaultFocus();
-            }
-            ImGui.EndCombo();
-        }
-        ImGui.Separator();
-        const string chooseRecord = "请先在 /hhs 选中有服务器信息的 S 怪记录。";
-        var preview = CurrentTemplateNativeText();
-        ImGui.PushTextWrapPos(0);
-        ImGui.TextUnformatted(preview ?? chooseRecord);
-        ImGui.PopTextWrapPos();
-        if (_template.CopyOnly)
-            MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
-        else if (_template.Id == "next-world" && preview != null)
-            MutedWrapped("服务器取自 /hhs 当前选中的 S 怪。改选记录后可重新复制。");
-        else if (_template.Text.Contains("【时间】", StringComparison.Ordinal))
-            MutedWrapped("使用前将【时间】改为开怪或倒计时的时间。");
-
-        if (ImGui.Button(_template.CopyOnly ? "新建文本页" : "新建宏"))
-        {
-            _selected = _library.AddTemplate(_template).Id;
-            _save();
-            _drag.Cancel();
-            _open = true;
-            _templateWindow.Toggle();
-            _status = "已新建「" + _template.Name + "」";
-        }
-        Remember("template-add");
-        ImGui.SameLine();
-        ImGui.BeginDisabled(preview == null);
-        if (ImGui.Button(_template.CopyOnly ? "复制文本" : "复制游戏宏"))
-            _templateStatus = CurrentTemplateNativeText() is { } current ? CopyText(current) : chooseRecord;
-        Remember("template-copy");
-        ImGui.EndDisabled();
-        if (_templateStatus.Length != 0) ImGui.TextWrapped(_templateStatus);
-    }
-
     private string CopyText(string text) => _copy(text) ? "已复制到剪贴板" : "未能写入剪贴板，请重试。";
 
     private static bool WriteClipboard(string text)
@@ -227,7 +167,7 @@ public sealed partial class HuntPointMacroUI
 
     private void UseSavedMacro(HuntMacroEntry entry)
     {
-        if (entry.CopyOnly) _status = CopyText(entry.Text);
+        if (entry.CopyOnly) _status = CopyPageText(entry, entry.Text);
         else if (entry.NeedsTime) _status = "请先把【时间】改为计划时间并保存。";
         else if (_busy()) _status = "坐标宏正在发送，请稍候或取消剩余发送。";
         else if (_send != null) { _send(entry.SendText, entry.SendRank(_sourceRank)); _status = ""; }
@@ -258,7 +198,7 @@ public sealed partial class HuntPointMacroUI
             draw.AddText(new(max.X - 17 * scale, min.Y + 6 * scale), ImGui.GetColorU32(ImGuiCol.TextDisabled), ">");
             if (clicked && !_drag.SuppressClick) UseSavedMacro(entry);
             if (ImGui.IsItemHovered() && !_drag.Dragging)
-                ImGui.SetTooltip($"{entry.Name}\n{entry.Text}\n{(entry.CopyOnly ? "点击复制" : "点击发送")}；右键编辑或移出集合");
+                TextTooltip($"{entry.Name}\n{EntryPreview(entry, entry.STrainTemplateId == null ? null : _selectedSMob?.Invoke(), _currentWorld?.Invoke() ?? 0)}\n{(entry.CopyOnly ? "点击复制" : "点击发送")}；右键编辑或移出集合");
             if (ImGui.BeginPopupContextItem("MacroCollectionMenu-" + id))
             {
                 if (ImGui.MenuItem("编辑")) _selected = id;
@@ -294,6 +234,8 @@ public sealed partial class HuntPointMacroUI
             var clicked = theme.Button(Fit(entry.Tab, width - ImGui.GetStyle().FramePadding.X * 2) + "###MacroPage-" + entry.Id,
                 new Vector2(width, 28 * scale));
             Remember("tab:" + entry.Id); _drag.Register(entry.Id, false);
+            if (ImGui.IsItemHovered() && !_drag.Dragging)
+                TextTooltip(PageTooltip(entry, entry.STrainTemplateId == null ? null : _selectedSMob?.Invoke(), _currentWorld?.Invoke() ?? 0));
             if (clicked && !_drag.SuppressClick) _selected = entry.Id;
             if (ImGui.BeginPopupContextItem("MacroPageMenu-" + entry.Id))
             {
@@ -351,7 +293,7 @@ public sealed partial class HuntPointMacroUI
         {
             ImGui.SameLine();
             if (new TrainTheme(TrainButtonTone.Neutral).Button("复制正文", new Vector2(88, 28) * scale))
-                _status = CopyText(text);
+                _status = CopyPageText(entry, text);
             Remember("copy-text");
         }
         else

@@ -14,14 +14,14 @@ internal static class PointMacroUiChecks
     private static readonly List<string> Copied = new();
     private static HuntTrainMob? SelectedS;
     private static float _width = 700;
-    private static void Reset()
+    private static void Reset(Action? save = null)
     {
         Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); SelectedS = null; _width = 700;
         ImGui.GetIO().DisplaySize = new(900, 760); ImGui.GetIO().AddMousePosEvent(-100, -100);
         ImGui.GetIO().AddMouseButtonEvent(0,false);
-        Editor = new(Settings, () => _saves++, () => _busy, () => "", () => _cancels++,
+        Editor = new(Settings, save ?? (() => _saves++), () => _busy, () => "", () => _cancels++,
             (text,rank) => Sent.Add((text,rank)), rank => "使用当前选中怪物：银泪湖 · 测试怪物（"+rank+"）",
-            text => { Copied.Add(text); return true; }, selectedSMob: () => SelectedS);
+            text => { Copied.Add(text); return true; }, selectedSMob: () => SelectedS, currentWorld: () => 17);
         Editor.Open(); Frame(); Frame();
     }
     public static void Run()
@@ -33,6 +33,8 @@ internal static class PointMacroUiChecks
             && bounds["game-commands"].Max.Y <= bounds["save"].Min.Y);
         Console.WriteLine("PASS Compact macro help is displayed below the editor and above Save on first open");
         TestSTrainTemplates();
+        TestSTrainTemplateEdits();
+        TestSTrainSaveRetry();
         Reset();
         Click("et-button"); Frame(); Frame();
         var et = ImGuiP.FindWindowByName("###HHTEtConverter");
@@ -83,7 +85,7 @@ internal static class PointMacroUiChecks
         Click("template-copy"); Check(Copied.Count == 0 && Sent.Count == 0);
         SelectedS = new() { WorldID = 100, WorldName = "水晶塔" }; Frame();
         Click("template-copy");
-        Check(HuntSTrainTemplates.All[0].TryGetNativeText(100, "水晶塔", out var water) && Copied.Single() == water &&
+        Check(HuntSTrainTemplates.All[0].TryRenderNativeText(SelectedS, 100, out var water) && Copied.Single() == water &&
               Copied[0].Split('\n').All(line => line.Contains("【水晶塔】") && line.Contains("<flag>")) && Sent.Count == 0);
         SelectedS = new() { WorldID = 101, WorldName = "银泪湖" }; Frame(); Click("template-copy");
         Check(Copied.Count == 2 && Copied.Last().Split('\n').All(line => line.Contains("【银泪湖】") && !line.Contains("水晶塔")));
@@ -112,11 +114,86 @@ internal static class PointMacroUiChecks
         Check(Copied.Count == 5 && Copied.Last() == route.Text && Sent.Count == 0);
         Console.WriteLine("PASS Plain route template can be edited, copied, saved and pinned; its compact tile only copies saved text");
 
-        var raw = string.Join("\n", HuntSTrainTemplates.All.Take(5).Select(t => t.TryGetNativeText(100, "水晶塔", out var text) ? text : throw new Exception("Invalid S-world fixture")));
+        var waterRecord = new HuntTrainMob { WorldID = 100, WorldName = "水晶塔" };
+        var raw = string.Join("\n", HuntSTrainTemplates.All.Take(5).Select(t => t.TryRenderNativeText(waterRecord, 100, out var text) ? text : throw new Exception("Invalid S-world fixture")));
         PasteText("text", raw);
         Click("copy-text");
         Check(Copied.Last() == raw && Sent.Count == 0);
         Console.WriteLine("PASS A real ImGui Ctrl+V into the multiline editor preserves all six game glyphs and every native macro token");
+    }
+
+    private static void TestSTrainTemplateEdits()
+    {
+        Reset();
+        Click("templates-button"); Frame(); Frame();
+        var library = new HuntMacroLibrary(Settings);
+        var before = library.GetSTrainTemplate("next-world");
+        const string name = "集合##50%";
+        const string custom = "/sh \uE048【<记录服务器>】<flag> <sever> <name>/<map>/<lv>/<ins>\n/y 50% <t> <targethpp> <pos> <wait.2> \uE0D2";
+        Click("template-edit");
+        SetText("template-name", name); PasteText("template-text", custom);
+        Click("template-select"); Frame(); Click("template-choice:route");
+        SetText("template-name", "本团车序"); PasteText("template-text", "水晶塔→拉诺西亚");
+        Click("template-select"); Frame(); Click("template-choice:next-world"); Frame(); Frame();
+        Check(_saves == 0 && Copied.Count == 0 && Sent.Count == 0 && library.GetSTrainTemplate(before.Id) == before);
+        Click("template-save"); Frame(); Frame();
+        Check(_saves == 1 && library.GetSTrainTemplate(before.Id) is { Name: name, Text: custom });
+
+        SelectedS = new() { WorldID = 17, WorldName = "银泪湖", Name = "测试 S", MapName = "红玉海", Instance = 2 };
+        Click("template-copy"); Check(Copied.Single() == "/sh \uE048【银泪湖】<flag> 本地 测试 S/红玉海/S/2线\n/y 50% <t> <targethpp> <pos> <wait.2> \uE0D2");
+        Click("template-select"); Frame(); Frame();
+        var routePos = Center("template-choice:route");
+        Point(routePos); Frame(); Frame();
+        Check(HasTooltip() && _saves == 1 && Sent.Count == 0 && Copied.Count == 1);
+        Point(new Vector2(70, 730)); Mouse(true); Mouse(false); Frame();
+        Point(Center("template-select")); Frame(); Frame();
+        Check(HasTooltip()); Click("template-copy");
+        Check(Copied.Count == 2 && Copied.Last() == Copied.First());
+        Console.WriteLine("PASS Hover on catalog choices or the closed selector previews text without selecting, copying or saving");
+        Click("template-add"); Frame(); Frame();
+        Check(Settings.Custom.Single().Name == name && Settings.Custom.Single().Text == custom);
+        Click("templates-button"); Frame(); Frame(); Click("template-edit"); Click("template-reset");
+        Check(library.GetSTrainTemplate(before.Id).Text == custom);
+        Click("template-save"); Frame(); Frame();
+        Check(library.GetSTrainTemplate(before.Id) == before && _saves == 3 && Settings.Custom.Single().Text == custom);
+        Click("template-select"); Frame(); Click("template-choice:route"); Click("template-edit"); Click("template-save");
+        Check(_saves == 4 && library.GetSTrainTemplate("route").Text == "水晶塔→拉诺西亚" && Sent.Count == 0);
+        Console.WriteLine("PASS Editing preserves separate unsaved template drafts, game symbols and stable IDs, saves new page snapshots and resets only one template");
+    }
+
+    private static bool HasTooltip()
+    {
+        var tooltip = ImGuiP.FindWindowByName("##Tooltip_00");
+        return !tooltip.IsNull && tooltip.Active && !tooltip.Hidden && tooltip.Size.X > 0;
+    }
+
+    private static void TestSTrainSaveRetry()
+    {
+        int attempts = 0;
+        var diskCopies = new List<string>();
+        Reset(() =>
+        {
+            if (++attempts % 2 == 1) throw new IOException("Fixture write failure");
+            diskCopies.Add(new HuntMacroLibrary(Settings).GetSTrainTemplate("next-world").Text);
+        });
+        var library = new HuntMacroLibrary(Settings);
+        var original = library.GetSTrainTemplate("next-world");
+        library.SaveSTrainTemplate("route", "车序", "另一个模板");
+        Click("templates-button"); Frame(); Frame(); Click("template-edit");
+        SetText("template-name", "重试测试"); PasteText("template-text", "/y <t> <pos> 50%");
+        Click("template-save");
+        Check(attempts == 1 && library.GetSTrainTemplate("next-world") == original &&
+              !library.IsSTrainTemplateCustomized("next-world") && Editor.ItemBounds.ContainsKey("template-save"));
+        Click("template-save");
+        var custom = library.GetSTrainTemplate("next-world");
+        Check(attempts == 2 && custom is { Name: "重试测试", Text: "/y <t> <pos> 50%" } && diskCopies.Single() == custom.Text);
+        Click("template-edit"); Click("template-reset"); Click("template-save");
+        Check(attempts == 3 && library.GetSTrainTemplate("next-world") == custom &&
+              library.IsSTrainTemplateCustomized("next-world") && Editor.ItemBounds.ContainsKey("template-save"));
+        Click("template-save");
+        Check(attempts == 4 && diskCopies.Last() == original.Text && library.GetSTrainTemplate("next-world") == original &&
+              library.GetSTrainTemplate("route").Text == "另一个模板" && Copied.Count == 0 && Sent.Count == 0);
+        Console.WriteLine("PASS A failed template save or reset rolls back just its override and retries the same editable draft");
     }
 
     private static void Check(bool ok){if(!ok)throw new Exception("Native macro UI assertion failed; saves="+_saves+" sent="+Sent.Count);}

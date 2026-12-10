@@ -1,5 +1,6 @@
 using HuntHelper.Gui;
 using HuntHelper.Gui.Native;
+using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 
 internal static class NativeMacroChecks
@@ -77,9 +78,19 @@ internal static class NativeMacroChecks
         library.Pin(recruit.Id);
         int sends = 0, saves = 0;
         var copied = new List<string>();
+        HuntTrainMob? selectedS = null;
         var editor = new HuntPointMacroUI(settings, () => saves++, () => true, () => "", () => { },
-            (text, rank) => sends++, copy: value => { copied.Add(value); return true; }) { NativePresentation = true };
+            (text, rank) => sends++, copy: value => { copied.Add(value); return true; },
+            selectedSMob: () => selectedS, currentWorld: () => 101) { NativePresentation = true };
         editor.Open("S");
+        library.SaveSTrainTemplate("next-world", "自定义", "/sh 50% \uE048 【<记录服务器>】<flag>\n/y 50%");
+        var tooltips = editor.NativeSnapshot();
+        Check(tooltips.Toolbar.Single(t => t.Id == "templates").Tooltip == library.GetSTrainTemplate("next-world").Text);
+        var pageTips = tooltips.Rows.Single(r => r.Key == "pages").Choices!;
+        Check(pageTips.Single(c => c.Id == recruit.Id).Tooltip.StartsWith(recruit.Text + "\n") &&
+            pageTips.Where(c => c.Id is "a" or "s").All(c => c.Tooltip.StartsWith(HuntPointMacroSettings.DefaultTemplate + "\n") && c.Tooltip.Contains("右键")) &&
+            tooltips.Rows.Single(r => r.Key == "collection").Choices!.Single(c => c.Id == recruit.Id).Tooltip.Contains(recruit.Text));
+        Console.WriteLine("PASS The native template button, saved template pages and collection chips expose complete macro text for hover");
         editor.NativeDispatch(new("templates"));
         Check(editor.NativeSnapshot().Toolbar.Single(x => x.Id == "templates").Selected);
         editor.NativeDispatch(new("templates")); Check(saves == 0 && copied.Count == 0 && sends == 0);
@@ -87,6 +98,25 @@ internal static class NativeMacroChecks
         editor.NativeDispatch(new("copy-text")); editor.NativeDispatch(new("send", recruit.Id));
         Check(copied.SequenceEqual(new[] { "new draft", recruit.Text }) && sends == 0 && saves == 0);
         Console.WriteLine("PASS Native S templates open from the toolbar, and copy-only pages never invoke the game chat sender");
+
+        const string raw = "\uE0C0 50% <记录服务器> <sever> <name> <map> <lv> <ins>\n<t> <pos> <targethpp> <flag> <wait.2>";
+        library.Save(recruit.Id, recruit.Name, raw);
+        editor.NativeDispatch(new("text:" + recruit.Id, raw + "\n<map>"));
+        editor.NativeDispatch(new("copy-text"));
+        editor.NativeDispatch(new("send", recruit.Id));
+        Check(copied.Count == 2 && editor.NativeSnapshot().Status.Contains("/hhs"));
+        selectedS = new() { WorldID = 101, WorldName = "银泪湖", Name = "测试 S", MapName = "红玉海", Instance = 2 };
+        var expected = "\uE0C0 50% 银泪湖 本地 测试 S 红玉海 S 2线\n<t> <pos> <targethpp> <flag> <wait.2>";
+        var selectedTips = editor.NativeSnapshot();
+        Check(selectedTips.Rows.Single(r => r.Key == "pages").Choices!.Single(c => c.Id == recruit.Id).Tooltip.StartsWith(expected + "\n") &&
+              selectedTips.Rows.Single(r => r.Key == "collection").Choices!.Single(c => c.Id == recruit.Id).Tooltip.Contains(expected));
+        editor.NativeDispatch(new("copy-text"));
+        editor.NativeDispatch(new("send", recruit.Id));
+        Check(copied.Count == 4 && copied[2] == expected + "\n红玉海" && copied[3] == expected);
+        selectedS = new() { WorldID = 102, WorldName = "水晶塔", Name = "测试 S", MapName = "红玉海", Instance = 2 };
+        editor.NativeDispatch(new("send", recruit.Id));
+        Check(copied.Last() == expected.Replace("银泪湖 本地", "水晶塔 水晶塔") && sends == 0);
+        Console.WriteLine("PASS Native recruitment hover, draft copy and saved collection copy resolve selected S-world, map, name and rank consistently while preserving native placeholders");
 
         var timed = library.AddTemplate(HuntSTrainTemplates.All.Single(template => template.Id == "time-et"));
         var shout = library.AddTemplate(HuntSTrainTemplates.All[0]);
