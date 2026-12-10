@@ -12,7 +12,7 @@ internal static class AutomationChecks
         ("failed crystal teleport never attempts coordinate movement", TeleportFailure),
         ("world change cancels only owned patrol navigation", WorldChange),
         ("instance or unexpected map change stops a patrol", LocationChange),
-        ("combat and death stop owned movement", Combat),
+        ("combat pauses owned movement and resumes after leaving combat while death stops", Combat),
         ("missing player and logout stop scanning", Logout),
         ("failed path stops without silently claiming an area was scanned", PathFailure),
         ("interrupted movement cannot silently advance a route", Interrupted),
@@ -33,7 +33,7 @@ internal static class AutomationChecks
     ];
     private static PatrolRoute Route(uint zone = 10) => new() { TerritoryId = zone, MapId = zone + 10, Expansion = 1,
         Name = "测试图", Points = new() { new() { Position = new Vector3(100, 0, 100) }, new() { Position = new Vector3(200, 0, 200) } } };
-    private static PatrolOptions Options() => new() { Mount = false, Takeoff = false, Radius = 10, WaitMs = 1000 };
+    private static PatrolOptions Options() => new() { Mount = false, Takeoff = false, Radius = 10, WaitMs = 1000, RecheckMissingOnce = false };
     private static (Host Host, PatrolSession Session) Start(params PatrolRoute[] routes)
     {
         var host = new Host(); var session = new PatrolSession(host);
@@ -65,8 +65,14 @@ internal static class AutomationChecks
     }
     private static void Combat()
     {
-        foreach (var dead in new[] { false,true })
-        { var (h,s) = Start(); s.Tick(0); s.Tick(1); h.Context = h.Context with { InCombat = !dead, Dead = dead }; s.Tick(2); Check(!s.Active && h.Stops == 1); }
+        var (h, s) = Start(); s.Tick(0); s.Tick(1);
+        h.Context = h.Context with { InCombat = true }; s.Tick(2);
+        Check(s.Active && s.State == PatrolState.PausedCombat && h.Stops == 1);
+        h.Context = h.Context with { InCombat = false }; s.Tick(3);
+        Check(s.Active && s.State == PatrolState.PreparingMove);
+        (h, s) = Start(); s.Tick(0); s.Tick(1);
+        h.Context = h.Context with { Dead = true }; s.Tick(2);
+        Check(!s.Active && h.Stops == 1);
     }
     private static void Logout()
     { var (h,s) = Start(); s.Tick(0); s.Tick(1); h.Context = h.Context with { LoggedIn = false }; s.Tick(2); Check(!s.Active && h.Stops == 1); }

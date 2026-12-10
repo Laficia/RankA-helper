@@ -8,7 +8,12 @@ using System.Numerics;
 
 namespace HuntHelper.Managers.Automation;
 
-public enum PatrolRouteMode { Preset, DRCoverage }
+public enum PatrolRouteMode { Preset, DRCoverage, RecordedPatrol }
+
+public sealed record PatrolRecordedTarget(
+    uint WorldId, uint TerritoryId, uint MapId, uint Instance,
+    uint MobId, string MobName, string MapName, int Expansion,
+    Vector2 MapPosition, Vector3? WorldPosition);
 
 public sealed class PatrolPoint
 {
@@ -92,6 +97,13 @@ public interface IPatrolHost
     bool ResolvePoint(PatrolRoute route, PatrolPoint point, out Vector3 destination)
     { destination = point.Position ?? default; return point.Position.HasValue; }
     IReadOnlyList<PatrolDetection> KnownDetections(bool rankA, bool rankB) => Array.Empty<PatrolDetection>();
+    IReadOnlyList<PatrolDetection> RecordedDetections(uint worldId, PatrolRoute route, uint? instance, bool rankA, bool rankB) =>
+        worldId == Context.World && route.TerritoryId == Context.Territory && route.MapId == Context.Map
+            ? KnownDetections(rankA, rankB) : Array.Empty<PatrolDetection>();
+    IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter) => Array.Empty<PatrolRecordedTarget>();
+    bool MarkRecordedTargetDead(PatrolRecordedTarget target) => false;
+    bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => false;
+    IReadOnlyList<PatrolDetection> ScanCorpses(bool rankA) => Array.Empty<PatrolDetection>();
     bool PrepareMount(bool mount, bool takeoff, out string message);
     bool Move(PatrolRoute route, PatrolPoint point, out Vector3 destination, out string error);
     void StopNavigation();
@@ -106,6 +118,8 @@ public sealed class PatrolOptions
     public float TeleportSeconds { get; set; } = 25;
     public bool AdaptiveDetection { get; set; } = true;
     public bool UseRecordedHunts { get; set; } = true;
+    public bool RecheckMissingOnce { get; set; } = true;
+    public int ExpansionFilter { get; set; } = -1;
     public bool RankA { get; set; } = true;
     public bool RankB { get; set; }
     public bool Mount { get; set; } = true;

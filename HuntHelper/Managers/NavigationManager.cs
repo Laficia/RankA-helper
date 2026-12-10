@@ -406,6 +406,58 @@ public sealed class NavigationManager : IDisposable
         }
     }
 
+    /// <summary>Slightly lifts a ground-hugging flight waypoint while verifying clear sky voxels above the floor.</summary>
+    public Vector3 LiftFlightPoint(Vector3 point, float minClearance)
+    {
+        lock (_requestLock)
+        {
+            if (_disposed || minClearance <= 0 || !NavigationRules.IsFinite(point)) return point;
+            try
+            {
+                if (!_pointOnFloor.HasFunction || !_nearestFlightPoint.HasFunction || !_ready.HasFunction || !_ready.InvokeFunc())
+                    return point;
+                var floor = _pointOnFloor.InvokeFunc(point, false, 12f);
+                if (floor is not { } ground || !NavigationRules.IsFinite(ground)) return point;
+                var desiredY = ground.Y + minClearance;
+                if (point.Y >= desiredY) return point;
+
+                Vector3? TryOpenSky(float targetY, float verticalTolerance)
+                {
+                    var probe = new Vector3(point.X, targetY, point.Z);
+                    var resolved = _nearestFlightPoint.InvokeFunc(probe, 2.5f, verticalTolerance);
+                    if (resolved is not { } safe || !NavigationRules.IsFinite(safe)) return null;
+                    var dx = safe.X - point.X;
+                    var dz = safe.Z - point.Z;
+                    if (dx * dx + dz * dz > 6.25f || MathF.Abs(safe.Y - targetY) > verticalTolerance) return null;
+                    return safe;
+                }
+
+                // Probe the midpoint first so an overhang, bridge or cave roof never lifts a waypoint through solid geometry.
+                var midpointY = (point.Y + desiredY) * 0.5f;
+                Vector3? midpoint = null;
+                if (desiredY - point.Y > 6f)
+                {
+                    midpoint = TryOpenSky(midpointY, 2.5f);
+                    if (midpoint == null) return point;
+                }
+                if (TryOpenSky(desiredY, 3f) is { } lifted && lifted.Y > point.Y) return lifted;
+                return midpoint is { } partial && partial.Y > point.Y ? partial : point;
+            }
+            catch (Exception)
+            {
+                return point;
+            }
+        }
+    }
+
+    public List<Vector3> LiftFlightPath(IReadOnlyList<Vector3> path, float minClearance)
+    {
+        var result = new List<Vector3>(path.Count);
+        foreach (var node in path)
+            result.Add(minClearance > 0 ? LiftFlightPoint(node, minClearance) : node);
+        return result;
+    }
+
     public void Stop()
     {
         lock (_requestLock) StopCurrentRequest();

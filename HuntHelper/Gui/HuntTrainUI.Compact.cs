@@ -57,7 +57,7 @@ public partial class HuntTrainUI
             if (_trainManager.RecordTrain) ImGui.TextColored(TrainTheme.Color(ImGuiCol.CheckMark), "● 正在录制");
             else ImGui.TextDisabled("○ 录制关闭");
             if (ImGui.IsItemHovered()) ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {VisibleMobs.Count} 条\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
-            var mode = _config.HuntFinderRouteMode == Managers.Automation.PatrolRouteMode.DRCoverage ? "DR 巡航" : "预设点位";
+            var mode = HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode);
             if (ImGui.GetWindowContentRegionMax().X - ImGui.GetCursorPosX() > 170 * scale)
             { ImGui.SameLine(); ImGui.SetCursorPosX(ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(mode).X); ImGui.TextDisabled(mode); }
             var message = _trainManager.ActionError ?? (_trainActionMessage.Length > 0 ? _trainActionMessage : _automation.CrystalTravelStatus);

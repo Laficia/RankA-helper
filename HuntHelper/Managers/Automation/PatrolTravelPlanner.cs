@@ -10,9 +10,14 @@ namespace HuntHelper.Managers.Automation;
 /// <summary>Conservative travel-time estimate; a teleport always means an unlocked game crystal.</summary>
 public static class PatrolTravelPlanner
 {
+    public const float DefaultFlightClearance = 14f;
+    public const float ShaaloaniFlightClearance = 22f;
+
     public static Vector2 Horizontal(Vector3 p) => new(p.X, p.Z);
+    public static float FlightClearance(uint territory) =>
+        territory == 1190 ? ShaaloaniFlightClearance : DefaultFlightClearance;
     public static Vector3 FlightTarget(uint territory, Vector3 ground, bool flying) =>
-        territory == 1190 && flying ? ground + new Vector3(0, 20, 0) : ground;
+        flying ? ground + new Vector3(0, FlightClearance(territory), 0) : ground;
 
     internal static uint NearestHuntCrystal(HuntTrainMob mob, IReadOnlyList<PatrolCrystal> crystals) =>
         crystals.OrderBy(c => c.Id).MinBy(crystal =>
@@ -80,4 +85,11 @@ public static class PatrolTravelPlanner
         c.World != 0 && mob.WorldID == c.World && mob.TerritoryID == c.Territory && mob.MapID == c.Map && mob.Instance == c.Instance &&
         !mob.Dead && mob.Source == HuntRecordSource.Scan && mob.LastObservedUtc is { } seen &&
         seen <= now && now - seen <= TimeSpan.FromMinutes(60);
+
+    public static bool RecordedLivingHunt(HuntTrainMob mob, uint worldId, uint territoryId, uint mapId, uint? instance)
+    {
+        if (worldId == 0 || mob.WorldID != worldId || mob.TerritoryID != territoryId || mob.MapID != mapId || mob.Dead)
+            return false;
+        return instance is { } activeInstance ? mob.Instance == activeInstance : mob.Instance == 0;
+    }
 }

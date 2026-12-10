@@ -296,6 +296,6 @@ public sealed class HuntFinderPreviewUI
         PatrolState.PreparingWorld => "准备服务器", PatrolState.ChangingWorld => "正在跨服",
         PatrolState.PreparingMap => "准备地图", PatrolState.Teleporting => "水晶传送中",
         PatrolState.PreparingMove => "准备寻路", PatrolState.Moving => "飞行巡查中",
-        PatrolState.Scanning => "停车观察中", PatrolState.Completed => "巡查完成", _ => "已停止",
+        PatrolState.Scanning => "停车观察中", PatrolState.PausedCombat => "战斗暂停中", PatrolState.Completed => "巡查完成", _ => "已停止",
     };
 }

@@ -251,6 +251,37 @@ public class TrainManager : IDisposable
     public void AddMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize) =>
         AddMob(mob.ToHuntTrainMob(territoryid, mapid, instance, mapName, zoneMapCoordSize));
 
+    public void RecordScannedLivingMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize)
+    {
+        var world = GetCurrentWorld();
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        if (existing == null)
+        {
+            AddMob(mob, territoryid, mapid, instance, mapName, zoneMapCoordSize);
+            return;
+        }
+        var revived = existing.Dead;
+        existing.Dead = false;
+        existing.LastSeenUTC = DateTime.UtcNow;
+        existing.Source = HuntRecordSource.Scan;
+        existing.LastObservedUtc = existing.LastSeenUTC;
+        existing.RecordedAtUtc ??= existing.LastSeenUTC;
+        existing.WorldPosition = mob.Position;
+        existing.Position = MapHelpers.ConvertToMapCoordinate(mob.Position, zoneMapCoordSize);
+        if (revived || DateTime.UtcNow - _lastSaveUtc >= TimeSpan.FromSeconds(30)) SaveHuntTrainRecord();
+    }
+
+    public HuntTrainMob? MarkPatrolMissingDead(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
+    {
+        if (worldId == 0 || mobId == 0 || territoryId == 0 || mapId == 0) return null;
+        var record = GetTrainRecords(worldId).FirstOrDefault(m =>
+            m.MobID == mobId && m.TerritoryID == territoryId && m.MapID == mapId && m.Instance == instance && !m.Dead);
+        if (record == null) return null;
+        record.Dead = true;
+        SaveHuntTrainRecord();
+        return record;
+    }
+
     public void ObserveMob(IBattleNpc mob, bool isARank, uint territoryId, uint mapId, uint instance,
         string mapName, float zoneMapCoordSize)
     {

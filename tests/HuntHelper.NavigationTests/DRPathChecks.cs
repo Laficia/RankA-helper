@@ -60,6 +60,27 @@ internal static class DRPathChecks
             using var invalid = new Fixture(); invalid.Mob.WorldPosition = new(float.NaN, 0, 0);
             Check(!invalid.Manager.BeginCoveragePath(invalid.Mob) && invalid.Plugin.At("vnavmesh.Nav.PathfindCancelable").Calls == 0);
         });
+        run("Safe flight lift raises ground-hugging waypoints in open sky and respects ceilings", () => {
+            using var f = new Fixture();
+            f.Plugin.At("vnavmesh.Query.Mesh.PointOnFloor").Function = (Func<Vector3, bool, float, Vector3?>)((p, _, _) => p with { Y = 30f });
+            f.Plugin.At("vnavmesh.Query.Voxel.NearestPoint").Function = (Func<Vector3, float, float, Vector3?>)((p, _, _) => p);
+            var low = new Vector3(-624f, 32f, -244f);
+            var lifted = f.Manager.LiftFlightPoint(low, 22f);
+            Check(lifted == new Vector3(-624f, 52f, -244f));
+            var alreadyHigh = new Vector3(-624f, 60f, -244f);
+            Check(f.Manager.LiftFlightPoint(alreadyHigh, 22f) == alreadyHigh);
+
+            // Solid ceiling at midpoint blocks lifting through roofs/caves
+            f.Plugin.At("vnavmesh.Query.Voxel.NearestPoint").Function = (Func<Vector3, float, float, Vector3?>)((p, _, _) =>
+                p.Y > 38f ? null : p);
+            Check(f.Manager.LiftFlightPoint(low, 22f) == low);
+
+            // Midpoint clear (42m) but top blocked (52m): safely adopts partial lift
+            f.Plugin.At("vnavmesh.Query.Voxel.NearestPoint").Function = (Func<Vector3, float, float, Vector3?>)((p, _, _) =>
+                p.Y > 45f ? null : p);
+            var partial = f.Manager.LiftFlightPoint(low, 22f);
+            Check(partial.Y > low.Y && partial.Y <= 45f);
+        });
     }
     private static void Check(bool condition) { if (!condition) throw new Exception("DR path IPC contract failed"); }
 }

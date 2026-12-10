@@ -24,7 +24,7 @@ internal static class MultiWorldPatrolChecks
     private static readonly HuntTrainWorld A=new(101,"A服","测试",0),B=new(102,"B服","测试",0),C=new(103,"C服","测试",0);
     private static PatrolRoute Route(uint territory=10)=>new(){TerritoryId=territory,MapId=territory+10,Expansion=1,
         Points=new(){new(){Position=new Vector3(100,0,0)}}};
-    private static PatrolOptions Options(params HuntTrainWorld[] worlds)=>new(){Worlds=worlds.ToList(),Mount=false,Takeoff=false,Radius=10,WaitMs=1000};
+    private static PatrolOptions Options(params HuntTrainWorld[] worlds)=>new(){Worlds=worlds.ToList(),Mount=false,Takeoff=false,Radius=10,WaitMs=1000,RecheckMissingOnce=false};
     private static void Check(bool ok){if(!ok)throw new Exception("Multi-world patrol assertion failed");}
     private sealed class Host:IPatrolHost
     {
@@ -86,7 +86,8 @@ internal static class MultiWorldPatrolChecks
     {var(h,s)=Transfer();s.Stop();h.Arrive(102);s.Tick(100);Check(h.Aborts==1 && h.Moves==0 && h.ScannedWorlds.Count==0);s.Stop();Check(h.Aborts==1);}
     private static void TravelFailure()
     {
-        var(h,s)=Transfer();h.Context=h.Context with{InCombat=true};s.Tick(1);Check(!s.Active&&h.Aborts==1);
+        var(h,s)=Transfer();h.Context=h.Context with{InCombat=true};s.Tick(1);Check(s.Active&&s.State==PatrolState.PausedCombat&&h.Aborts==1);
+        h.Context=h.Context with{InCombat=false};s.Tick(2);Check(s.Active&&s.State==PatrolState.PreparingWorld);
         (h,s)=Transfer();s.Tick(600000);Check(!s.Active&&h.Aborts==1);
         (h,s)=Transfer();h.WorldTravelError="插件已卸载";s.Tick(1);Check(!s.Active&&h.Aborts==1);
         (h,s)=Transfer();s.Tick(1);h.WorldTravelBusy=false;s.Tick(4000);Check(!s.Active && h.ScannedWorlds.Count==0);

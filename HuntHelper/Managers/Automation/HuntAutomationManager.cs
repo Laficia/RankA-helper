@@ -232,10 +232,18 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         return new("找怪扫描点", 0, route.TerritoryId, route.MapId, Context.Instance, route.Name, Vector2.Zero,
             DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, destination);
     }
-    public bool BeginCoveragePath(PatrolRoute route, Vector3 destination) => _navigation.BeginCoveragePath(CoverageTarget(route, destination));
+    public bool BeginCoveragePath(PatrolRoute route, Vector3 destination)
+    {
+        var safeDestination = _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId));
+        return _navigation.BeginCoveragePath(CoverageTarget(route, safeDestination));
+    }
     public List<Vector3>? TakeCoveragePath() => _navigation.TakeCoveragePath();
-    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path) =>
-        path.Count > 0 && _navigation.FollowCoveragePath(CoverageTarget(route, path[^1]), path);
+    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path)
+    {
+        if (path.Count == 0) return false;
+        var lifted = _navigation.LiftFlightPath(path, PatrolTravelPlanner.FlightClearance(route.TerritoryId));
+        return _navigation.FollowCoveragePath(CoverageTarget(route, lifted[^1]), lifted);
+    }
 
     private IGameObject? GetRubySeaFerry() => _objects.FirstOrDefault(o => o.ObjectKind == ObjectKind.EventNpc &&
         o.BaseId == DRScanRules.RubySeaFerryNpc &&
@@ -500,17 +508,51 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         destination = point.Position ?? default;
         if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out _)) return false;
-        destination = PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, _condition[ConditionFlag.InFlight]);
+        if (_condition[ConditionFlag.InFlight])
+            destination = _navigation.CoverageNavigationReady
+                ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
+                : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
         return true;
     }
 
     public IReadOnlyList<PatrolDetection> KnownDetections(bool rankA, bool rankB)
     {
-        var c = Context; var now = DateTime.UtcNow;
-        return _trains.GetTrainRecords(c.World).Where(m => PatrolTravelPlanner.RecentLivingScan(m, c, now) && _hunts.IsHunt(m.MobID))
+        var c = Context;
+        return _trains.GetTrainRecords(c.World)
+            .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, c.World, c.Territory, c.Map, c.Instance) && _hunts.IsHunt(m.MobID))
             .Where(m => rankA && _hunts.GetHuntRank(m.MobID) == HuntRank.A || rankB && _hunts.GetHuntRank(m.MobID) == HuntRank.B)
             .Select(m => new PatrolDetection(m.MobID, _hunts.GetHuntRank(m.MobID) == HuntRank.A, m.WorldPosition)).ToList();
     }
+
+    public IReadOnlyList<PatrolDetection> RecordedDetections(uint worldId, PatrolRoute route, uint? instance, bool rankA, bool rankB) =>
+        _trains.GetTrainRecords(worldId)
+            .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, worldId, route.TerritoryId, route.MapId, instance) && _hunts.IsHunt(m.MobID))
+            .Where(m => rankA && _hunts.GetHuntRank(m.MobID) == HuntRank.A || rankB && _hunts.GetHuntRank(m.MobID) == HuntRank.B)
+            .Select(m => new PatrolDetection(m.MobID, _hunts.GetHuntRank(m.MobID) == HuntRank.A, m.WorldPosition)).ToList();
+
+    public IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter)
+    {
+        if (worldId == 0) return Array.Empty<PatrolRecordedTarget>();
+        var mapLookup = Maps.ToDictionary(m => m.TerritoryId);
+        var targets = new List<PatrolRecordedTarget>();
+        foreach (var mob in _trains.GetTrainRecords(worldId))
+        {
+            if (mob.Dead || mob.TerritoryID == 0 || mob.MapID == 0 || !_hunts.IsHunt(mob.MobID) || _hunts.GetHuntRank(mob.MobID) != HuntRank.A)
+                continue;
+            var expansion = mapLookup.TryGetValue(mob.TerritoryID, out var route) ? route.Expansion : 0;
+            if (expansionFilter >= 0 && expansion != expansionFilter) continue;
+            var mapName = route?.Name ?? (!string.IsNullOrWhiteSpace(mob.MapName) ? mob.MapName : MapHelpers.GetMapName(mob.TerritoryID));
+            targets.Add(new PatrolRecordedTarget(
+                mob.WorldID, mob.TerritoryID, mob.MapID, mob.Instance,
+                mob.MobID, mob.Name, mapName, expansion, mob.Position, mob.WorldPosition));
+        }
+        return targets;
+    }
+
+    public bool MarkRecordedTargetDead(PatrolRecordedTarget target) =>
+        _trains.MarkPatrolMissingDead(target.WorldId, target.MobId, target.TerritoryId, target.MapId, target.Instance) != null;
+
+    public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => true;
 
     public bool Teleport(PatrolRoute route, out string error) => Teleport(route,
         PlanTeleport(route, route.Points[0], new PatrolOptions()), out error);
@@ -568,8 +610,10 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         destination = point.Position ?? default; error = string.Empty;
         if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out error)) return false;
-        if (!point.IsObservationPoint)
-            destination = PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, _condition[ConditionFlag.InFlight]);
+        if (!point.IsObservationPoint && _condition[ConditionFlag.InFlight])
+            destination = _navigation.CoverageNavigationReady
+                ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
+                : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
         var world = _trains.GetCurrentWorld();
         var target = new HuntTrainMob("找怪扫描点", 0, route.TerritoryId, route.MapId, Context.Instance, route.Name,
             point.MapPosition, DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, destination);
@@ -589,8 +633,20 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             if (npc.CurrentHp == 0 || !_hunts.IsHunt(npc.NameId)) continue;
             var rank = _hunts.GetHuntRank(npc.NameId);
             if (!(rankA && rank == HuntRank.A) && !(rankB && rank == HuntRank.B)) continue;
-            _trains.AddMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
+            _trains.RecordScannedLivingMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
             result.Add(new PatrolDetection(npc.NameId, rank == HuntRank.A, npc.Position));
+        }
+        return result;
+    }
+
+    public IReadOnlyList<PatrolDetection> ScanCorpses(bool rankA)
+    {
+        if (!rankA) return Array.Empty<PatrolDetection>();
+        var result = new List<PatrolDetection>();
+        foreach (var npc in _objects.OfType<IBattleNpc>())
+        {
+            if (npc.CurrentHp != 0 || !_hunts.IsHunt(npc.NameId) || _hunts.GetHuntRank(npc.NameId) != HuntRank.A) continue;
+            result.Add(new PatrolDetection(npc.NameId, true, npc.Position));
         }
         return result;
     }

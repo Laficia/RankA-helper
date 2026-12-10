@@ -33,6 +33,7 @@ internal static class Program
             .. PointAndImportChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. WorldCatalogChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MultiWorldPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. PatrolEnhancementChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SmartPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. CoveragePatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. DRPreviewChecks.Tests.Select(t => (t.Name, Sync(t.Run))),

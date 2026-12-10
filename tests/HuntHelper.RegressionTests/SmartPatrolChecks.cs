@@ -10,7 +10,7 @@ internal static class SmartPatrolChecks
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("a loaded monster beside another spawn point cannot falsely cover a distant target", AdjacentSpawn),
-        ("Shaaloani adds twenty metres only to flying patrol targets without mutating stored coordinates", Shaaloani),
+        ("flying patrol targets apply slight safe clearance with extra Shaaloani margin without mutating stored coordinates", Shaaloani),
         ("preset rank filtering preserves only selected A or B point order", PresetRanks),
         ("invalid presets are rejected without moving or changing worlds", InvalidPreset),
         ("travel planner picks the closest unlocked candidate rather than the first crystal", CrystalChoice),
@@ -37,7 +37,7 @@ internal static class SmartPatrolChecks
     private static PatrolContext Context => new(101,10,20,1,Vector3.Zero,true,true,false,false);
     private static PatrolRoute Route(bool optimize=false,params float[] x) => new(){TerritoryId=10,MapId=20,Expansion=1,
         Points=(x.Length==0?new float[]{600,900}:x).Select(v=>new PatrolPoint{Position=new(v,0,0)}).ToList()};
-    private static PatrolOptions Options()=>new(){Mount=false,Takeoff=false,Radius=10,WaitMs=1000};
+    private static PatrolOptions Options()=>new(){Mount=false,Takeoff=false,Radius=10,WaitMs=1000,RecheckMissingOnce=false};
     private static void Check(bool ok){if(!ok)throw new Exception("Smart patrol assertion failed");}
     private static Vector2 Map(float x)=>new(x/50+21.48f,21.48f);
     private static PatrolCrystal Crystal(uint id,float x)=>new(id,"水晶"+id,Map(x));
@@ -65,9 +65,11 @@ internal static class SmartPatrolChecks
     }
     private static void Shaaloani()
     {
-        var point=new Vector3(100,50,200);Check(PatrolTravelPlanner.FlightTarget(1190,point,true)==new Vector3(100,70,200));
-        Check(PatrolTravelPlanner.FlightTarget(1190,point,false)==point && PatrolTravelPlanner.FlightTarget(1189,point,true)==point);
-        Check(point==new Vector3(100,50,200));
+        var point = new Vector3(100, 50, 200);
+        Check(PatrolTravelPlanner.FlightTarget(1190, point, true) == new Vector3(100, 50 + PatrolTravelPlanner.ShaaloaniFlightClearance, 200));
+        Check(PatrolTravelPlanner.FlightTarget(1189, point, true) == new Vector3(100, 50 + PatrolTravelPlanner.DefaultFlightClearance, 200));
+        Check(PatrolTravelPlanner.FlightTarget(1190, point, false) == point && PatrolTravelPlanner.FlightTarget(1189, point, false) == point);
+        Check(point == new Vector3(100, 50, 200));
     }
     private static void PresetRanks()
     {
@@ -184,8 +186,10 @@ internal static class SmartPatrolChecks
     }
     private static void TeleportStops()
     {
-        foreach(var change in new[]{Context with{World=102},Context with{InCombat=true},Context with{Dead=true}})
+        foreach(var change in new[]{Context with{World=102},Context with{Dead=true}})
         {var(h,s)=TeleportStart();h.Context=change;s.Tick(2);Check(!s.Active && h.Moves==0);}
+        var(ch,cs)=TeleportStart();ch.Context=Context with{InCombat=true};cs.Tick(2);Check(cs.Active && cs.State==PatrolState.PausedCombat && ch.Moves==0);
+        ch.Context=Context with{InCombat=false};cs.Tick(3);Check(cs.Active && cs.State==PatrolState.PreparingMove);
         var(host,session)=TeleportStart();session.Stop();host.Context=Context with{Position=new(500,0,0)};session.Tick(10);Check(host.Moves==0);
         (host,session)=TeleportStart();session.Tick(120001);Check(!session.Active && host.Moves==0);
     }

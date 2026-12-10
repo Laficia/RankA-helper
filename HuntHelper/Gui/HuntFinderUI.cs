@@ -33,9 +33,10 @@ public sealed partial class HuntFinderUI
         _options.TeleportSeconds = config.HuntFinderTeleportSeconds;
         _options.AdaptiveDetection = config.HuntFinderAdaptiveDetection;
         _options.UseRecordedHunts = config.HuntFinderUseRecordedHunts;
-        _options.RouteMode = config.HuntFinderRouteMode == PatrolRouteMode.DRCoverage
-            ? PatrolRouteMode.DRCoverage : PatrolRouteMode.Preset;
-        if (_options.RouteMode == PatrolRouteMode.DRCoverage)
+        _options.RecheckMissingOnce = config.HuntFinderRecheckMissingOnce;
+        _options.RouteMode = Enum.IsDefined(config.HuntFinderRouteMode)
+            ? config.HuntFinderRouteMode : PatrolRouteMode.DRCoverage;
+        if (_options.RouteMode is PatrolRouteMode.DRCoverage or PatrolRouteMode.RecordedPatrol)
         { _options.RankA = true; _options.RankB = false; _options.Mount = true; _options.Takeoff = true; }
     }
     public void Open()
@@ -49,8 +50,11 @@ public sealed partial class HuntFinderUI
     {
         if (_automation.CrystalTravelPending) { _feedback = _automation.CrystalTravelStatus; return; }
         var current = _automation.Context.Territory;
-        var routes = _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
-            .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
+        var routes = _options.RouteMode == PatrolRouteMode.RecordedPatrol
+            ? Enumerable.Empty<PatrolRoute>()
+            : _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
+                .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
+        _options.ExpansionFilter = _expansion;
         _options.Worlds = _config.HuntFinderMultiWorld
             ? (_config.HuntFinderWorlds ??= new()).Select(_worldCatalog.Find).OfType<HuntTrainWorld>().ToList() : new();
         if (_options.RouteMode == PatrolRouteMode.DRCoverage && _automation.CoverageDataError.Length > 0) _feedback = _automation.CoverageDataError;
@@ -65,15 +69,47 @@ public sealed partial class HuntFinderUI
     {
         if (_automation.Session.Active || _options.RouteMode == mode) return;
         _options.RouteMode = _config.HuntFinderRouteMode = mode;
-        if (mode == PatrolRouteMode.DRCoverage)
+        if (mode is PatrolRouteMode.DRCoverage or PatrolRouteMode.RecordedPatrol)
         { _options.RankA = true; _options.RankB = false; _options.Mount = true; _options.Takeoff = true; }
-        var maps = _automation.GetMaps(mode);
-        _selectedMaps.IntersectWith(maps.Select(map => map.TerritoryId));
-        if (_selectedMaps.Count == 0 && maps.Any(map => map.TerritoryId == _automation.Context.Territory))
-            _selectedMaps.Add(_automation.Context.Territory);
-        if (_expansion >= 0 && !maps.Any(map => map.Expansion == _expansion)) _expansion = -1;
+        if (mode != PatrolRouteMode.RecordedPatrol)
+        {
+            var maps = _automation.GetMaps(mode);
+            _selectedMaps.IntersectWith(maps.Select(map => map.TerritoryId));
+            if (_selectedMaps.Count == 0 && maps.Any(map => map.TerritoryId == _automation.Context.Territory))
+                _selectedMaps.Add(_automation.Context.Territory);
+            if (_expansion >= 0 && !maps.Any(map => map.Expansion == _expansion)) _expansion = -1;
+        }
         _feedback = string.Empty;
         _config.Save();
+    }
+
+    internal static string RouteModeLabel(PatrolRouteMode mode) => mode switch
+    {
+        PatrolRouteMode.DRCoverage => "DR 巡航",
+        PatrolRouteMode.RecordedPatrol => "巡逻模式",
+        _ => "预设点位",
+    };
+
+    private string RecordedPatrolSummary()
+    {
+        var worlds = _config.HuntFinderMultiWorld
+            ? (_config.HuntFinderWorlds ??= new()).Distinct().ToList()
+            : _automation.Context.World != 0 ? new List<uint> { _automation.Context.World } : new List<uint>();
+        if (worlds.Count == 0) return "等待角色登录以读取已记录 A 怪点位。";
+        var total = 0;
+        var mapKeys = new HashSet<(uint, uint)>();
+        var worldHits = 0;
+        foreach (var worldId in worlds)
+        {
+            var list = _automation.RecordedPatrolTargets(worldId, _expansion);
+            if (list.Count == 0) continue;
+            worldHits++;
+            total += list.Count;
+            foreach (var item in list) mapKeys.Add((item.WorldId, item.TerritoryId));
+        }
+        return total == 0
+            ? "当前范围内没有未击杀的已记录 A 怪点位。"
+            : $"将巡逻 {worldHits} 个服务器、{mapKeys.Count} 张地图上的 {total} 个存活 A 怪记录；确认丢失后标为已击杀（不删除）。";
     }
 
     private void RefreshWorlds()

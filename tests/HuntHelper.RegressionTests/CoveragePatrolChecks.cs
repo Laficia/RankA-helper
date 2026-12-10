@@ -249,7 +249,7 @@ internal static class CoveragePatrolChecks
     private static PatrolOptions Options() => new()
     {
         RouteMode = PatrolRouteMode.DRCoverage, RankA = true, RankB = false,
-        Mount = true, Takeoff = true, SmartTeleport = true, TeleportSeconds = 10,
+        Mount = true, Takeoff = true, SmartTeleport = true, TeleportSeconds = 10, RecheckMissingOnce = false,
     };
     private static (Host Host, PatrolSession Session) Start(PatrolRoute? route = null, PatrolOptions? options = null, Host? host = null)
     {
