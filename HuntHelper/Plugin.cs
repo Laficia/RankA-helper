@@ -163,7 +163,6 @@ namespace HuntHelper
                 TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, SRankManager);
             SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration, Automation.GetMapInstances);
             HuntFinderUI = new HuntFinderUI(Automation, Configuration);
-            HuntFinderUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             Configuration.PointMacros ??= new();
             if (Configuration.PointMacros.UpgradeLegacyDefaults()) Configuration.Save();
             PointMacros = new HuntPointMacroManager(Configuration, playerState, clientState, framework);

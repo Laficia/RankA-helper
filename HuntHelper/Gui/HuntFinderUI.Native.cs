@@ -72,10 +72,11 @@ public sealed partial class HuntFinderUI
         {
             RefreshWorlds();
             var order = _config.HuntFinderWorlds ??= new();
-            rows.Add(new("world-info", "DR 快捷跨服 · 跨游戏数据中心需 DCTravelerX", NativeFormKind.Label, Tooltip: _automation.WorldTravelError));
+            rows.Add(new("travel-provider", "跨服方式", NativeFormKind.Choice, TravelProvider.ToString(), !active, TravelChoices));
+            rows.Add(new("world-info", TravelHelp, NativeFormKind.Label, Tooltip: _automation.WorldTravelError, WrapLabel: true));
             rows.Add(new("world-actions", "", NativeFormKind.Buttons, Enabled: !active, Choices: new[] {
                 new NativeFormChoice("world-refresh", "刷新列表"), new NativeFormChoice("world-clear", "清空服务器"),
-                new NativeFormChoice("dr-travel", "下载说明") }));
+                new NativeFormChoice("travel-help", "下载说明") }));
             _worldPicker.AddNativeRows(rows, _worldCatalog, _automation.Context.World, order, !active);
             if (MapHelpers.WorldCatalogError.Length > 0) rows.Add(new("world-error", MapHelpers.WorldCatalogError, NativeFormKind.Label));
         }
@@ -107,7 +108,7 @@ public sealed partial class HuntFinderUI
         var actionLabel = patrol
             ? (active ? "停止巡逻" : "开始巡逻")
             : (active ? "停止找怪" : "开始找怪");
-        return new(true, new[] { new NativeFormChoice("settings", "设置", _compactOptions), new NativeFormChoice("legacy", "原版窗口") }, rows, status,
+        return new(true, new[] { new NativeFormChoice("settings", "设置", _compactOptions) }, rows, status,
             new NativeFormChoice("start", actionLabel));
     }
 
@@ -115,7 +116,6 @@ public sealed partial class HuntFinderUI
     {
         if (request.Key == "close") { _open = false; return; }
         if (request.Key == "settings") { _compactOptions = !_compactOptions; return; }
-        if (request.Key == "legacy") { _config.SetNativeHuntWindows(false); return; }
         if (request.Key == "start") { if (_automation.Session.Active) _automation.Session.Stop(); else { RefreshWorlds(); StartPatrol(); } return; }
         if (request.Key == "monitor") { _config.HuntDeathMonitoring = request.Value == "True"; _config.Save(); return; }
         if (_automation.Session.Active) return;
@@ -142,7 +142,8 @@ public sealed partial class HuntFinderUI
                 { var list = _config.HuntFinderWorlds ??= new(); if (!list.Remove(world)) list.Add(world); _config.Save(); } break;
             case "world-clear": (_config.HuntFinderWorlds ??= new()).Clear(); _config.Save(); break;
             case "world-refresh": _catalogWorld = 0; _nextCatalogRefresh = 0; RefreshWorlds(); break;
-            case "dr-travel": System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Dalamud-DailyRoutines/DailyRoutines") { UseShellExecute = true }); break;
+            case "travel-provider": SetTravelProvider(request.Value); break;
+            case "travel-help": if (_config.HuntFinderMultiWorld) OpenTravelHelp(); break;
             case "recorded": _options.UseRecordedHunts = _config.HuntFinderUseRecordedHunts = value; _config.Save(); break;
             case "recheck": _options.RecheckMissingOnce = _config.HuntFinderRecheckMissingOnce = value; _config.Save(); break;
             case "rankA": _options.RankA = value; break;

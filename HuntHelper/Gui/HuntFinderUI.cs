@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using HuntHelper.Gui.Native;
 using HuntHelper.Managers.Automation;
 using HuntHelper.Utilities;
 using HuntHelper.Managers.Hunts.Models;
@@ -13,7 +14,6 @@ namespace HuntHelper.Gui;
 public sealed partial class HuntFinderUI
 {
     internal bool NativePresentation { get; set; }
-    internal Action? OpenNativeUi { get; set; }
     private readonly HuntAutomationManager _automation;
     private readonly Configuration _config;
     private readonly HashSet<uint> _selectedMaps = new();
@@ -129,16 +129,51 @@ public sealed partial class HuntFinderUI
         _nextCatalogRefresh = now + 3000;
     }
 
+    private static readonly NativeFormChoice[] TravelChoices =
+    {
+        new(nameof(HuntWorldTravelProvider.DR), "DR"),
+        new(nameof(HuntWorldTravelProvider.Lifestream), "Lifestream"),
+    };
+    private HuntWorldTravelProvider TravelProvider => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream
+        ? HuntWorldTravelProvider.Lifestream : HuntWorldTravelProvider.DR;
+    private string TravelHelp => TravelProvider == HuntWorldTravelProvider.Lifestream
+        ? "安装并启用 Lifestream 后可跨服找怪。" : "在 Daily Routines 中启用「快捷跨界传送」。";
+
+    private void SetTravelProvider(string id)
+    {
+        if (_automation.Session.Active || !_config.HuntFinderMultiWorld) return;
+        if (!Enum.TryParse<HuntWorldTravelProvider>(id, out var next) || !Enum.IsDefined(next) ||
+            next.ToString() != id || next == _config.HuntFinderTravelProvider) return;
+        _config.HuntFinderTravelProvider = next;
+        _config.Save();
+    }
+
+    private void OpenTravelHelp()
+    {
+        var url = TravelProvider == HuntWorldTravelProvider.Lifestream
+            ? "https://github.com/NightmareXIV/Lifestream"
+            : "https://github.com/Dalamud-DailyRoutines/DailyRoutines";
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+    }
+
     private void DrawWorldSelection()
     {
         var enabled = _config.HuntFinderMultiWorld;
         if (ImGui.Checkbox("多服找怪（按勾选顺序）", ref enabled))
         { _config.HuntFinderMultiWorld = enabled; _config.Save(); }
         if (!enabled) return;
-        ImGui.TextWrapped("需启用 DR「快捷跨服」。跨游戏数据中心还需 DCTravelerX。");
-        if (ImGui.SmallButton("下载说明"))
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Dalamud-DailyRoutines/DailyRoutines") { UseShellExecute = true });
-        if (_automation.WorldTravelError.Length != 0) ImGui.TextWrapped(_automation.WorldTravelError);
+        var provider = TravelProvider.ToString();
+        ImGui.SetNextItemWidth(Math.Max(120 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X - 90 * ImGuiHelpers.GlobalScale));
+        if (ImGui.BeginCombo("跨服方式", provider))
+        {
+            foreach (var choice in TravelChoices)
+                if (ImGui.Selectable(choice.Label, choice.Id == provider)) SetTravelProvider(choice.Id);
+            ImGui.EndCombo();
+        }
+        ImGui.TextWrapped(TravelHelp);
+        if (ImGui.SmallButton("下载说明")) OpenTravelHelp();
+        var error = _automation.WorldTravelError;
+        if (error.Length != 0) ImGui.TextWrapped(error);
         if (ImGui.SmallButton("刷新服务器列表")) { _catalogWorld = 0; _nextCatalogRefresh = 0; }
         RefreshWorlds();
         if (MapHelpers.WorldCatalogError.Length != 0) ImGui.TextWrapped(MapHelpers.WorldCatalogError);

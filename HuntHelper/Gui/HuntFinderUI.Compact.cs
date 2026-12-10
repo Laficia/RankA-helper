@@ -32,7 +32,6 @@ public sealed partial class HuntFinderUI
             if (accent.Button(startLabel, new Vector2(96, 28) * scale))
             { if (_automation.Session.Active) _automation.Session.Stop(); else start = true; }
             ImGui.SameLine(); if (neutral.Button("设置", new Vector2(64, 28) * scale)) _compactOptions = !_compactOptions;
-            if (OpenNativeUi != null) { ImGui.SameLine(); if (neutral.Button("原生窗口", new Vector2(88, 28) * scale)) OpenNativeUi(); }
             ImGui.Separator();
             if (ImGui.BeginChild("FinderSettings", new Vector2(0, -30 * scale), false)) DrawCompactFinder(scale);
             ImGui.EndChild();

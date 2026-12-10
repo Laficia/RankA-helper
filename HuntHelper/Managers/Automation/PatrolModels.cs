@@ -8,6 +8,8 @@ using System.Numerics;
 
 namespace HuntHelper.Managers.Automation;
 
+public enum HuntWorldTravelProvider { DR, Lifestream }
+
 public enum PatrolRouteMode { Preset, DRCoverage, RecordedPatrol }
 
 public sealed record PatrolRecordedTarget(
@@ -82,12 +84,14 @@ public interface IPatrolHost
     void DismountAtRubySeaFerry() { }
     bool BoardRubySeaFerry() => false;
     float CoverageSpeed(PatrolOptions options) => 12;
-    string WorldTravelError => "请先启用 DR「快捷跨服」模块";
+    string WorldTravelName => "跨服插件";
+    string WorldTravelError => "请先启用所选跨服插件";
     string WorldTravelStopHint => string.Empty;
     bool WorldTravelBusy => false;
     string WorldVisitProblem(HuntTrainWorld world) => WorldTravelError;
     bool ChangeWorld(HuntTrainWorld world, out string error) { error = WorldTravelError; return false; }
     void AbortWorldTravel() { }
+    void ReleaseWorldTravel() { }
     PatrolContext Context { get; }
     bool Navigating { get; }
     bool NavigationInterrupted => false;

@@ -46,7 +46,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly string _coverageDataPath;
     private IReadOnlyList<PatrolRoute>? _coverageMaps;
     public string CoverageDataError { get; private set; } = string.Empty;
-    private readonly DRWorldTravel _worldTravel;
+    private readonly DRWorldTravel _drTravel;
+    private readonly LifestreamWorldTravel _lifestreamTravel;
+    private IPatrolWorldTravel? _pendingTravel;
+    private IPatrolWorldTravel PatrolTravel => _pendingTravel ??
+        (_config.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream ? (IPatrolWorldTravel)_lifestreamTravel : _drTravel);
     private readonly HuntCrystalTravel _crystalTravel;
     private IReadOnlyDictionary<uint, HuntTrainWorld> _teleportWorlds = new Dictionary<uint, HuntTrainWorld>();
     private uint _teleportCatalogWorld;
@@ -58,12 +62,32 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private long _nextHuntAvailabilityRefresh;
     public bool CrystalTravelPending => _crystalTravel.Busy;
     public string CrystalTravelStatus => _crystalTravel.Status;
-    public string WorldTravelError => _worldTravel.Error;
-    public bool WorldTravelBusy => _worldTravel.Busy;
-    public string WorldVisitProblem(HuntTrainWorld world) => _worldTravel.VisitProblem(world);
-    public bool ChangeWorld(HuntTrainWorld world, out string error) => _worldTravel.Change(world, out error);
-    public void AbortWorldTravel() => _worldTravel.ReleaseOwnedRequest();
-    public string WorldTravelStopHint => DRWorldTravel.StopHint;
+    public string WorldTravelName => PatrolTravel.Name;
+    public string WorldTravelError => PatrolTravel.Error;
+    public bool WorldTravelBusy => PatrolTravel.Busy;
+    public string WorldTravelStopHint => PatrolTravel.StopHint;
+    public string WorldVisitProblem(HuntTrainWorld world) => PatrolTravel.VisitProblem(world);
+
+    public bool ChangeWorld(HuntTrainWorld world, out string error)
+    {
+        var provider = PatrolTravel;
+        if (!provider.Change(world, out error)) return false;
+        _pendingTravel = provider;
+        return true;
+    }
+
+    public void ReleaseWorldTravel()
+    {
+        _pendingTravel?.ReleaseOwnedRequest();
+        _pendingTravel = null;
+    }
+
+    public void AbortWorldTravel()
+    {
+        _pendingTravel?.AbortOwnedRequest();
+        _pendingTravel = null;
+    }
+
     private readonly HuntDeathMonitor _deaths = new();
     private readonly HuntDeathMonitor _sDeaths = new();
     private readonly TrainManager? _sTrains;
@@ -116,11 +140,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         _coverageRange = new(ReadCoverageRange, ApplyCoverageRange);
         _gameConfig.SystemChanged += OnSystemConfigChanged;
         _coverageDataPath = Path.Combine(pluginInterface.AssemblyLocation.Directory!.FullName, "Data", "DRSpawnPoints.json");
-        _worldTravel = new(pluginInterface, commands.ProcessCommand,
+        _lifestreamTravel = new(pluginInterface);
+        _drTravel = new(pluginInterface, commands.ProcessCommand,
             () => { var c = Context; return (c.World, c.LoggedIn && c.Ready); },
-            () => _condition[ConditionFlag.WaitingToVisitOtherWorld] || _condition[ConditionFlag.ReadyingVisitOtherWorld],
-            () => _trains.GetCurrentWorld().DataCenterName);
-        _crystalTravel = new(_worldTravel, SendHuntCrystal);
+            () => _condition[ConditionFlag.WaitingToVisitOtherWorld] || _condition[ConditionFlag.ReadyingVisitOtherWorld]);
+        _crystalTravel = new(_drTravel, SendHuntCrystal);
         _sTrains = sTrains;
         if (_sTrains != null) _sTrains.ManualDeadStateChanged += _sDeaths.ManualChange;
         Session = new(this);
@@ -488,7 +512,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         if (_navigation.OwnsMovement) return "请先停止移动";
 
         var context = Context;
-        if (!context.LoggedIn || !context.Ready || context.InCombat || context.Dead || context.World == 0 || _worldTravel.Busy)
+        if (!context.LoggedIn || !context.Ready || context.InCombat || context.Dead || context.World == 0 || _drTravel.Busy)
             return "角色当前无法传送，请等待加载或当前操作完成";
         currentWorld = context.World;
         return string.Empty;
@@ -507,7 +531,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             _retryTeleportCatalogAt = Environment.TickCount64 + 2000;
         }
         if (!_teleportWorlds.TryGetValue(targetWorld, out destinationWorld)) return "该记录的服务器无法访问";
-        return _worldTravel.VisitProblem(destinationWorld);
+        return _drTravel.VisitProblem(destinationWorld);
     }
 
     public bool TryHuntTeleport(HuntTrainMob mob, out string error)

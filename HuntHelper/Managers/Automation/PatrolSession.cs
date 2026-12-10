@@ -45,7 +45,7 @@ public sealed class PatrolSession
     private PatrolState _resumeState;
     private bool _resumeCoverage;
     private DRCoveragePatrol? _coverage;
-    private long _worldTravelStarted;
+    private long? _worldTravelIdleSince;
 
     public HuntTrainWorld? TargetWorld => _worlds.Count > _worldIndex ? _worlds[_worldIndex] : null;
     public int WorldProgress => _worlds.Count == 0 ? 0 : _worldIndex + 1;
@@ -219,8 +219,9 @@ public sealed class PatrolSession
         if (_ownsNavigation) _host.StopNavigation();
         if (_ownsWorldTravel)
         {
+            var hint = _host.WorldTravelStopHint;
             _host.AbortWorldTravel();
-            if (_host.WorldTravelStopHint.Length != 0) reason += "；" + _host.WorldTravelStopHint;
+            if (hint.Length != 0) reason += "；" + hint;
         }
         _ownsWorldTravel = false;
         _ownsNavigation = false;
@@ -241,8 +242,9 @@ public sealed class PatrolSession
         if (!Active) return;
         var c = _host.Context;
         if (State == PatrolState.PausedCombat) { TickPausedCombat(c, now); return; }
-        if (c.Dead) { Stop("角色死亡，已停止找怪"); return; }
-        if (c.InCombat) { PauseForCombat(c, now); return; }
+        var worldTransition = State == PatrolState.ChangingWorld && (!c.LoggedIn || !c.Ready || c.World == 0);
+        if (!worldTransition && c.Dead) { Stop("角色死亡，已停止找怪"); return; }
+        if (!worldTransition && c.InCombat) { PauseForCombat(c, now); return; }
         if (State is PatrolState.PreparingWorld or PatrolState.ChangingWorld) { TickWorld(c, now); return; }
         if (!c.LoggedIn || (c.World != 0 && c.World != _world)) { Stop("区服改变或退出登录，已停止找怪"); return; }
         if (now >= _deadline) { Stop("找怪步骤超时，请检查传送、坐骑或导航路线"); return; }
@@ -829,7 +831,7 @@ public sealed class PatrolSession
     private void TickWorld(PatrolContext c, long now)
     {
         var target = TargetWorld!;
-        if (now >= _deadline) { Stop("跨服等待超时，已停止找怪；请检查 DR 跨服提示及跨大区依赖"); return; }
+        if (now >= _deadline) { Stop($"前往 {target.WorldName} 超时，请查看{_host.WorldTravelName}提示"); return; }
         if (State == PatrolState.PreparingWorld)
         {
             if (!c.LoggedIn) { Stop("角色已退出登录，已停止找怪"); return; }
@@ -848,20 +850,25 @@ public sealed class PatrolSession
                 State = PatrolState.PreparingMap; _deadline = now + 120000;
                 return;
             }
-            if (_host.WorldTravelError.Length != 0) { Stop(_host.WorldTravelError); return; }
+            if (_host.WorldTravelError is { Length: > 0 } problem) { Stop(problem); return; }
             if (!_host.ChangeWorld(target, out var error)) { Stop(error); return; }
-            _ownsWorldTravel = true; _worldTravelStarted = now; _worldTravelBusySeen = false;
+            _ownsWorldTravel = true; _worldTravelIdleSince = null; _worldTravelBusySeen = false;
             State = PatrolState.ChangingWorld; _deadline = now + 600000;
-            Message = $"DR 正在前往 {target.WorldName}（{WorldProgress}/{WorldCount}），确认到服后再扫描";
+            Message = $"{_host.WorldTravelName} 正在前往 {target.WorldName}（{WorldProgress}/{WorldCount}），确认到服后再扫描";
             return;
         }
-        if (c.LoggedIn && c.Ready && _host.WorldTravelError.Length != 0) { Stop(_host.WorldTravelError); return; }
-        var busy = _host.WorldTravelBusy;
-        _worldTravelBusySeen |= busy;
-        // Cross-DC travel can legitimately pass through logout and intermediate worlds.
-        if (busy) return;
-        if (c.LoggedIn && c.Ready && c.World == target.WorldID)
+        // Logout and loading can briefly drop both provider IPC and the current world ID.
+        if (!c.LoggedIn || !c.Ready || c.World == 0) { _worldTravelIdleSince = null; return; }
+        if (_host.WorldTravelError is { Length: > 0 } travelError) { Stop(travelError); return; }
+        if (_host.WorldTravelBusy)
         {
+            _worldTravelBusySeen = true;
+            _worldTravelIdleSince = null;
+            return;
+        }
+        if (c.World == target.WorldID)
+        {
+            _host.ReleaseWorldTravel();
             _ownsWorldTravel = false; _world = c.World;
             if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world, c);
             State = PatrolState.PreparingMap; _deadline = now + 120000;
@@ -869,7 +876,11 @@ public sealed class PatrolSession
                 ? $"已确认到达 {target.WorldName}，开始巡逻已记录点位"
                 : $"已确认到达 {target.WorldName}，开始所选地图找怪";
         }
-        else if (now - _worldTravelStarted > (_worldTravelBusySeen ? 3000 : 10000))
-            Stop($"跨服未到达 {target.WorldName}，已停止，未在其他服务器继续扫描");
+        else
+        {
+            _worldTravelIdleSince ??= now;
+            if (now - _worldTravelIdleSince.Value >= (_worldTravelBusySeen ? 3000 : 10000))
+                Stop($"{_host.WorldTravelName}未到达 {target.WorldName}，已停止找怪");
+        }
     }
 }

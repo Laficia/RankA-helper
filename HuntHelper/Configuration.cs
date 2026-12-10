@@ -22,6 +22,7 @@ namespace HuntHelper
         public bool HuntDeathMonitoring { get; set; } = true;
         public bool HuntFinderSmartTeleport { get; set; } = true;
         public Managers.Automation.PatrolRouteMode HuntFinderRouteMode { get; set; } = Managers.Automation.PatrolRouteMode.DRCoverage;
+        public Managers.Automation.HuntWorldTravelProvider HuntFinderTravelProvider { get; set; } = Managers.Automation.HuntWorldTravelProvider.DR;
         public bool HuntFinderMultiWorld { get; set; }
         public List<uint> HuntFinderWorlds { get; set; } = new();
         public float HuntFinderTeleportSeconds { get; set; } = 25;

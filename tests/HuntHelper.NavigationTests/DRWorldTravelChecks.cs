@@ -17,7 +17,7 @@ internal static class DRWorldTravelChecks
         {
             Plugin.At("DailyRoutines.IsModuleEnabled").Function = (Func<string, bool?>)(name => name == "FastWorldTravel");
             Travel = new(Plugin, text => { Commands.Add(text); return Accept; },
-                () => (World, Ready), () => Waiting, () => "豆豆柴", () => Now);
+                () => (World, Ready), () => Waiting, () => Now);
         }
     }
     private static readonly HuntTrainWorld World = new(102, "银泪湖", "豆豆柴", 0);
@@ -32,18 +32,19 @@ internal static class DRWorldTravelChecks
         run("DR missing disabled unknown and broken module queries never dispatch travel", () => {
             foreach (var state in new bool?[] { false, null }) {
                 var f = new Fixture(); f.Plugin.At("DailyRoutines.IsModuleEnabled").Function = (Func<string, bool?>)(_ => state);
-                Check(!f.Travel.Change(World, out var error) && error.Contains("快捷跨服") && f.Commands.Count == 0);
+                Check(!f.Travel.Change(World, out var error) && error.Contains("快捷跨界传送") && f.Commands.Count == 0);
             }
             var missing = new Fixture(); missing.Plugin.Available = false;
             Check(!missing.Travel.Change(World, out _) && missing.Commands.Count == 0);
             var broken = new Fixture(); broken.Plugin.At("DailyRoutines.IsModuleEnabled").Function = (Func<string, bool?>)(_ => throw new Exception());
             Check(!broken.Travel.Change(World, out _) && broken.Commands.Count == 0);
         });
-        run("DR CN cross-DC preflight requires the actual DCTravelerX validity gate", () => {
+        run("DR CN uses target world ID across historical data-center groups without a DCTravelerX dependency", () => {
             var f = new Fixture(); var cross = new HuntTrainWorld(103, "水晶塔", "陆行鸟", 0);
-            Check(!f.Travel.Change(cross, out var error) && error.Contains("DCTravelerX") && f.Commands.Count == 0);
-            f.Plugin.At("DCTravelerX.IsValid").Function = (Func<bool>)(() => true);
             Check(f.Travel.Change(cross, out _) && f.Commands.Single() == "/pdr worldtravel 103");
+            f.Now += 3000; Check(f.Travel.Busy);
+            f.World = 103; Check(f.Travel.Busy);
+            f.Now += 2000; Check(!f.Travel.Busy);
         });
         run("DR waits through slow city teleport logout and intermediate worlds then stable arrival", () => {
             var f = new Fixture(); Check(f.Travel.Change(World, out _));
