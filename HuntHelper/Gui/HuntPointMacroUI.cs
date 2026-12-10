@@ -17,6 +17,7 @@ public sealed partial class HuntPointMacroUI
     private readonly Func<string> _sendStatus;
     private readonly Action<string, string>? _send;
     private readonly Func<string, string>? _target;
+    private readonly Func<string, bool> _copy;
     private readonly MacroCollectionDrag _drag = new();
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
@@ -24,6 +25,9 @@ public sealed partial class HuntPointMacroUI
     private const string VariableHelpText = "<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）";
     private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
     private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
+    private readonly TrainToolWindow _templateWindow = new("S 车模板###HHTSTrainTemplates", 31);
+    private HuntSTrainTemplate _template = HuntSTrainTemplates.All[0];
+    private string _templateStatus = "";
     private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
     private string _etInput = "", _etResult = "";
     private bool _focusEtInput;
@@ -33,10 +37,10 @@ public sealed partial class HuntPointMacroUI
     internal Dictionary<string, (Vector2 Min, Vector2 Max)> ItemBounds { get; } = new();
 
     public HuntPointMacroUI(HuntPointMacroSettings settings, Action save, Func<bool> busy, Func<string> status,
-        Action cancel, Action<string, string>? send = null, Func<string, string>? target = null)
+        Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null)
     {
         _library = new(settings); _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
-        _send = send; _target = target;
+        _send = send; _target = target; _copy = copy ?? WriteClipboard;
         if (_library.Repair()) _save();
     }
     public void Open(string rank = "A")
@@ -59,6 +63,7 @@ public sealed partial class HuntPointMacroUI
     {
         DrawMacroWindow();
         if (_etWindow.IsOpen) _etWindow.Draw(DrawEtContents);
+        if (_templateWindow.IsOpen) _templateWindow.Draw(DrawTemplateContents);
     }
 
     private void DrawMacroWindow()
@@ -86,10 +91,13 @@ public sealed partial class HuntPointMacroUI
             if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
             if (HeaderButton("ET 换算")) ToggleEtWindow();
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            if (HeaderButton("S 车模板")) ToggleTemplates();
+            var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (_busy() && HeaderButton("取消发送")) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
             ItemBounds["et-button"] = etButtonBounds;
+            ItemBounds["templates-button"] = templateButtonBounds;
 
             bool HeaderButton(string label)
             {
@@ -104,14 +112,14 @@ public sealed partial class HuntPointMacroUI
             _drag.Begin(_sourceRank + ":" + string.Join(",", entries.Select(e => e.Id)) + ":" + string.Join(",", _library.Collection));
             ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
             DrawCollection(scale);
-            ImGui.TextWrapped(_target?.Invoke(_sourceRank) ?? "使用当前选中怪物：请先在 HHT / HHS 选中记录");
+            ImGui.TextWrapped(_target?.Invoke(_library.Find(_selected)!.SendRank(_sourceRank)) ?? "使用当前选中怪物：请先在 HHT / HHS 选中记录");
             ImGui.Separator();
             DrawTabs(entries, scale);
             ImGui.Separator();
             DrawEditor(scale);
             DrawDeleteModal();
             if (_drag.Finish(scale) is { } drop && _library.Pin(drop.Id, drop.Target, drop.After))
-            { _save(); _status = "宏集合已保存；点击发送，按住拖动排序。"; }
+            { _save(); _status = "宏集合顺序已保存。"; }
             ImGui.PopStyleVar();
         }
         else _drag.Cancel();
@@ -139,11 +147,85 @@ public sealed partial class HuntPointMacroUI
 
     private void UpdateEtResult() => _etResult = EorzeaChatTime.FormatInput(_etInput, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
 
+    private void ToggleTemplates()
+    {
+        _templateStatus = "";
+        _templateWindow.Toggle();
+    }
+
+    private void DrawTemplateContents()
+    {
+        ImGui.SetNextItemWidth(-1);
+        bool select = ImGui.BeginCombo("##STrainTemplate", _template.Name, ImGuiComboFlags.HeightLarge);
+        Remember("template-select");
+        if (select)
+        {
+            foreach (var choice in HuntSTrainTemplates.All)
+            {
+                if (ImGui.Selectable(choice.Name, choice == _template))
+                {
+                    _template = choice;
+                    _templateStatus = "";
+                }
+                Remember("template-choice:" + choice.Id);
+                if (choice == _template) ImGui.SetItemDefaultFocus();
+            }
+            ImGui.EndCombo();
+        }
+        ImGui.Separator();
+        ImGui.PushTextWrapPos(0);
+        ImGui.TextUnformatted(_template.NativeText);
+        ImGui.PopTextWrapPos();
+        if (_template.CopyOnly)
+            MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
+        else if (_template.NativeText != _template.Text)
+            MutedWrapped("复制到游戏宏栏后填写服务器名。新建到狩猎车后使用记录中的服务器。");
+        else if (_template.Text.Contains("【时间】", StringComparison.Ordinal))
+            MutedWrapped("使用前将【时间】改为开怪或倒计时的时间。");
+
+        if (ImGui.Button(_template.CopyOnly ? "新建文本页" : "新建宏"))
+        {
+            _selected = _library.AddTemplate(_template).Id;
+            _save();
+            _drag.Cancel();
+            _open = true;
+            _templateWindow.Toggle();
+            _status = "已新建「" + _template.Name + "」";
+        }
+        Remember("template-add");
+        ImGui.SameLine();
+        if (ImGui.Button(_template.CopyOnly ? "复制文本" : "复制游戏宏"))
+            _templateStatus = CopyText(_template.NativeText);
+        Remember("template-copy");
+        if (_templateStatus.Length != 0) ImGui.TextWrapped(_templateStatus);
+    }
+
+    private string CopyText(string text) => _copy(text) ? "已复制到剪贴板" : "未能写入剪贴板，请重试。";
+
+    private static bool WriteClipboard(string text)
+    {
+        try
+        {
+            ImGui.SetClipboardText(text);
+            return string.Equals(ImGui.GetClipboardText()?.ReplaceLineEndings("\n"), text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void UseSavedMacro(HuntMacroEntry entry)
+    {
+        if (entry.CopyOnly) _status = CopyText(entry.Text);
+        else if (entry.NeedsTime) _status = "请先把【时间】改为计划时间并保存。";
+        else if (_busy()) _status = "坐标宏正在发送，请稍候或取消剩余发送。";
+        else if (_send != null) { _send(entry.Text, entry.SendRank(_sourceRank)); _status = ""; }
+        else _status = "发送接口尚未就绪";
+    }
+
     private void DrawCollection(float scale)
     {
         ImGui.TextUnformatted("宏集合");
-        if (ImGui.GetContentRegionAvail().X > ImGui.CalcTextSize("宏集合 点击发送 · 按住拖动排序").X) ImGui.SameLine();
-        MutedWrapped("点击发送 · 按住拖动排序");
+        if (ImGui.GetContentRegionAvail().X > ImGui.CalcTextSize("宏集合 点击使用 · 按住拖动排序").X) ImGui.SameLine();
+        MutedWrapped("点击使用 · 按住拖动排序");
         var available = ImGui.GetContentRegionAvail().X;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var columns = Math.Max(1, (int)((available + spacing) / (145 * scale + spacing)));
@@ -161,13 +243,9 @@ public sealed partial class HuntPointMacroUI
             draw.AddText(min + new Vector2(9, 6) * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled), "::");
             draw.AddText(min + new Vector2(24, 6) * scale, shortcutTheme.LabelColor, Fit(entry.Name, width - 46 * scale));
             draw.AddText(new(max.X - 17 * scale, min.Y + 6 * scale), ImGui.GetColorU32(ImGuiCol.TextDisabled), ">");
-            if (clicked && !_drag.SuppressClick)
-            {
-                if (_busy()) _status = "坐标宏正在发送，请稍候或取消剩余发送。";
-                else if (_send != null) { _send(entry.Text, _sourceRank); _status = ""; }
-                else _status = "发送接口尚未就绪";
-            }
-            if (ImGui.IsItemHovered() && !_drag.Dragging) ImGui.SetTooltip($"{entry.Name}\n{entry.Text}\n点击发送；右键编辑或移出集合");
+            if (clicked && !_drag.SuppressClick) UseSavedMacro(entry);
+            if (ImGui.IsItemHovered() && !_drag.Dragging)
+                ImGui.SetTooltip($"{entry.Name}\n{entry.Text}\n{(entry.CopyOnly ? "点击复制" : "点击发送")}；右键编辑或移出集合");
             if (ImGui.BeginPopupContextItem("MacroCollectionMenu-" + id))
             {
                 if (ImGui.MenuItem("编辑")) _selected = id;
@@ -228,7 +306,7 @@ public sealed partial class HuntPointMacroUI
         ImGui.SameLine(); ImGui.SetNextItemWidth(Math.Min(180 * scale, Math.Max(80 * scale, available - 95 * scale)));
         var name = draft.Item1;
         ImGui.InputText("##MacroShortName", ref name, 180); Remember("name");
-        var binding = entry.Id switch { "a" => "用于 HHT 的“坐标”按钮", "s" => "用于 HHS 的“坐标”按钮", _ => "自定义宏" };
+        var binding = entry.CopyOnly ? "文本页 · 快捷按钮复制正文" : entry.Id switch { "a" => "用于 HHT 的“坐标”按钮", "s" => "用于 HHS 的“坐标”按钮", _ => entry.STrainTemplateId is not null ? "S 车模板 · 来源 HHS" : "自定义宏" };
         if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(binding).X <
             ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X) ImGui.SameLine();
         MutedWrapped(binding);
@@ -250,14 +328,24 @@ public sealed partial class HuntPointMacroUI
         Remember("game-commands");
         if (ImGui.IsItemHovered()) ImGui.SetTooltip(GameCommandHelpTooltip);
         var accent = new TrainTheme(TrainButtonTone.Accent);
-        if (accent.Button("保存宏", new Vector2(88, 28) * scale))
+        if (accent.Button(entry.CopyOnly ? "保存文本" : "保存宏", new Vector2(88, 28) * scale))
         {
             if (_library.Save(entry.Id, name, text)) _save();
             _drafts.Remove(entry.Id); _status = "已保存「" + _library.Find(entry.Id)!.Name + "」";
         }
         Remember("save");
-        if (ImGui.GetContentRegionAvail().X > 260 * scale) ImGui.SameLine();
-        MutedWrapped("快捷按钮发送已保存内容");
+        if (entry.CopyOnly)
+        {
+            ImGui.SameLine();
+            if (new TrainTheme(TrainButtonTone.Neutral).Button("复制正文", new Vector2(88, 28) * scale))
+                _status = CopyText(text);
+            Remember("copy-text");
+        }
+        else
+        {
+            if (ImGui.GetContentRegionAvail().X > 260 * scale) ImGui.SameLine();
+            MutedWrapped("快捷按钮发送已保存内容");
+        }
         if (_status.Length > 0) ImGui.TextWrapped(_status);
         var sendStatus = _sendStatus(); if (sendStatus.Length > 0) ImGui.TextWrapped(sendStatus);
     }

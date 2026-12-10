@@ -60,7 +60,7 @@ internal static class WindowResizeChecks
         var custom = library.Add();
         library.Unpin("a");
         library.Pin(custom.Id);
-        var editor = new HuntPointMacroUI(settings, () => { }, () => false, () => "", () => { });
+        var editor = new HuntPointMacroUI(settings, () => { }, () => false, () => "", () => { }) { OpenNativeUi = () => { } };
         float scale = 1;
         void Draw()
         {
@@ -78,6 +78,8 @@ internal static class WindowResizeChecks
             Require(!window.Collapsed && Vector2.Distance(window.Size, wanted) <= 2, "Incorrect initial function window size");
             io.FontGlobalScale = originalFontScale * 20 / (14 * scale);
             ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(507, 612)); Draw(); Draw();
+            Require(editor.ItemBounds["templates-button"].Min.Y == editor.ItemBounds["et-button"].Min.Y,
+                "S templates must fit on the existing toolbar at the saved reference size");
             Require(editor.ItemBounds["save"].Max.Y <= window.Pos.Y + window.Size.Y &&
                 editor.ItemBounds["text"].Max.Y - editor.ItemBounds["text"].Min.Y >= 3 * scale * 14,
                 $"Viewport {window.Pos} + {window.Size}, editor {editor.ItemBounds["text"]}, save {editor.ItemBounds["save"]}, scale {scale}");

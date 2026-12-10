@@ -10,14 +10,16 @@ internal static class PointMacroUiChecks
     private static int _saves, _cancels;
     private static bool _busy;
     private static readonly List<(string Text,string Rank)> Sent = new();
+    private static readonly List<string> Copied = new();
     private static float _width = 700;
     private static void Reset()
     {
-        Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); _width = 700;
+        Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); _width = 700;
         ImGui.GetIO().DisplaySize = new(900, 760); ImGui.GetIO().AddMousePosEvent(-100, -100);
         ImGui.GetIO().AddMouseButtonEvent(0,false);
         Editor = new(Settings, () => _saves++, () => _busy, () => "", () => _cancels++,
-            (text,rank) => Sent.Add((text,rank)), rank => "使用当前选中怪物：银泪湖 · 测试怪物（"+rank+"）");
+            (text,rank) => Sent.Add((text,rank)), rank => "使用当前选中怪物：银泪湖 · 测试怪物（"+rank+"）",
+            text => { Copied.Add(text); return true; });
         Editor.Open(); Frame(); Frame();
     }
     public static void Run()
@@ -28,6 +30,8 @@ internal static class PointMacroUiChecks
         Check(bounds["text"].Max.Y <= bounds["variables"].Min.Y && bounds["variables"].Max.Y <= bounds["game-commands"].Min.Y
             && bounds["game-commands"].Max.Y <= bounds["save"].Min.Y);
         Console.WriteLine("PASS Compact macro help is displayed below the editor and above Save on first open");
+        TestSTrainTemplates();
+        Reset();
         Click("et-button"); Frame(); Frame();
         var et = ImGuiP.FindWindowByName("###HHTEtConverter");
         Check(!et.IsNull && et.Active && !et.Collapsed && Editor.ItemBounds.ContainsKey("et-input"));
@@ -69,6 +73,41 @@ internal static class PointMacroUiChecks
         var all=Editor.ItemBounds; Check(all.Where(p=>p.Key.StartsWith("tab:")||p.Key.StartsWith("collection:")||p.Key=="add").All(p=>p.Value.Max.X<=340.1f));
         Console.WriteLine("PASS Native compact macro tiles and extensible tabs wrap inside a narrow window");
     }
+    private static void TestSTrainTemplates()
+    {
+        SetText("text", "/echo personal draft");
+        Click("templates-button"); Frame(); Frame();
+        Check(ImGuiP.FindWindowByName("###HHTSTrainTemplates").Active && _saves == 0 && Copied.Count == 0 && Sent.Count == 0);
+        Click("template-copy");
+        Check(Copied.Single() == HuntSTrainTemplates.All[0].NativeText && Copied[0].Contains("【手打服务器】") && Sent.Count == 0);
+        Click("template-add");
+        Check(_saves == 1 && Settings.Custom.Single().Text == HuntSTrainTemplates.All[0].Text &&
+              Settings.Collection.SequenceEqual(new[] { "a", "s" }) && Settings.A == HuntPointMacroSettings.DefaultTemplate);
+        Click("tab:a"); Click("save");
+        Check(Settings.A == "/echo personal draft" && Sent.Count == 0);
+        Console.WriteLine("PASS S train picker previews and copies exact game macros or creates a separate page without overwriting a draft or sending");
+
+        Click("templates-button"); Frame(); Frame(); Click("template-select"); Frame();
+        Click("template-choice:route"); Click("template-add");
+        var route = Settings.Custom.Single(x => x.CopyOnly);
+        Click("text");
+        var io = ImGui.GetIO();
+        io.AddKeyEvent(ImGuiKey.ModCtrl, true); io.AddKeyEvent(ImGuiKey.End, true); Frame();
+        io.AddKeyEvent(ImGuiKey.End, false); io.AddKeyEvent(ImGuiKey.ModCtrl, false); Frame();
+        foreach (var ch in "水晶塔") io.AddInputCharacter(ch);
+        Frame(); Click("copy-text");
+        Check(Copied.Last() == route.Text + "水晶塔" && Sent.Count == 0 && route.Text == HuntSTrainTemplates.All.Last().Text);
+        Click("save"); Start("tab:" + route.Id); Drop("drop"); Click("collection:" + route.Id);
+        Check(Copied.Count == 3 && Copied.Last() == route.Text && Sent.Count == 0);
+        Console.WriteLine("PASS Plain route template can be edited, copied, saved and pinned; its compact tile only copies saved text");
+
+        var raw = string.Join("\n", HuntSTrainTemplates.All.Take(5).Select(t => t.NativeText));
+        PasteText("text", raw);
+        Click("copy-text");
+        Check(Copied.Last() == raw && Sent.Count == 0);
+        Console.WriteLine("PASS A real ImGui Ctrl+V into the multiline editor preserves all six game glyphs and every native macro token");
+    }
+
     private static void Check(bool ok){if(!ok)throw new Exception("Native macro UI assertion failed; saves="+_saves+" sent="+Sent.Count);}
     private static void Frame()
     {
@@ -87,6 +126,35 @@ internal static class PointMacroUiChecks
         Click(key);var io=ImGui.GetIO();io.AddKeyEvent(ImGuiKey.ModCtrl,true);io.AddKeyEvent(ImGuiKey.A,true);Frame();
         io.AddKeyEvent(ImGuiKey.A,false);io.AddKeyEvent(ImGuiKey.ModCtrl,false);Frame();foreach(var c in text)io.AddInputCharacter(c);Frame();
     }
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static unsafe byte* ReadFixtureClipboard(void* data) => (byte*)data;
+
+    private static unsafe void PasteText(string key, string text)
+    {
+        Click(key);
+        var io = ImGui.GetIO();
+        var previousRead = io.Handle->GetClipboardTextFn;
+        var previousData = io.Handle->ClipboardUserData;
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text + "\0");
+        fixed (byte* data = utf8)
+        {
+            io.Handle->GetClipboardTextFn = (delegate* unmanaged[Cdecl]<void*, byte*>)&ReadFixtureClipboard;
+            io.Handle->ClipboardUserData = data;
+            try
+            {
+                io.AddKeyEvent(ImGuiKey.ModCtrl, true); io.AddKeyEvent(ImGuiKey.A, true); Frame();
+                io.AddKeyEvent(ImGuiKey.A, false); Frame();
+                io.AddKeyEvent(ImGuiKey.V, true); Frame();
+                io.AddKeyEvent(ImGuiKey.V, false); io.AddKeyEvent(ImGuiKey.ModCtrl, false); Frame();
+            }
+            finally
+            {
+                io.Handle->GetClipboardTextFn = previousRead;
+                io.Handle->ClipboardUserData = previousData;
+            }
+        }
+    }
+
     public static void RenderPreview()
     {
         Reset();var library=new HuntMacroLibrary(Settings);var custom=library.Add();library.Save(custom.Id,"集合通知","/sh 【<服务器>】请到<flag>集合。");library.Pin(custom.Id);

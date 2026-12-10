@@ -36,4 +36,8 @@ public sealed class HuntCustomMacro
     public string Id { get; set; } = "";
     public string Name { get; set; } = "自定义宏";
     public string Text { get; set; } = HuntPointMacroSettings.DefaultTemplate;
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool CopyOnly { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public string? STrainTemplateId { get; set; }
 }

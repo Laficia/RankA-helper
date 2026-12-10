@@ -13,8 +13,85 @@ internal static class MacroLibraryChecks
         ("Malformed collection entries repair safely without replacing an intentionally empty collection", Repair),
         ("Plain custom reminders can send without selecting a monster", PlainMacro),
         ("Record-dependent macros require a selected monster and never fabricate a target", MissingTarget),
+        ("The S train catalog retains the nine supplied texts, FF14 glyphs and native target tokens", STrainCatalog),
+        ("S train templates create independent unpinned pages and preserve Unicode and copy behavior on reload", STrainPages),
+        ("S preset provenance locks S source and checks unset time only on the two timed announcement templates", STrainSendRules),
     ];
     private static void Check(bool ok) { if (!ok) throw new Exception("Macro collection assertion failed"); }
+    private static void STrainCatalog()
+    {
+        var expected = new Dictionary<string, string>
+        {
+            ["next-world"] = "无下一站【<服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！",
+            ["next-local"] = "无下一站【本服】怪<flag>，请等待触发倒计时/定，不要抢开！",
+            ["time-unset"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， /【未定】",
+            ["time-et"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， 【时间】",
+            ["time-lt"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， 【时间】开始倒计时",
+            ["recruit-unset"] = " 》【服务器】 地图 恶名精英》级，《/ 【未定】",
+            ["recruit-lt"] = " 》【服务器】 地图 恶名精英》级，《【时间】开始倒计时",
+            ["recruit-et"] = " 》【服务器】 地图 恶名精英》级，《【时间】开怪",
+            ["route"] = " 》【服务器】地图→地图→【服务器】地图→",
+        };
+        Check(HuntSTrainTemplates.All.Select(t => t.Id).SequenceEqual(expected.Keys));
+        foreach (var template in HuntSTrainTemplates.All)
+        {
+            var message = expected[template.Id];
+            var copyOnly = template.Id == "route" || template.Id.StartsWith("recruit-", StringComparison.Ordinal);
+            Check(template.CopyOnly == copyOnly);
+            Check(template.Text == (copyOnly ? message : "/sh " + message + "\n/y " + message));
+            var nativeMessage = message.Replace("【<服务器>】", "【手打服务器】", StringComparison.Ordinal);
+            Check(template.NativeText == (copyOnly ? nativeMessage : "/sh " + nativeMessage + "\n/y " + nativeMessage));
+        }
+        // Verify that ordinary game placeholders and icon characters survive the actual send formatter.
+        var announcement = HuntSTrainTemplates.All.Single(t => t.Id == "time-unset");
+        var built = HuntPointChatDelivery.Build(HuntPointMacro.Expand(announcement.Text, null, "S", 0));
+        Check(built.Select(line => line.Text).SequenceEqual(announcement.Text.Split('\n')));
+    }
+
+    private static void STrainPages()
+    {
+        var settings = new HuntPointMacroSettings { SName = "我的预设", S = "/p 自己的宏" };
+        var library = new HuntMacroLibrary(settings);
+        var existing = library.Add();
+        library.Save(existing.Id, "已有", "/y 原来的正文");
+        var before = library.Entries.ToArray();
+        var collection = library.Collection.ToArray();
+        var created = HuntSTrainTemplates.All.Select(library.AddTemplate).ToArray();
+        Check(library.Entries.Take(before.Length).SequenceEqual(before) && library.Collection.SequenceEqual(collection));
+        Check(created.Select(t => t.Id).Distinct().Count() == created.Length && created.All(t => !t.BuiltIn));
+        var copy = library.AddTemplate(HuntSTrainTemplates.All[0]);
+        Check(copy.Id != created[0].Id && library.Save(copy.Id, "已编辑", "/sh 另外一份"));
+        Check(library.Find(created[0].Id)!.Text == HuntSTrainTemplates.All[0].Text);
+        Check(library.Pin(created[^1].Id));
+        var restored = JsonConvert.DeserializeObject<HuntPointMacroSettings>(JsonConvert.SerializeObject(settings))!;
+        var loaded = new HuntMacroLibrary(restored);
+        Check(!loaded.Repair() && loaded.Collection.Last() == created[^1].Id);
+        Check(created.All(t => loaded.Find(t.Id) == t) && loaded.Entries.SequenceEqual(library.Entries));
+    }
+
+    private static void STrainSendRules()
+    {
+        var settings = new HuntPointMacroSettings();
+        var library = new HuntMacroLibrary(settings);
+        var pages = HuntSTrainTemplates.All.Select(library.AddTemplate).ToArray();
+        var ordinary = library.Add();
+        library.Save(ordinary.Id, "S 怪 ET 开怪", "/sh 【时间】");
+        library.Save("a", "S 怪 ET 开怪", "/sh 【时间】");
+        var restored = JsonConvert.DeserializeObject<HuntPointMacroSettings>(JsonConvert.SerializeObject(settings))!;
+        var loaded = new HuntMacroLibrary(restored);
+        foreach (var created in pages)
+        {
+            var page = loaded.Find(created.Id)!;
+            Check(page.SendRank("A") == (page.CopyOnly ? "A" : "S") && page.SendRank("S") == "S");
+            var timed = page.STrainTemplateId is "time-et" or "time-lt";
+            Check(page.NeedsTime == timed);
+            if (!timed) continue;
+            loaded.Save(page.Id, "已改名", page.Text.Replace("【时间】", "【21:35】", StringComparison.Ordinal));
+            Check(!loaded.Find(page.Id)!.NeedsTime && loaded.Find(page.Id)!.SendRank("A") == "S");
+        }
+        foreach (var id in new[] { ordinary.Id, "a", "s" })
+            Check(!loaded.Find(id)!.NeedsTime && loaded.Find(id)!.SendRank("A") == "A");
+    }
     private static void Existing()
     {
         var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("{\"A\":\"/p old A<flag>\",\"S\":\"/sh old S<flag>\"}")!;

@@ -27,12 +27,33 @@ internal static class MacroQueueChecks
         ("logout world changes cancellation and disposal abort a waiting macro immediately", WaitCancellation),
         ("a trailing or wait-only macro remains busy until its local delay completes", TrailingWait),
         ("record values and direct submissions cannot inject wait markers into outgoing chat", WaitInjection),
+        ("S train templates retain native glyphs and placeholders on paced shout and yell submission", STrainNativeChannels),
         ("native action target mount marker countdown and hotbar commands reach the game parser unchanged", NativeCommands),
         ("game player target position and sound placeholders remain native without a hunt record", NativeTokens),
         ("slash waits run locally and preserve mixed native command order", SlashWait),
         ("invalid slash waits and macro-only context commands reject the whole batch", NativeValidation),
         ("native commands advance on separate frames without imposing a chat delay", NativePacing),
     ];
+    private static void STrainNativeChannels()
+    {
+        foreach (var template in HuntSTrainTemplates.All.Where(t => !t.CopyOnly))
+        {
+            using var f = new Fixture();
+            bool needsFlag = template.Text.Contains("<flag>", StringComparison.Ordinal);
+            f.Sender.SendTemplate(template.Text, needsFlag ? Mob() : null, "S");
+            f.Framework.Tick();
+            f.Now = 1199; f.Framework.Tick();
+            Check(f.Host.Submitted.Count == 1 && f.Sender.Busy);
+            f.Now = 1200; f.Framework.Tick();
+
+            var expected = template.Text.Replace("<服务器>", "水晶塔", StringComparison.Ordinal).Split('\n');
+            Check(f.Host.Submitted.Select(s => s.Text).SequenceEqual(expected) && !f.Sender.Busy);
+            Check(expected[0].StartsWith("/sh ") && expected[1].StartsWith("/y "));
+            Check(f.Host.Submitted.All(s => needsFlag
+                ? s.Flag is { TerritoryId: 134, MapId: 30, X: 18, Z: 12 } : s.Flag == null));
+        }
+    }
+
     private static void NativeCommands()
     {
         foreach (var command in new[] { "/ac \"冲刺\" <me>", "/target <t>", "/mount \"陆行鸟\"", "/mk attack1 <t>", "/countdown 10", "/readycheck", "/hotbar display 1 on", "/gearset change 1" })

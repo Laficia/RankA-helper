@@ -4,7 +4,15 @@ using System.Linq;
 
 namespace HuntHelper.Utilities;
 
-public sealed record HuntMacroEntry(string Id, string Name, string Text, string Tab, bool BuiltIn);
+public sealed record HuntMacroEntry(string Id, string Name, string Text, string Tab, bool BuiltIn,
+    bool CopyOnly = false, string? STrainTemplateId = null)
+{
+    internal string SendRank(string fallbackRank) =>
+        STrainTemplateId != null && HuntSTrainTemplates.All.Any(t => t.Id == STrainTemplateId && !t.CopyOnly) ? "S" : fallbackRank;
+
+    internal bool NeedsTime => STrainTemplateId is "time-et" or "time-lt" &&
+        Text.Contains("【时间】", StringComparison.Ordinal);
+}
 
 /// <summary>A/S retain their existing fields. Custom pages and collection reference stable IDs.</summary>
 public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
@@ -13,15 +21,18 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
     {
         new HuntMacroEntry("a", settings.AName, settings.A, "A预设", true),
         new HuntMacroEntry("s", settings.SName, settings.S, "S预设", true)
-    }.Concat(settings.Custom.Select(m => new HuntMacroEntry(m.Id, m.Name, m.Text, m.Name, false))).ToArray();
+    }.Concat(settings.Custom.Select(CustomEntry)).ToArray();
     public IReadOnlyList<string> Collection => settings.Collection;
     public HuntMacroEntry? Find(string id)
     {
         if (id == "a") return new("a", settings.AName, settings.A, "A预设", true);
         if (id == "s") return new("s", settings.SName, settings.S, "S预设", true);
         var macro = settings.Custom.FirstOrDefault(m => m.Id == id);
-        return macro == null ? null : new(macro.Id, macro.Name, macro.Text, macro.Name, false);
+        return macro == null ? null : CustomEntry(macro);
     }
+
+    private static HuntMacroEntry CustomEntry(HuntCustomMacro macro) =>
+        new(macro.Id, macro.Name, macro.Text, macro.Name, false, macro.CopyOnly, macro.STrainTemplateId);
 
     public bool Repair()
     {
@@ -50,9 +61,17 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
     {
         var number = 1;
         while (Entries.Any(m => m.Name == $"自定义 {number}")) number++;
-        var item = new HuntCustomMacro { Id = Guid.NewGuid().ToString("N"), Name = $"自定义 {number}" };
+        return AddCustom(new HuntCustomMacro { Name = $"自定义 {number}" });
+    }
+
+    internal HuntMacroEntry AddTemplate(HuntSTrainTemplate template) =>
+        AddCustom(new HuntCustomMacro { Name = template.Name, Text = template.Text, CopyOnly = template.CopyOnly, STrainTemplateId = template.Id });
+
+    private HuntMacroEntry AddCustom(HuntCustomMacro item)
+    {
+        item.Id = Guid.NewGuid().ToString("N");
         settings.Custom.Add(item);
-        return Find(item.Id)!;
+        return CustomEntry(item);
     }
 
     public bool Save(string id, string name, string text)

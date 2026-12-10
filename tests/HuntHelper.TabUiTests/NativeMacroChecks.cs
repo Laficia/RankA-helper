@@ -11,6 +11,7 @@ internal static class NativeMacroChecks
         var ui = new HuntPointMacroUI(settings, () => saves++, () => false, () => "", () => { },
             (text, rank) => sends.Add((text, rank)), rank => "来源 " + rank) { NativePresentation = true, OpenLegacyUi = () => legacy++ };
         ui.Open("S"); var snapshot = ui.NativeSnapshot();
+        CheckNativeTemplates();
         Check(snapshot.Visible && saves == 0 && sends.Count == 0);
         Console.WriteLine("PASS Native macro snapshot opens without saving or sending and retains HHS context");
         Check(snapshot.Toolbar.All(t => t.Id != "variables"));
@@ -68,5 +69,42 @@ internal static class NativeMacroChecks
         Check(!ui.NativeSnapshot().Visible && sends.Count == 2);
         Console.WriteLine("PASS A/S toolbar toggles the macro window, switches rank and reopens after title close without sending");
     }
+    private static void CheckNativeTemplates()
+    {
+        var settings = new HuntPointMacroSettings();
+        var library = new HuntMacroLibrary(settings);
+        var recruit = library.AddTemplate(HuntSTrainTemplates.All.First(t => t.CopyOnly));
+        library.Pin(recruit.Id);
+        int sends = 0, saves = 0;
+        var copied = new List<string>();
+        var editor = new HuntPointMacroUI(settings, () => saves++, () => true, () => "", () => { },
+            (text, rank) => sends++, copy: value => { copied.Add(value); return true; }) { NativePresentation = true };
+        editor.Open("S");
+        editor.NativeDispatch(new("templates"));
+        Check(editor.NativeSnapshot().Toolbar.Single(x => x.Id == "templates").Selected);
+        editor.NativeDispatch(new("templates")); Check(saves == 0 && copied.Count == 0 && sends == 0);
+        editor.NativeDispatch(new("edit", recruit.Id)); editor.NativeDispatch(new("text:" + recruit.Id, "new draft"));
+        editor.NativeDispatch(new("copy-text")); editor.NativeDispatch(new("send", recruit.Id));
+        Check(copied.SequenceEqual(new[] { "new draft", recruit.Text }) && sends == 0 && saves == 0);
+        Console.WriteLine("PASS Native S templates open from the toolbar, and copy-only pages never invoke the game chat sender");
+
+        var timed = library.AddTemplate(HuntSTrainTemplates.All.Single(template => template.Id == "time-et"));
+        var shout = library.AddTemplate(HuntSTrainTemplates.All[0]);
+        var calls = new List<(string Text, string Rank)>();
+        var active = new HuntPointMacroUI(settings, () => {}, () => false, () => "", () => {},
+            (text, rank) => calls.Add((text, rank))) { NativePresentation = true };
+        active.Open("A");
+        active.NativeDispatch(new("edit", timed.Id));
+        Check(active.NativeSnapshot().Rows.Single(row => row.Key == "source") is { Value: "S", Enabled: false });
+        active.NativeDispatch(new("send", timed.Id));
+        Check(calls.Count == 0 && active.NativeSnapshot().Status.Contains("【时间】"));
+        active.NativeDispatch(new("text:" + timed.Id, timed.Text.Replace("【时间】", "【12:00】")));
+        active.NativeDispatch(new("save")); active.NativeDispatch(new("send", timed.Id));
+        active.NativeDispatch(new("send", shout.Id)); active.NativeDispatch(new("send", "a"));
+        Check(calls.Count == 3 && calls[0].Rank == "S" && calls[0].Text.Contains("<targethpp>") &&
+              calls[1] == (shout.Text, "S") && calls[2] == (settings.A, "A"));
+        Console.WriteLine("PASS S templates use HHS from the A train, keep native target tokens, and prompt before sending a blank planned time");
+    }
+
     private static void Check(bool value) { if (!value) throw new Exception("Native macro model contract failed"); }
 }
