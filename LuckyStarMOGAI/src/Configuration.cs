@@ -17,6 +17,7 @@ public class Configuration : IPluginConfiguration
     public bool AllowRotationStart = true;
     public bool MountBetweenTargets = true;
     public bool FlyBetweenTargets = true;
+    public int BRankKillGoal;
     [NonSerialized] private IDalamudPluginInterface? pluginInterface;
     public void Initialize(IDalamudPluginInterface pi)
     {

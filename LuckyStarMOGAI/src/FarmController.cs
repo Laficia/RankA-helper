@@ -26,26 +26,33 @@ public sealed unsafe class FarmController : IDisposable
     public FarmSession Session { get; }
     public RubyPatrol Ruby { get; }
     public LegacyFarmController Legacy { get; }
+    internal BRankPatrol BRank { get; }
+    internal bool ShowingBRank { get; private set; }
     private bool rubyMode;
     private bool legacyMode;
     private FarmScope legacyScope;
     private static readonly Dictionary<uint,int> NoLegacyDeaths = [];
-    public bool IsRunning => recovery != null || Session.Running || Ruby.Running || Legacy.IsRunning;
+    public bool IsRunning => recovery != null || Session.Running || Ruby.Running || Legacy.IsRunning || BRank.Running;
     private string cleanupError="";
     public bool CleanupFailed=>cleanupError.Length>0;
-    public string State => (recovery?.State ?? (legacyMode ? Legacy.State : rubyMode ? Ruby.State : Session.State))+(cleanupError.Length>0?"；"+cleanupError:"");
+    public string State => (ShowingBRank ? BRank.State : recovery?.State ?? (legacyMode ? Legacy.State : rubyMode ? Ruby.State : Session.State))+(cleanupError.Length>0?"；"+cleanupError:"");
     public bool ShowingRuby => rubyMode;
     public IReadOnlyDictionary<uint,int> Deaths => legacyMode ? NoLegacyDeaths : rubyMode ? Ruby.Deaths : Session.Deaths;
     public FarmProfile? ActiveProfile { get; private set; }
     private FarmProgress Progress => rubyMode ? Ruby.Progress : Session.Progress;
     private long nextUpdate;
-    public FarmController() { Session = new(host); Ruby = new(host); Legacy = new(false); legacyMode=Plugin.Configuration.SelectedFarm!=0;rubyMode=!legacyMode;Svc.Framework.Update += Update; }
+    public FarmController() { Session = new(host); Ruby = new(host); BRank = new(host); Legacy = new(false); legacyMode=Plugin.Configuration.SelectedFarm!=0;rubyMode=!legacyMode;Svc.Framework.Update += Update; }
     public void Dispose() { Svc.Framework.Update -= Update; try { Stop("插件已卸载"); } finally { sSpawn.Dispose();Legacy.Dispose();host.Dispose(); } }
     public string CombatAvailability => host.Rotation.Availability(Plugin.Configuration.Rotation);
     public string CombatStatus => host.Rotation.Message;
     public string StatusJson()
     {
         var c=host.Context;
+        if (ShowingBRank)
+            return JsonSerializer.Serialize(new { Running = IsRunning, State, Version = typeof(FarmController).Assembly.GetName().Version?.ToString(),
+                Phase = "BRankPatrol", Position = new { c.Position.X, c.Position.Y, c.Position.Z }, c.Scope, SessionScope = BRank.Scope,
+                Rotation = Plugin.Configuration.Rotation.ToString(), CombatStatus, c.Mounted, c.Flying, c.Diving, c.Combat, c.Ready,
+                Names = BRank.Selected.Select(mark => mark.NameId), BRank.KillGoal, Kills = BRank.Kills, Navigation = BRank.Diagnostics });
         return JsonSerializer.Serialize(new{Running=IsRunning,State,Version=typeof(FarmController).Assembly.GetName().Version?.ToString(),
             Phase=recovery!=null?"DeathRecovery":legacyMode?"OriginalPatrol":rubyMode?Ruby.Phase.ToString():"Farm",Ruby.CaveIndex,Ruby.CompletedVisits,Rotation=Plugin.Configuration.Rotation.ToString(),CombatStatus,
             Position=new{c.Position.X,c.Position.Y,c.Position.Z},c.Scope,SessionScope=legacyMode?legacyScope:rubyMode?Ruby.BoundScope:Session.BoundScope,
@@ -54,6 +61,11 @@ public sealed unsafe class FarmController : IDisposable
     }
     public void Stop(string reason = "已停止")
     {
+        if (ShowingBRank)
+        {
+            StopBRank(reason);
+            return;
+        }
         var wasRecovering=recovery!=null;
         recovery=null;
         recoveryPlan=null;
@@ -84,6 +96,7 @@ public sealed unsafe class FarmController : IDisposable
     }
     private bool StartFarm(RecoveryPlan plan,FarmCheckpoint? checkpoint,bool resuming)
     {
+        ShowingBRank=false;
         var profile=plan.Profile;
         recoveryPlan=null;
         rubyMode=profile.Ground;
@@ -130,6 +143,59 @@ public sealed unsafe class FarmController : IDisposable
         }
         catch (Exception ex) { Stop("启动失败："+ex.Message); Svc.Log.Error(ex, "LuckyStarMOGAI start failed"); return false; }
     }
+    internal bool StartBRank(BRankMap map, IReadOnlyCollection<uint> names, int killGoal)
+    {
+        if (IsRunning) return false;
+        ShowingBRank = true;
+        cleanupError = "";
+        try
+        {
+            if (!BRank.Start(map, names, killGoal)) return false;
+            host.Rotation.Begin(Plugin.Configuration.Rotation, Plugin.Configuration.AllowRotationStart);
+            nextUpdate = 0;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StopBRank("无法开始 B 级狩猎：" + ex.Message);
+            Svc.Log.Error(ex, "LuckyStarMOGAI B-rank start failed");
+            return false;
+        }
+    }
+    private void StopBRank(string reason)
+    {
+        try { BRank.Stop(reason); }
+        catch (Exception ex)
+        {
+            Svc.Log.Error(ex, "LuckyStarMOGAI B-rank cleanup failed");
+            EndRotation();
+            if (!CleanupFailed) cleanupError = "导航或目标释放失败，请再次点停止";
+            return;
+        }
+        EndRotation();
+    }
+    private void TickBRank(long now)
+    {
+        if (now < nextUpdate) return;
+        nextUpdate = now + 100;
+        try
+        {
+            var context = host.Context;
+            if (context.Ready && !context.Busy && host.Rotation.CheckWhileReady() is { } error)
+                StopBRank(error);
+            else
+            {
+                BRank.Tick(now);
+                if (!BRank.Running) EndRotation();
+            }
+        }
+        catch (Exception ex)
+        {
+            StopBRank("B 级狩猎中断：" + ex.Message);
+            Svc.Log.Error(ex, "LuckyStarMOGAI B-rank tick failed");
+        }
+        if (!BRank.Running) Notify(State);
+    }
     public List<Vector3> RubyPoints(uint[] names)
     {
         var c = host.Context;
@@ -139,6 +205,7 @@ public sealed unsafe class FarmController : IDisposable
     }
     private void Update(IFramework framework)
     {
+        if (BRank.Running) { TickBRank(Environment.TickCount64); return; }
         if(!IsRunning){if(legacyMode)Legacy.Tick(framework);return;}
         FarmContext? observedContext=null;
         try
@@ -273,7 +340,7 @@ public sealed unsafe class FarmController : IDisposable
     }
 }
 
-internal sealed unsafe class GameFarmHost : IFarmHost, IDisposable
+internal sealed unsafe partial class GameFarmHost : IBRankHost, IDisposable
 {
     private IReadOnlyList<FarmMob>? tickMobs;
     public void BeginTick()=>tickMobs=null;

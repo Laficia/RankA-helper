@@ -5,18 +5,27 @@ using Dalamud.Interface.Windowing;
 using ECommons.DalamudServices;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 namespace LuckyStar;
 public sealed class MainWindow : Window, IDisposable
 {
     private readonly FarmController controller = new();
+    private uint? bRankTerritory;
+    private BRankMap? bRankMap;
+    private string? bRankDataError;
+    private readonly HashSet<uint> bRankSelection = [];
+    private string bRankKillInput;
     private static readonly int[] RowOrder = [1,2,3,0,4,5,6];
     private static readonly string[] RowTitles = ["红玉海 - 巨大鳐", "萨维奈岛 - 颇胝迦", "叹息海 - 沉思之物", "拉凯提亚大森林 - 伊休妲", "基拉巴尼亚边区 - 优昙婆罗花", "魔大陆阿济兹拉 - 卢克洛塔", "北萨纳兰 - 蚓螈巨虫"];
     public MainWindow() : base("LuckyStar###LuckyStarMOGAI", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         Size = new Vector2(600,460); SizeCondition=ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize=new(540,400), MaximumSize=new(float.MaxValue,float.MaxValue) };
+        var savedGoal = Plugin.Configuration.BRankKillGoal;
+        bRankKillInput = savedGoal > 0 ? savedGoal.ToString(CultureInfo.InvariantCulture) : "";
     }
     public void Dispose()=>controller.Dispose();
     public void Stop()=>controller.Stop();
@@ -45,6 +54,7 @@ public sealed class MainWindow : Window, IDisposable
         DrawTopBar();
         if(!ImGui.BeginTabBar("mainTab"))return;
         if(ImGui.BeginTabItem("农怪")){DrawFarmTab();ImGui.EndTabItem();}
+        if(ImGui.BeginTabItem("B级狩猎")){DrawBRankTab();ImGui.EndTabItem();}
         if(Plugin.Configuration.DevMode && ImGui.BeginTabItem("Debug")){DrawDebugTab();ImGui.EndTabItem();}
         ImGui.EndTabBar();
     }
@@ -55,7 +65,7 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.SameLine();
         if(controller.IsRunning)ImGui.TextColored(ImGuiColors.HealerGreen,$"状态：{controller.State}");
         else ImGui.Text($"状态：{controller.State}");
-        if(!controller.ShowingRuby && controller.Legacy.DataIndex==0 && controller.Legacy.WaitingFirst)
+        if(!controller.ShowingBRank && !controller.ShowingRuby && controller.Legacy.DataIndex==0 && controller.Legacy.WaitingFirst)
         {
             ImGui.SameLine();
             if(ImGui.Button("强制跳过"))controller.Legacy.ForceSkipFirst();
@@ -111,6 +121,70 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SetTooltip("红玉海三个洞穴循环；可从玉水村、农怪洞穴或海底开始。\n洞穴选择与骑乘设置保留在开发者模式的运行设置中。");
         ImGui.EndDisabled();ImGui.PopID();
     }
+    private void DrawBRankTab()
+    {
+        var territory = Svc.ClientState.TerritoryType;
+        if (bRankTerritory != territory)
+        {
+            bRankTerritory = territory;
+            bRankDataError = null;
+            bRankMap = null;
+            bRankSelection.Clear();
+            try
+            {
+                bRankMap = GameBRankCatalog.ForTerritory(territory);
+                if (bRankMap is { } current) bRankSelection.UnionWith(current.Marks.Select(mark => mark.NameId));
+            }
+            catch (Exception ex)
+            {
+                bRankDataError = "无法读取 B 怪名单或巡航点位";
+                Svc.Log.Error(ex, bRankDataError);
+            }
+        }
+        if (bRankMap is not { } map)
+        {
+            ImGui.TextUnformatted(bRankDataError ?? "当前地图没有可用的 B 怪巡航路线");
+            return;
+        }
+
+        ImGui.TextUnformatted($"当前地图：{map.Label}");
+        ImGui.BeginDisabled(controller.IsRunning);
+        for (var i = 0; i < map.Marks.Length; i++)
+        {
+            if (i > 0) ImGui.SameLine();
+            var mark = map.Marks[i];
+            var selected = bRankSelection.Contains(mark.NameId);
+            if (!ImGui.Checkbox($"{mark.Label}##BRank{mark.NameId}", ref selected)) continue;
+            if (selected) bRankSelection.Add(mark.NameId);
+            else bRankSelection.Remove(mark.NameId);
+        }
+        ImGui.TextUnformatted("击杀次数（每种）");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(120);
+        ImGui.InputTextWithHint("##BRankKillGoal", "输入正整数", ref bRankKillInput, 16, ImGuiInputTextFlags.CharsDecimal);
+        var validGoal = int.TryParse(bRankKillInput, NumberStyles.None, CultureInfo.InvariantCulture, out var killGoal) && killGoal > 0;
+        if (!validGoal && bRankKillInput.Length > 0)
+            ImGui.TextColored(ImGuiColors.DalamudYellow, "请输入大于 0 的整数");
+        ImGui.BeginDisabled(bRankSelection.Count == 0 || !validGoal);
+        if (ImGui.Button("开始巡航"))
+        {
+            var config = Plugin.Configuration;
+            if (config.BRankKillGoal != killGoal)
+            {
+                config.BRankKillGoal = killGoal;
+                config.Save();
+            }
+            if (!controller.StartBRank(map, bRankSelection, killGoal))
+                Svc.Chat.PrintError("[LuckyStarMOGAI] " + controller.State);
+        }
+        ImGui.EndDisabled();
+        ImGui.EndDisabled();
+        ImGui.TextUnformatted("所选目标全部达标后自动停止并通知。");
+        var patrol = controller.BRank;
+        if (controller.ShowingBRank && patrol.Scope.Territory == map.Territory)
+            foreach (var mark in patrol.Selected)
+                ImGui.TextUnformatted($"{mark.Label}　{patrol.Kills.GetValueOrDefault(mark.NameId)} / {patrol.KillGoal}");
+    }
     private void DrawDebugTab()
     {
         if(!ImGui.BeginChild("DebugContent",Vector2.Zero)){ImGui.EndChild();return;}
@@ -118,7 +192,9 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.Text($"Position: {player?.Position}");
         if(ImGui.Button("复制坐标"))ImGui.SetClipboardText($"({player?.Position.X}f,{player?.Position.Y}f,{player?.Position.Z}f),");
         ImGui.Separator();ImGui.Text($"IsRunning: {controller.IsRunning}");ImGui.Text($"状态：{controller.State}");
-        if(controller.ShowingRuby)
+        if(controller.ShowingBRank)
+            ImGui.TextUnformatted($"B 怪巡查轮次：{controller.BRank.Laps}");
+        else if(controller.ShowingRuby)
         {
             ImGui.Text($"洞穴: {RubyCaves.All[controller.Ruby.CaveIndex].Name}");
             ImGui.Text($"Phase: {controller.Ruby.Phase}");ImGui.Text($"CompletedVisits: {controller.Ruby.CompletedVisits}");
@@ -141,7 +217,7 @@ public sealed class MainWindow : Window, IDisposable
         if(ImGui.CollapsingHeader("关于与许可证"))
         {
             ImGui.TextWrapped("原作 NiGuangOwO/LuckyStar，定制 Laficia。AGPL-3.0-or-later；完整许可随包附带 LICENSE.md，源码随发行版提供。");
-            ImGui.TextUnformatted("https://github.com/Laficia/HuntHelperCN");
+            ImGui.TextUnformatted("https://github.com/Laficia/RankA-helper");
         }
         ImGui.EndChild();
     }

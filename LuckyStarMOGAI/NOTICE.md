@@ -3,6 +3,7 @@ Original project: https://github.com/NiGuangOwO/LuckyStar
 Original author: NiGuangOwO. Original license: AGPL-3.0-or-later.
 Modified by Laficia on 2026-11-13: independent identity/version; CN farm profiles; Ruby Sea three-cave patrol, normal loading transitions, per-session observation counts, and lifecycle/stop handling.
 ECommons 3.2.0.15: https://github.com/NightmareXIV/ECommons (MIT); see THIRD-PARTY-LICENSES/ECommons-MIT.txt.
+The B-rank route data in src/Data/BRankRoutes.json is derived from img02/HuntHelper, commit 0c07d87a1e951f9dce7a17e500d41bbc752bee94 (MIT). It includes distinct B-flagged map coordinates and B-rank name IDs cross-checked against the Chinese game client. See THIRD-PARTY-LICENSES/HuntHelper-MIT.txt.
 Source, tests and build instructions accompany this release. No warranty; see LICENSE.md.
 2026-11-14: added optional RSR, Wrath lease, and Prome public IPC adapters, selected-target approach and owned-switch lifecycle. No third-party rotation implementation is included.
 2026-11-14: added mounted flight between targets and within caves, mounted underwater travel, per-kind observed kill goals, shared cave progress, completed-kind filtering, and in-game completion notifications.
@@ -11,3 +12,5 @@ Source, tests and build instructions accompany this release. No warranty; see LI
 
 2026-11-15: restored the upstream controller for the original six projects. Original movement/refresh methods are preserved; only rotation start/stop and target-ready callbacks adapt other engines. New cave routing and quotas are Ruby Sea only.
 2026-11-15: added the user-requested S-spawn stop guard for the seven existing farm targets. It validates the current-world/territory/map/instance identity against live local objects or displayed Sonar announcements. No Sonar implementation or private assembly is included, and vnavmesh is unchanged.
+2026-11-19: added automatic death recovery (confirm return prompt, teleport back to the original farm zone via unlocked aetheryte, preserve Ruby Sea session counts, keep S-spawn watch active, verify world/instance).
+2026-12-06: added the B-rank hunting tab and patrol loop across 47 zones (77 marks, 920 unique waypoints derived from img02/HuntHelper MIT data) with per-mark kill goals, flight interruption on sighting, and automatic stop notification on completion.

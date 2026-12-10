@@ -1,9 +1,9 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
 <PropertyGroup>
 <AssemblyName>LuckyStarMOGAI</AssemblyName><RootNamespace>LuckyStar</RootNamespace>
-<Authors>NiGuangOwO / Laficia</Authors><Version>0.0.0.13</Version>
+<Authors>NiGuangOwO / Laficia</Authors><Version>0.0.0.14</Version>
 <Description>基于NiGuangOwO/LuckyStar新增红玉海农怪循环。</Description>
-<PackageProjectUrl>https://github.com/Laficia/HuntHelperCN</PackageProjectUrl>
+<PackageProjectUrl>https://github.com/Laficia/RankA-helper</PackageProjectUrl>
 <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression><IsPackable>false</IsPackable>
 <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
 </PropertyGroup>
@@ -12,6 +12,8 @@
 <ItemGroup>
 <Content Include="../NOTICE.md" Link="NOTICE.md" CopyToOutputDirectory="PreserveNewest" />
 <Content Include="../THIRD-PARTY-LICENSES/ECommons-MIT.txt" Link="ECommons-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
+<Content Include="../THIRD-PARTY-LICENSES/HuntHelper-MIT.txt" Link="HuntHelper-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
+<EmbeddedResource Include="Data/BRankRoutes.json" LogicalName="LuckyStar.BRankRoutes.json" />
 </ItemGroup>
 </Project>
 

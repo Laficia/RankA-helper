@@ -1,4 +1,4 @@
-param([string]$Version='0.0.0.13')
+param([string]$Version='0.0.0.14')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $stage=Join-Path $root "obj/release-v$Version"
@@ -10,7 +10,7 @@ dotnet build (Join-Path $root 'src/LuckyStar.csproj') -c Release "-p:OutputPath=
 if($LASTEXITCODE){throw 'Build failed'}
 $zip=Join-Path $buildOutput 'LuckyStarMOGAI/latest.zip'
 Copy-Item -LiteralPath $zip -Destination (Join-Path $stage 'latest.zip') -Force
-$indexUrl='https://raw.githubusercontent.com/Laficia/HuntHelperCN/main/pluginmaster.json'
+$indexUrl='https://raw.githubusercontent.com/Laficia/RankA-helper/main/pluginmaster.json'
 $raw=(Invoke-WebRequest $indexUrl).Content
 $index=@($raw | ConvertFrom-Json)
 $stamp=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd-HHmmss')
@@ -22,8 +22,8 @@ $rollbackName=if($previous){"rollback-luckystarmogai-$($previous.AssemblyVersion
 [IO.File]::WriteAllText((Join-Path $stage $rollbackName),$raw,[Text.UTF8Encoding]::new($false))
 $entry=Get-Content (Join-Path $buildOutput 'LuckyStarMOGAI/LuckyStarMOGAI.json') -Raw | ConvertFrom-Json
 if($entry.AssemblyVersion -ne $Version){throw 'Manifest version mismatch'}
-$link="https://github.com/Laficia/HuntHelperCN/releases/download/luckystarmogai-v$Version/latest.zip"
-$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：农怪中死亡时自动返回复活点，再传送回原农怪地图并继续。红玉海回图后保留本轮计数。回图前核对服务器及分线，恢复期间继续接受原会话的S怪停止信号。"} -Force
+$link="https://github.com/Laficia/RankA-helper/releases/download/luckystarmogai-v$Version/latest.zip"
+$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：新增「B级狩猎」页，支持 47 张地图共 77 种 B 怪的 920 个点位自动巡航。可勾选当前地图的一种或两种 B 怪并自定义每种击杀次数，飞行发现目标自动切换落点开怪，全部达标后自动停止并通知。"} -Force
 @($index | Where-Object InternalName -NE 'LuckyStarMOGAI') + @($entry) | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $stage 'pluginmaster.json') -Encoding utf8
 Copy-Item (Join-Path $root 'README.md') (Join-Path $stage 'LuckyStarMOGAI-README.md') -Force
 Copy-Item (Join-Path $root 'LICENSE.md') (Join-Path $stage 'LICENSE-AGPL-3.0.md') -Force
