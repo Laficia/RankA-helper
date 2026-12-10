@@ -40,7 +40,22 @@ public sealed class SonarChatRecorder : IDisposable
         try
         {
             var payloads = message.Message.Payloads;
-            var links = payloads.OfType<MapLinkPayload>().ToList();
+            var links = new List<MapLinkPayload>();
+            var firstLineLinks = new List<MapLinkPayload>();
+            var seenNewline = false;
+            for (var i = 0; i < payloads.Count; i++)
+            {
+                var p = payloads[i];
+                if (p is MapLinkPayload ml)
+                {
+                    links.Add(ml);
+                    if (!seenNewline) firstLineLinks.Add(ml);
+                }
+                else if (!seenNewline && p is TextPayload tp && tp.Text != null && tp.Text.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    seenNewline = true;
+                }
+            }
             var index = links.Count == 0 ? payloads.Count : payloads.IndexOf(links[0]);
             var before = string.Concat(payloads.Take(index).OfType<TextPayload>().Select(p => p.Text));
             var after = string.Concat(payloads.Skip(index + 1).OfType<TextPayload>().Select(p => p.Text));
@@ -55,44 +70,58 @@ public sealed class SonarChatRecorder : IDisposable
                 !string.IsNullOrWhiteSpace(s.Name) && before.Contains(s.Name, StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrWhiteSpace(s.Alias) && before.Contains(s.Alias, StringComparison.OrdinalIgnoreCase))) return;
             if (rank == "SS") { Report("S", "未录入：目前仅支持 S 怪，不含 SS 及随从"); return; }
+            var sCaptureEnabled = _config.SRankTrain.HuntTrainCaptureSonar;
             if (killed)
             {
-                if (!_config.SonarSyncAKills || !tagged || rank != "A") return;
+                if (!tagged) return;
+                if (rank == "A" && !_config.SonarSyncAKills) return;
+                if (rank == "S" && !_config.SonarSyncSKills) return;
+                if (rank == null && !_config.SonarSyncAKills && !_config.SonarSyncSKills) return;
             }
-            else if (rank is "A" or "S")
+            else if (rank == "A")
             {
-                var target = rank == "A" ? _a : _s;
-                var enabled = rank == "A" ? _config.HuntTrainCaptureSonar : _config.SRankTrain.HuntTrainCaptureSonar;
-                if (!target.RecordTrain) { Report(rank, "未录入：本模块未开启录制，请点击播放按钮"); return; }
-                if (!enabled) { Report(rank, "未录入：本模块的 Sonar 聊天录制设置已关闭"); return; }
+                if (!_a.RecordTrain) { Report(rank, "未录入：本模块未开启录制，请点击播放按钮"); return; }
+                if (!_config.HuntTrainCaptureSonar) { Report(rank, "未录入：本模块的 Sonar 聊天录制设置已关闭"); return; }
             }
-            else if (!(_a.RecordTrain || _s.RecordTrain)) return;
-            if (links.Count != 1) { Report(rank, "未录入：需要一个有效游戏地图链接，普通文本坐标无法录制"); return; }
-            var link = links[0];
+            else if (rank == "S")
+            {
+                if (!sCaptureEnabled) { Report(rank, "未录入：本模块的 Sonar 聊天录制设置已关闭"); return; }
+            }
+            else if (!(_a.RecordTrain || _s.RecordTrain || sCaptureEnabled)) return;
+            var link = links.Count == 1 ? links[0] : (tagged && firstLineLinks.Count == 1 ? firstLineLinks[0] : null);
+            if (link == null) { Report(rank, "未录入：需要一个有效游戏地图链接，普通文本坐标无法录制"); return; }
             var map = _data.GetExcelSheet<Map>().GetRowOrDefault(link.Map.RowId);
             if (map == null || map.Value.TerritoryType.RowId != link.TerritoryType.RowId)
             { Report(rank, "未录入：地图链接与地区不匹配"); return; }
             var relayMap = new HuntRelayMap(link.TerritoryType.RowId, link.Map.RowId, new Vector2(link.XCoord, link.YCoord),
                 MapHelpers.MapScaleToMaxCoord(map.Value.SizeFactor) + 1, MapHelpers.GetMapName(link.TerritoryType.RowId));
-            var worlds = _worlds.Get(_a.CurrentWorldId, _a.GetImportWorlds().Concat(_s.GetImportWorlds()));
+            var currentWorldId = _a.CurrentWorldId != 0 ? _a.CurrentWorldId : _s.CurrentWorldId;
+            var worlds = _worlds.Get(currentWorldId, _a.GetImportWorlds().Concat(_s.GetImportWorlds()));
             if (!HuntRelayParser.TryParse(before, after, relayMap, _hunts.RelaySpecies, worlds, _glyphs,
                 DateTime.UtcNow, out var relay, out var failure, tagged) || relay == null)
             { Report(rank, "未录入：" + failure); return; }
             rank = relay.Rank;
             if (killed)
             {
-                var counts = _config.HuntTrainMapInstanceCounts;
+                var syncEnabled = rank == "A" ? _config.SonarSyncAKills : _config.SonarSyncSKills;
+                if (!syncEnabled) return;
+                var targetManager = rank == "A" ? _a : _s;
+                var counts = rank == "A" ? _config.HuntTrainMapInstanceCounts : _config.SRankTrain.HuntTrainMapInstanceCounts;
                 if (relay.Mob.Instance == 0 && counts.TryGetValue(relay.Mob.WorldID, out var maps) &&
                     maps.TryGetValue(relay.Mob.TerritoryID, out var count) && count > 1)
-                { Report("A", "未标记死亡：击杀播报未指定分线"); return; }
-                var marked = _a.MarkSonarKilled(relay.Mob, DateTime.UtcNow, out var reason);
-                Report("A", marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);
+                { Report(rank, "未标记死亡：击杀播报未指定分线"); return; }
+                var marked = targetManager.MarkSonarKilled(relay.Mob, DateTime.UtcNow, out var reason);
+                Report(rank, marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);
                 return;
             }
             var manager = rank == "A" ? _a : _s;
             var capture = rank == "A" ? _config.HuntTrainCaptureSonar : _config.SRankTrain.HuntTrainCaptureSonar;
-            if (!manager.RecordTrain || !capture) { Report(rank, "未录入：请开启本模块录制及 Sonar 聊天录制设置"); return; }
-            var outcome = manager.RecordRelay(relay.Mob);
+            if (!capture || (rank == "A" && !manager.RecordTrain))
+            {
+                Report(rank, rank == "A" ? "未录入：请开启本模块录制及 Sonar 聊天录制设置" : "未录入：本模块的 Sonar 聊天录制设置已关闭");
+                return;
+            }
+            var outcome = manager.RecordRelay(relay.Mob, requireRecording: rank == "A");
             if (outcome == RelayRecordResult.Ignored) { Report(rank, "未录入：记录区服或目标无效"); return; }
             var action = outcome == RelayRecordResult.Added ? "已录入" : "已更新";
             Report(rank, $"{action} {relay.Mob.Name}（{relay.Mob.WorldName}，{(relay.Mob.Instance == 0 ? "未指定分线" : $"{relay.Mob.Instance}线")}）");
@@ -108,7 +137,7 @@ public sealed class SonarChatRecorder : IDisposable
     {
         var text = $"Sonar：{message} · {DateTime.Now:HH:mm:ss}";
         if (rank == "A" || rank == null && _a.RecordTrain) AStatus = text;
-        if (rank == "S" || rank == null && _s.RecordTrain) SStatus = text;
+        if (rank == "S" || rank == null && (_s.RecordTrain || _config.SRankTrain.HuntTrainCaptureSonar)) SStatus = text;
     }
 
     public void Dispose()=>_chat.ChatMessage-=OnChat;

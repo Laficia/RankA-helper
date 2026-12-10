@@ -55,6 +55,7 @@ public partial class HuntTrainUI
             DrawCompactRows(scale);
             DrawCompactToolbar(scale);
             if (_trainManager.RecordTrain) ImGui.TextColored(TrainTheme.Color(ImGuiCol.CheckMark), "● 正在录制");
+            else if (_isS && _settings.HuntTrainCaptureSonar) ImGui.TextColored(TrainTheme.Color(ImGuiCol.CheckMark), "● Sonar 自动录制");
             else ImGui.TextDisabled("○ 录制关闭");
             if (ImGui.IsItemHovered()) ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {VisibleMobs.Count} 条\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
             var mode = HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode);

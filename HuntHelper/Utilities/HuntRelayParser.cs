@@ -56,11 +56,12 @@ public static class HuntRelayParser
         var candidates = named.Where(s => s.TerritoryId == 0 || s.TerritoryId == map.TerritoryId).ToList();
         if (candidates.Count == 0) { failure = "怪物与地图不匹配"; return false; }
         if (candidates.Count != 1) { failure = "怪物名称不唯一，无法确认目标"; return false; }
-        var worldNames = WorldTags.Matches(afterLink).Select(m => Clean(m.Groups["world"].Value)).Distinct().ToList();
+        var effectiveAfter = PrimaryLine(afterLink);
+        var worldNames = WorldTags.Matches(effectiveAfter).Select(m => Clean(m.Groups["world"].Value)).Distinct().ToList();
         if (worldNames.Count != 1) { failure = worldNames.Count == 0 ? "缺少明确区服 <服务器>" : "消息包含多个区服，无法确认来源"; return false; }
         var matches = worlds.Where(w => w.WorldID != 0 && Same(w.WorldName, worldNames[0])).DistinctBy(w => w.WorldID).ToList();
         if (matches.Count != 1) { failure = "来源服务器无法识别，请核对服务器名称"; return false; }
-        var locationText = WorldTags.Replace(afterLink, string.Empty);
+        var locationText = WorldTags.Replace(effectiveAfter, string.Empty);
         var lines = locationText.Where(instanceGlyphs.ContainsKey).Select(c => instanceGlyphs[c])
             .Concat(LineText.Matches(locationText).Select(m => uint.Parse(m.Groups["line"].Value)))
             .Where(i => i is >= 1 and <= 9).Distinct().ToArray();
@@ -71,6 +72,14 @@ public static class HuntRelayParser
             world.WorldID, world.WorldName, world.DataCenterName, source: HuntRecordSource.Sonar,
             recordedAtUtc: recordedUtc, sonarReceivedUtc: recordedUtc));
         return true;
+    }
+
+    private static string PrimaryLine(string text)
+    {
+        var nl = text.IndexOfAny(['\r', '\n']);
+        if (nl < 0) return text;
+        var first = text[..nl];
+        return WorldTags.IsMatch(first) ? first : text;
     }
 
     private static bool ContainsName(string text, string name) => !string.IsNullOrWhiteSpace(name) &&

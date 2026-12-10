@@ -18,6 +18,7 @@ namespace HuntHelper
         public Vector2 NativeMacroWindowSize { get; set; } = new(640, 560);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
         public bool SonarSyncAKills { get; set; } = true;
+        public bool SonarSyncSKills { get; set; } = true;
         public bool HuntDeathMonitoring { get; set; } = true;
         public bool HuntFinderSmartTeleport { get; set; } = true;
         public Managers.Automation.PatrolRouteMode HuntFinderRouteMode { get; set; } = Managers.Automation.PatrolRouteMode.DRCoverage;

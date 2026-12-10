@@ -312,13 +312,16 @@ public partial class HuntTrainUI : IDisposable
             var capture = _settings.HuntTrainCaptureSonar;
             if (ImGui.Checkbox($"录制 Sonar 聊天中的 {_rankLabel} 怪", ref capture))
             { _settings.HuntTrainCaptureSonar = capture; changed = true; }
-            ImGuiUtil.ImGui_HoveredToolTip("开启录制后，按 Sonar 消息中的区服和分线保存怪物位置。");
+            ImGuiUtil.ImGui_HoveredToolTip(_isS
+                ? "开启后自动按 Sonar 消息中的区服和分线保存 S 怪位置，无需单独点击播放录制按钮。"
+                : "开启录制后，按 Sonar 消息中的区服和分线保存怪物位置。");
 
-            if (!_isS)
+            var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
+            if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
             {
-                var syncKills = _config.SonarSyncAKills;
-                if (ImGui.Checkbox("同步 Sonar A 怪击杀标记", ref syncKills))
-                { _config.SonarSyncAKills = syncKills; changed = true; }
+                if (_isS) _config.SonarSyncSKills = syncKills;
+                else _config.SonarSyncAKills = syncKills;
+                changed = true;
             }
             var monitor = _isS ? _config.HuntSDeathMonitoring : _config.HuntDeathMonitoring;
             if (ImGui.Checkbox($"自动监测 {_rankLabel} 怪死亡", ref monitor))

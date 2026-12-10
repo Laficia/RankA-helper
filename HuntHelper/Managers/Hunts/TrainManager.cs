@@ -299,9 +299,9 @@ public class TrainManager : IDisposable
         InsertRecordedMob(train, mob.WithWorld(world));
     }
 
-    public RelayRecordResult RecordRelay(HuntTrainMob mob)
+    public RelayRecordResult RecordRelay(HuntTrainMob mob, bool requireRecording = true)
     {
-        if (!RecordTrain || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
+        if ((requireRecording && !RecordTrain) || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
             !float.IsFinite(mob.Position.X) || !float.IsFinite(mob.Position.Y)) return RelayRecordResult.Ignored;
         mob.Source = HuntRecordSource.Sonar;
         mob.SonarReceivedUtc ??= mob.LastSeenUTC;
@@ -310,13 +310,30 @@ public class TrainManager : IDisposable
         var train = GetOrCreateTrain(mob.WorldID);
         var existing = train.FirstOrDefault(m => m.IsSameAs(mob.MobID, mob.Instance, mob.WorldID) && m.TerritoryID == mob.TerritoryID);
         if (existing == null) { InsertRecordedMob(train, mob); return RelayRecordResult.Added; }
-        if (!existing.WorldPosition.HasValue || System.Numerics.Vector2.DistanceSquared(existing.Position, mob.Position) > .2f * .2f)
+        var revivedFromStaleDeath = false;
+        if (existing.Dead)
+        {
+            var lastKnown = existing.LastSeenUTC;
+            if (existing.LastObservedUtc is { } obs && obs > lastKnown) lastKnown = obs;
+            if (existing.SonarKilledUtc is { } killedAt && killedAt > lastKnown) lastKnown = killedAt;
+            var relayUtc = mob.SonarReceivedUtc ?? mob.LastSeenUTC;
+            if (relayUtc - lastKnown >= TimeSpan.FromMinutes(30))
+            {
+                existing.Dead = false;
+                existing.SonarKilledUtc = null;
+                existing.Position = mob.Position;
+                existing.WorldPosition = null;
+                existing.Source = HuntRecordSource.Sonar;
+                revivedFromStaleDeath = true;
+            }
+        }
+        if (!revivedFromStaleDeath && (!existing.WorldPosition.HasValue || System.Numerics.Vector2.DistanceSquared(existing.Position, mob.Position) > .2f * .2f))
         { existing.Position = mob.Position; existing.WorldPosition = null; existing.Source = HuntRecordSource.Sonar; }
         if (!existing.SonarReceivedUtc.HasValue || mob.SonarReceivedUtc > existing.SonarReceivedUtc)
             existing.SonarReceivedUtc = mob.SonarReceivedUtc;
         if (existing.Source == HuntRecordSource.Unknown) existing.Source = HuntRecordSource.Sonar;
         if (mob.LastSeenUTC > existing.LastSeenUTC) existing.LastSeenUTC = mob.LastSeenUTC;
-        // A map-only announcement cannot revive a dead record or fabricate a height.
+        // A recent map-only announcement cannot revive a dead record or fabricate a height.
         SaveHuntTrainRecord();
         return RelayRecordResult.Updated;
     }
