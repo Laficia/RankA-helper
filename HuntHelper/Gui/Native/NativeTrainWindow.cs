@@ -110,6 +110,7 @@ internal sealed class NativeTrainWindow : NativePersistentAddon
         scroll = new ScrollingNode<ResNode> { AutoHideScrollBar = true, ScrollSpeed = 34 };
         scroll.AttachNode(body);
         var sRank = snapshot?.Rank == "S";
+        if (sRank) tools.Add(Button(body, "狭缝点位", () => Send(NativeTrainAction.NarrowRift)));
         emptyTitle = Label(scroll.ContentNode, sRank ? "暂无 S 怪记录" : "暂无记录");
         emptyHint = Label(scroll.ContentNode, sRank ? "开启录制以记录 S 怪或 Sonar 定位" : "开启录制，或点击「找怪」");
         footer = Label(body, "", 12);

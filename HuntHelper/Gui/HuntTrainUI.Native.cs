@@ -97,6 +97,7 @@ public partial class HuntTrainUI
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
         if (request.Action == NativeTrainAction.AllWorlds) { SelectAllWorlds(); return; }
         if (request.Action == NativeTrainAction.Finder) { _toggleFinder(); return; }
+        if (request.Action == NativeTrainAction.NarrowRift) { ToggleRiftWindow(); return; }
         if (request.Action == NativeTrainAction.StopMovement)
         {
             if (!_patrolActive() && _navigation.OwnsMovement) _navigation.Stop();

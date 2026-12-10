@@ -11,6 +11,7 @@ internal static class MacroQueueChecks
         ("Actual S macro manager submits shout input and the foreign record flag through the native boundary", Shout),
         ("A coordinate submission uses its independent saved template", ARank),
         ("Queued lines retain their record and template snapshots with paced submission", Snapshots),
+        ("rift eligibility is checked before queueing and again after a macro wait", RiftEligibility),
         ("An unavailable map flag cancels outgoing chat rather than emitting a local substitute", FailedFlag),
         ("Plain custom reminders send with no selected record while variable macros refuse", Plain),
         ("Busy repeated clicks do not create a second outgoing batch", Busy),
@@ -35,6 +36,22 @@ internal static class MacroQueueChecks
         ("invalid slash waits and macro-only context commands reject the whole batch", NativeValidation),
         ("native commands advance on separate frames without imposing a chat delay", NativePacing),
     ];
+    private static void RiftEligibility()
+    {
+        using var f = new Fixture();
+        bool open = false;
+        f.Sender.SendTemplate("/sh <flag>", Mob(), "S", () => open);
+        Check(!f.Sender.Busy && f.Host.Submitted.Count == 0);
+        open = true;
+        f.Sender.SendTemplate("/sh <flag><wait.2>\n/y <flag>", Mob(), "S", () => open);
+        f.Framework.Tick();
+        Check(f.Host.Submitted.Count == 1 && f.Sender.Busy);
+        open = false;
+        f.Now = 2000;
+        f.Framework.Tick();
+        Check(f.Host.Submitted.Count == 1 && !f.Sender.Busy && f.Sender.Status.Contains("触发期"));
+    }
+
     private static void STrainNativeChannels()
     {
         foreach (var template in HuntSTrainTemplates.All.Where(t => !t.CopyOnly))

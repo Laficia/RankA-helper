@@ -35,7 +35,7 @@ internal enum NativeTrainAction
     Select = 9, Map, Teleport, Move, Coordinates, Dead, Import, Export, Backups, Settings,
     ClearDead, Revive, Clear, ReorderRow, ReorderWorld, ReorderVersion,
     SelectOnly, RowUp, RowDown, RemoveRow, ShiftWorld, DeleteWorld, ShiftVersion, ClearVersion,
-    ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds, StopMovement,
+    ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds, StopMovement, NarrowRift,
 }
 
 internal sealed record NativeClearSnapshot(string Token, string Rank, string Scope, int Count, int WorldCount, bool AllWorlds);

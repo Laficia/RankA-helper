@@ -92,17 +92,17 @@ public partial class HuntTrainUI
         ImGui.TableNextRow();
         ImGui.TableSetColumnIndex(0);
 
-        const string finder = "找怪";
+        string finder = _isS ? "狭缝点位" : "找怪";
         string otherRank = _isS ? "A 怪狩猎车" : "S 怪记录";
         var neutral = new TrainTheme(TrainButtonTone.Neutral);
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 5) * scale);
         float MinWidth(string label) => MathF.Ceiling(ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X);
-        float finderMin = _isS ? 0 : MinWidth(finder);
+        float finderMin = MinWidth(finder);
         float functionMin = MinWidth("功能");
         float otherMin = MinWidth(otherRank);
-        float gaps = (_isS ? 1 : 2) * spacing;
+        float gaps = 2 * spacing;
         float minimum = finderMin + functionMin + otherMin + gaps;
-        float preferred = (_isS ? 154 : 242) * scale + gaps;
+        float preferred = 242 * scale + gaps;
         float available = ImGui.GetContentRegionAvail().X;
         float right = ImGui.GetCursorScreenPos().X + available;
         float fraction = Math.Clamp((available - minimum) / Math.Max(1, preferred - minimum), 0, 1);
@@ -117,8 +117,8 @@ public partial class HuntTrainUI
         }
 
         var world = DisplayWorldId;
-        if (!_isS && Button(new TrainTheme(TrainButtonTone.Accent), finder, finderMin, 88))
-            NativeDispatch(new(NativeTrainAction.Finder, world));
+        if (Button(new TrainTheme(TrainButtonTone.Accent), finder, finderMin, 88))
+            NativeDispatch(new(_isS ? NativeTrainAction.NarrowRift : NativeTrainAction.Finder, world));
         if (Button(neutral, "功能", functionMin, 68)) _toggleMacros?.Invoke();
         if (Button(neutral, otherRank, otherMin, 86)) _toggleOther?.Invoke();
         ImGui.PopStyleVar();

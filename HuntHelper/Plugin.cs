@@ -180,6 +180,13 @@ namespace HuntHelper
             SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
                 () => SonarRecorder.SStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
+            var riftStops = new HuntRiftStore(Configuration.RiftStops ??= new(), Configuration.Save);
+            SRankUI.RiftWindow = new NarrowRiftUI(riftStops, new BearNarrowRiftClient(), () => PointMacros.Busy, stop =>
+                {
+                    PointMacros.SendTemplate(Configuration.RiftMacro, stop.AsMacroTarget(), "S",
+                        () => riftStops.IsEligible(stop) && riftStops.Contains(stop));
+                    return PointMacros.Status;
+                }, () => Configuration.RiftMacro, Configuration.SaveRiftMacro);
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
             bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&

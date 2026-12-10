@@ -48,6 +48,12 @@ public partial class HuntTrainUI : IDisposable
 
     private readonly TrainExportWindow _exportWindow;
     private readonly TrainToolWindow _backupWindow;
+    internal NarrowRiftUI? RiftWindow { get; set; }
+
+    private void ToggleRiftWindow()
+    {
+        if (_isS) RiftWindow?.Toggle(DisplayWorldId, _trainManager.CurrentWorldId);
+    }
     private string _trainActionMessage = string.Empty;
     private TrainSnapshot? _pendingRestore;
     private bool _openRestore;
@@ -139,11 +145,13 @@ public partial class HuntTrainUI : IDisposable
         else DrawHuntTrainWindow();
         if (_exportWindow.IsOpen) _exportWindow.Draw(VersionLabel, CreateExportCode, CopyExportCode, !AllWorldsSelected);
         if (_backupWindow.IsOpen) _backupWindow.Draw(DrawBackups);
+        RiftWindow?.Draw();
     }
 
     public void Dispose()
     {
         _trainManager.RecordInserted -= OnRecordInserted;
+        RiftWindow?.Dispose();
         //SaveSettings();
     }
 

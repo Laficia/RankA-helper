@@ -14,7 +14,7 @@ public sealed class HuntPointMacroManager : IDisposable
     private readonly IPlayerState _player;
     private readonly IClientState _client;
     private readonly IFramework _framework;
-    private readonly Queue<(HuntPointChatLine Line, HuntPointChatFlag Flag)> _queue = new();
+    private readonly Queue<(HuntPointChatLine Line, HuntPointChatFlag Flag, Func<bool>? CanSend)> _queue = new();
     private readonly IHuntPointChatHost _chatHost;
     private readonly Func<long> _now;
     private long _nextSend;
@@ -36,11 +36,15 @@ public sealed class HuntPointMacroManager : IDisposable
         => SendTemplate(rank == "S" ? _config.PointMacros.S : _config.PointMacros.A, mob, rank);
 
     public void SendTemplate(string template, HuntTrainMob? mob, string rank)
+        => SendTemplate(template, mob, rank, null);
+
+    internal void SendTemplate(string template, HuntTrainMob? mob, string rank, Func<bool>? canSend)
     {
         if (Busy) { Status = "坐标宏正在发送，请稍候或取消"; return; }
         try
         {
             if (!_client.IsLoggedIn || !_player.IsLoaded) throw new InvalidOperationException("请先登录并等待角色加载");
+            CheckEligibility(canSend);
             var lines = HuntPointMacro.Expand(template, mob, rank, _player.CurrentWorld.RowId);
             // Build and validate the complete snapshot before enqueueing any line.
             var pending = HuntPointChatDelivery.Build(lines);
@@ -51,7 +55,7 @@ public sealed class HuntPointMacroManager : IDisposable
                 var link = new MapLinkPayload(target.TerritoryID, target.MapID, target.Position.X, target.Position.Y);
                 flag = new(target.TerritoryID, target.MapID, link.RawX / 1000f, link.RawY / 1000f);
             }
-            foreach (var line in pending) _queue.Enqueue((line, flag));
+            foreach (var line in pending) _queue.Enqueue((line, flag, canSend));
             _senderWorld = _player.CurrentWorld.RowId;
             _nextSend = 0;
             _waitUntil = null;
@@ -62,6 +66,12 @@ public sealed class HuntPointMacroManager : IDisposable
     }
 
     public void Cancel() { _queue.Clear(); _waitUntil = null; Status = "已取消剩余坐标宏"; }
+
+    private static void CheckEligibility(Func<bool>? canSend)
+    {
+        if (canSend?.Invoke() == false)
+            throw new InvalidOperationException("狭缝点位已移除或触发期未能核实，请刷新后重选。");
+    }
 
     private void Tick(IFramework _)
     {
@@ -89,6 +99,7 @@ public sealed class HuntPointMacroManager : IDisposable
                     if (nativeCommandSent) return;
                     var chat = HuntPointMacro.IsChatCommand(next.Line.Channel);
                     if (chat && now < _nextSend) return;
+                    CheckEligibility(next.CanSend);
                     HuntPointChatDelivery.Send(next.Line, next.Flag, _chatHost);
                     if (chat) _nextSend = _now() + 1200;
                     else nativeCommandSent = true;

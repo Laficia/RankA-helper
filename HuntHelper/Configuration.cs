@@ -17,6 +17,17 @@ namespace HuntHelper
         public Vector2 NativeFinderWindowSize { get; set; } = new(600, 540);
         public Vector2 NativeMacroWindowSize { get; set; } = new(508, 612);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<Utilities.HuntRiftStop> RiftStops { get; set; } = new();
+        public string RiftMacro { get; set; } = "/sh 下一站【<记录服务器>】<名字>踩点 <flag><分线>，请带上小异亚。";
+
+        public void SaveRiftMacro(string text)
+        {
+            var previous = RiftMacro;
+            RiftMacro = text;
+            try { Save(); }
+            catch { RiftMacro = previous; throw; }
+        }
         public bool ConvertTextMapCoordinates { get; set; } = true;
         public bool SonarSyncAKills { get; set; } = true;
         public bool SonarSyncSKills { get; set; } = true;

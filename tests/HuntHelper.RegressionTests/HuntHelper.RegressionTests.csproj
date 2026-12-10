@@ -16,6 +16,10 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroLibrary.cs" Link="Production\HuntMacroLibrary.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntSTrainTemplates.cs" Link="Production\HuntSTrainTemplates.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntRiftStore.cs" Link="Production\HuntRiftStore.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BearNarrowRiftClient.cs" Link="Production\BearNarrowRiftClient.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BearRiftTimers.cs" Link="Production\BearRiftTimers.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\RiftQueueQueries.cs" Link="Production\RiftQueueQueries.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\PluginIdentityMigration.cs" Link="Production\PluginIdentityMigration.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointChatDelivery.cs" Link="Production\HuntPointChatDelivery.cs" />
     <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.cs" Link="Production\SonarChatRecorder.cs" />
