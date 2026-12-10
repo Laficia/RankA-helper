@@ -17,6 +17,7 @@ namespace HuntHelper
         public Vector2 NativeFinderWindowSize { get; set; } = new(600, 540);
         public Vector2 NativeMacroWindowSize { get; set; } = new(508, 612);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
+        public bool ConvertTextMapCoordinates { get; set; } = true;
         public bool SonarSyncAKills { get; set; } = true;
         public bool SonarSyncSKills { get; set; } = true;
         public bool HuntDeathMonitoring { get; set; } = true;

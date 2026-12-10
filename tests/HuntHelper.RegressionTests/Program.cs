@@ -31,6 +31,8 @@ internal static class Program
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. EorzeaChatTimeChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. ChatCoordinateChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. TextCoordinateChatChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointAndImportChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. WorldCatalogChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MultiWorldPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),

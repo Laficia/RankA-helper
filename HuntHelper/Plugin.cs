@@ -158,7 +158,9 @@ namespace HuntHelper
                 () => condition[ConditionFlag.InFlight], stopCompatibility.Resolve, IsFlightUnlocked,
                 () => condition[ConditionFlag.Mounted] && Control.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly,
                 () => RequestHuntMount(condition));
-            StopCommandObserver = new NavigationStopCommandObserver(gameInterop, NavigationManager);
+            StopCommandObserver = new NavigationStopCommandObserver(gameInterop, NavigationManager,
+                new TextCoordinateChat(new ChatCoordinateMaps(dataManager, clientState)),
+                () => Configuration.ConvertTextMapCoordinates && clientState.IsLoggedIn, gameGui);
             Automation = new HuntAutomationManager(clientState, playerState, objectTable, condition, aeth, dataManager,
                 TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, SRankManager);
             SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration, Automation.GetMapInstances);

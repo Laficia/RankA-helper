@@ -341,6 +341,13 @@ public partial class HuntTrainUI : IDisposable
             if (ImGui.Checkbox("显示未发现占位（已有记录的版本）", ref missing))
             { _settings.HuntTrainShowMissingRoster = missing; changed = true; }
             changed |= ImGui.Checkbox("在本地聊天栏显示下一站坐标", ref _showInChat);
+            var convertCoordinates = _config.ConvertTextMapCoordinates;
+            if (ImGui.Checkbox("发送时将文字坐标转为地图链接", ref convertCoordinates))
+            {
+                _config.ConvertTextMapCoordinates = convertCoordinates;
+                changed = true;
+            }
+            ImGuiUtil.ImGui_HoveredToolTip("例如：红玉海 (14.4, 13.9)。此设置对 A 车和 S 车共用。");
         }
 
         if (ImGui.CollapsingHeader("录制与 Sonar"))
