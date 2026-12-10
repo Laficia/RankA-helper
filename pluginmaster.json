@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.18.0",
+    "AssemblyVersion": "0.0.19.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.18/latest.zip",
-    "LastUpdate": 1796906777,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.19/latest.zip",
+    "LastUpdate": 1796910362,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "定时招募发布或续期后，若游戏返回的设置与当前班次不一致，会原地更改一次并重新核对。更改失败时提示原因，仍会按班次结束已确认的招募。"
+    "Changelog": "修复「插入图标」弹窗打开后逐帧缩小的问题。选择图标或切换「显示全部」时保持弹窗尺寸和网格列数。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
