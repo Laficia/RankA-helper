@@ -14,12 +14,14 @@ public sealed partial class HuntPointMacroUI
     private readonly Dictionary<string, (string Name, string Text)> _templateDrafts = new();
     private readonly Dictionary<string, string> _templateLabelDrafts = new();
     private readonly HuntRowDragGesture<string> _templateDrag = new();
+    private float? _labelWidthPreview;
     private bool _editingTemplate;
 
     private void ToggleTemplates()
     {
         if (_templateLabelDrafts.Count == 0) _templateStatus = "";
         _templateDrag.Cancel();
+        _labelWidthPreview = null;
         _templateWindow.Toggle();
         if (!_templateWindow.IsOpen) FinishTemplateLabelEdits();
     }
@@ -85,20 +87,34 @@ public sealed partial class HuntPointMacroUI
         var style = ImGui.GetStyle();
         float available = ImGui.GetContentRegionAvail().X;
         float font = ImGui.GetFontSize();
-        float labelWidth = MathF.Min(8 * font, available * .22f);
-        float bodyWidth = MathF.Max(1, available - labelWidth - style.CellPadding.X * 4 - style.ScrollbarSize);
+        float gutter = MathF.Ceiling(font * .45f);
+        float usable = MathF.Max(1, available - style.CellPadding.X * 6 - style.ScrollbarSize - gutter);
+        float minLabel = MathF.Min(3 * font, usable * .3f);
+        float minBody = MathF.Min(8 * font, usable * .5f);
+        float defaultLabelWidth = MathF.Min(8 * font, available * .22f);
+        var setting = _labelWidthPreview ?? _settings.STrainLabelWidthRatio;
+        float preferred = setting is > 0 and < 1 ? setting.Value * usable : defaultLabelWidth;
+        float labelWidth = Math.Clamp(preferred, minLabel, usable - minBody);
+        float bodyWidth = MathF.Max(1, usable - labelWidth);
         float headerHeight = ImGui.GetFrameHeight() + style.CellPadding.Y * 2;
         float fullHeight = headerHeight + choices.Sum(t => MathF.Max(ImGui.GetFrameHeight(),
             ImGui.CalcTextSize(t.Text, false, bodyWidth).Y) + style.CellPadding.Y * 2);
         float maxHeight = ImGui.GetWindowViewport().WorkSize.Y * (_editingTemplate ? .40f : .56f);
         float height = MathF.Min(fullHeight, MathF.Min(21 * font, maxHeight));
-        if (ImGui.BeginTable("##TemplateList", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
+        if (ImGui.BeginTable("##TemplateList", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.NoSavedSettings,
             new Vector2(0, height)))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("自定义标签", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+            ImGui.TableSetupColumn("##TemplateDivider", ImGuiTableColumnFlags.WidthFixed, gutter);
             ImGui.TableSetupColumn("宏正文", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableHeadersRow();
+            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TableHeader("自定义标签");
+            ImGui.TableSetColumnIndex(1);
+            DrawTemplateDivider(gutter, usable, labelWidth, minLabel, minBody);
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TableHeader("宏正文");
             _templateDrag.Begin("s-templates", choices.Select(t => t.Id).ToArray());
             foreach (var choice in choices)
             {
@@ -106,7 +122,7 @@ public sealed partial class HuntPointMacroUI
                 ImGui.TableSetColumnIndex(0);
                 ImGui.PushID(choice.Id);
                 DrawTemplateLabel(choice.Id);
-                ImGui.TableSetColumnIndex(1);
+                ImGui.TableSetColumnIndex(2);
                 var start = ImGui.GetCursorPos();
                 float width = MathF.Max(1, ImGui.GetContentRegionAvail().X);
                 float bodyHeight = MathF.Max(ImGui.GetFrameHeight(), ImGui.CalcTextSize(choice.Text, false, width).Y);
@@ -125,7 +141,7 @@ public sealed partial class HuntPointMacroUI
                 Remember("template-body:" + choice.Id);
                 ImGui.PopID();
             }
-            if (_templateDrag.FinishDrop(font / 16f, dragColumn: 1) is { } drop)
+            if (_templateDrag.FinishDrop(font / 16f, dragColumn: 2) is { } drop)
                 _templateStatus = _library.TryMoveSTrainTemplate(drop.Source, drop.Target, drop.After, _save) ? "" : "顺序未更改。";
             ImGui.EndTable();
             Remember("template-list");
@@ -136,6 +152,51 @@ public sealed partial class HuntPointMacroUI
         else DrawTemplatePreview(template);
 
         if (_templateStatus.Length > 0) ImGui.TextWrapped(_templateStatus);
+    }
+
+    private void DrawTemplateDivider(float gutter, float usable, float labelWidth, float minLabel, float minBody)
+    {
+        var table = ImGuiP.GetCurrentTable();
+        var clip = table.InnerClipRect;
+        float x = ImGui.GetCursorScreenPos().X + gutter * .5f;
+        var top = new Vector2(x, clip.Min.Y);
+        var bottom = new Vector2(x, clip.Max.Y);
+        float radius = MathF.Max(2, gutter * .5f);
+        ItemBounds["template-divider"] = (top - new Vector2(radius, 0), bottom + new Vector2(radius, 0));
+
+        // Cover the frozen header and scrolling body without adding a full-height item to either row.
+        ImGui.PushClipRect(clip.Min, clip.Max, false);
+        var id = ImGui.GetID("##TemplateColumnResize");
+        var bounds = new ImRect(top - new Vector2(1, 0), bottom + new Vector2(1, 0));
+        float left = labelWidth, right = usable - labelWidth;
+        bool held = ImGuiP.SplitterBehavior(bounds, id, ImGuiAxis.X, ref left, ref right, minLabel, minBody, radius - 1);
+        bool hovered = ImGui.IsItemHovered();
+        ImGui.GetWindowDrawList().AddLine(top, bottom, held || hovered ? TrainTheme.DragColor(.9f) : ImGui.GetColorU32(ImGuiCol.Separator));
+        if (hovered || held) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeEw);
+        if (hovered && !held) ImGui.SetTooltip("左右拖动调整列宽");
+        if (held && ImGui.IsKeyPressed(ImGuiKey.Escape))
+        {
+            ImGuiP.ClearActiveID();
+            _labelWidthPreview = null;
+        }
+        else if (held && MathF.Abs(left - labelWidth) > .1f)
+            _labelWidthPreview = left / usable;
+        else if (!held && _labelWidthPreview is { } finalRatio)
+        {
+            _labelWidthPreview = null;
+            if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
+            {
+                var previous = _settings.STrainLabelWidthRatio;
+                _settings.STrainLabelWidthRatio = finalRatio;
+                try { _save(); }
+                catch (Exception ex)
+                {
+                    _settings.STrainLabelWidthRatio = previous;
+                    _templateStatus = "列宽保存失败：" + ex.Message;
+                }
+            }
+        }
+        ImGui.PopClipRect();
     }
 
     private void DrawTemplateLabel(string id)

@@ -21,6 +21,7 @@ public sealed class HuntPointMacroSettings
     // Older settings have no order. An explicitly saved empty list means the player removed every template.
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace, NullValueHandling = NullValueHandling.Ignore)]
     internal List<string>? STrainTemplateOrder { get; set; }
+    public float? STrainLabelWidthRatio { get; set; }
     public int DefaultsVersion { get; set; }
 
     public bool UpgradeLegacyDefaults()

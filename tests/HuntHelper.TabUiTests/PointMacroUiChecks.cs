@@ -14,9 +14,9 @@ internal static class PointMacroUiChecks
     private static readonly List<string> Copied = new();
     private static HuntTrainMob? SelectedS;
     private static float _width = 700;
-    private static void Reset(Action? save = null)
+    private static void Reset(Action? save = null, HuntPointMacroSettings? settings = null)
     {
-        Settings = new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); SelectedS = null; _width = 700;
+        Settings = settings ?? new(); _saves = 0; _cancels = 0; _busy = false; Sent.Clear(); Copied.Clear(); SelectedS = null; _width = 700;
         ImGui.GetIO().DisplaySize = new(900, 760); ImGui.GetIO().AddMousePosEvent(-100, -100);
         ImGui.GetIO().AddMouseButtonEvent(0,false);
         Editor = new(Settings, save ?? (() => _saves++), () => _busy, () => "", () => _cancels++,
@@ -36,6 +36,7 @@ internal static class PointMacroUiChecks
         TestTriggerThanks();
         TestSTrainTemplateEdits();
         TestTemplateColumns();
+        TestTemplateColumnResize();
         TestSTrainTemplateOrder();
         TestSTrainSaveRetry();
         Reset();
@@ -200,6 +201,76 @@ internal static class PointMacroUiChecks
         Click("template-copy");
         Check(Copied.Single() == body && Sent.Count == 0);
         Console.WriteLine("PASS Narrow two-column template rows wrap every macro line including game glyphs, ## and percent signs; Enter and blur save the separate row label");
+    }
+
+    private static void TestTemplateColumnResize()
+    {
+        var saved = new List<string>();
+        void Save() => saved.Add(Newtonsoft.Json.JsonConvert.SerializeObject(Settings));
+        Reset(Save);
+        var library = new HuntMacroLibrary(Settings);
+        var ids = library.STrainTemplates.Select(t => t.Id).ToArray();
+        var macro = "/sh " + string.Concat(Enumerable.Repeat("等待触发倒计时，请携带小异亚。", 22)) + "<flag> ";
+        library.SaveSTrainTemplate(ids[0], "触发时间", macro);
+        library.TryPersistSTrainTemplateLabel(ids[0], "晚车", () => {});
+        Click("templates-button"); Frame(); Frame();
+        Click("template-choice:" + ids[1]);
+
+        (float Label, float Body, float Height) Geometry()
+        {
+            var label = Editor.ItemBounds["template-label:" + ids[0]];
+            var body = Editor.ItemBounds["template-body:" + ids[0]];
+            var choice = Editor.ItemBounds["template-choice:" + ids[0]];
+            return (label.Max.X - label.Min.X, choice.Max.X - choice.Min.X, body.Max.Y - body.Min.Y);
+        }
+
+        Vector2 Divider(bool header)
+        {
+            var hit = Editor.ItemBounds["template-divider"];
+            var label = Editor.ItemBounds["template-label:" + ids[0]];
+            return new((hit.Min.X + hit.Max.X) / 2,
+                header ? hit.Min.Y + 5 : (label.Min.Y + label.Max.Y) / 2);
+        }
+
+        void Drag(bool header, float delta)
+        {
+            var start = Divider(header);
+            Point(start); Mouse(true);
+            for (int i = 0; i < 32; i++) Frame();
+            Point(start + new Vector2(delta / 2, 0)); Point(start + new Vector2(delta, 0)); Frame(); Frame();
+        }
+
+        var initial = Geometry();
+        Drag(true, 135);
+        var wider = Geometry();
+        Check(wider.Label > initial.Label + 45 && wider.Body < initial.Body - 45 &&
+            wider.Height > initial.Height && saved.Count == 0);
+        Mouse(false); Frame(); Frame();
+        Check(saved.Count == 1 && MathF.Abs(Geometry().Label - wider.Label) < 2);
+        Drag(false, -50);
+        var narrower = Geometry();
+        Check(narrower.Label < wider.Label - 25 && narrower.Body > wider.Body + 25 && saved.Count == 1);
+        Mouse(false); Frame(); Frame();
+        Check(saved.Count == 2 && library.STrainTemplates.Select(t => t.Id).SequenceEqual(ids) &&
+            library.GetSTrainTemplateLabel(ids[0]) == "晚车" && library.GetSTrainTemplate(ids[0]).Text == macro &&
+            Sent.Count == 0 && Copied.Count == 0);
+        Click("template-copy");
+        Check(Copied.Single() == library.GetSTrainTemplate(ids[1]).Text);
+
+        Reset(Save, Newtonsoft.Json.JsonConvert.DeserializeObject<HuntPointMacroSettings>(saved[^1]));
+        Click("templates-button"); Frame(); Frame();
+        Check(MathF.Abs(Geometry().Label - narrower.Label) < 2 && saved.Count == 2);
+        Drag(true, -45);
+        Key(ImGuiKey.Escape); Mouse(false); Frame();
+        Check(MathF.Abs(Geometry().Label - narrower.Label) < 2 && saved.Count == 2);
+        ImGui.GetIO().DisplaySize = new(280, 760); Frame(); Frame(); Frame();
+        var table = Editor.ItemBounds["template-list"];
+        Drag(false, 1000);
+        var limited = Geometry();
+        Check(limited.Label > 10 && limited.Body >= ImGui.GetFontSize() * 4 &&
+            limited.Label + limited.Body <= table.Max.X - table.Min.X + 2 && saved.Count == 2);
+        Mouse(false); Frame(); Frame();
+        Console.WriteLine("PASS Dragging the template divider in its header or a row reflows complete macro text, preserves row labels and order, saves once per release and restores the width on a fresh editor");
     }
 
     private static void TestSTrainTemplateOrder()
