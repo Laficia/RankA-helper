@@ -9,6 +9,9 @@
   <ItemGroup>
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormModel.cs" Link="Production\NativeFormModel.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Templates.cs" Link="Production\HuntPointMacroUI.Templates.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Thanks.cs" Link="Production\HuntPointMacroUI.Thanks.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntTriggerThanks.cs" Link="Production\HuntTriggerThanks.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntPointChatDelivery.cs" Link="Production\HuntPointChatDelivery.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Native.cs" Link="Production\HuntPointMacroUI.Native.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath></Reference>
     <Compile Include="..\..\HuntHelper\Gui\MacroCollectionDrag.cs" Link="Production\MacroCollectionDrag.cs" />

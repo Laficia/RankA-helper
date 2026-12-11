@@ -28,6 +28,7 @@
     <Compile Include="..\..\HuntHelper\Managers\TextCoordinateChat.cs" Link="Production\TextCoordinateChat.cs" />
     <Compile Include="..\..\HuntHelper\Managers\EorzeaChatClock.cs" Link="Production\EorzeaChatClock.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntTriggerThanks.cs" Link="Production\HuntTriggerThanks.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\SonarKillMessage.cs" Link="Production\SonarKillMessage.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntImportOrder.cs" Link="Production\HuntImportOrder.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />

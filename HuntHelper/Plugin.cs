@@ -176,6 +176,16 @@ namespace HuntHelper
                     ? $"使用当前选中怪物：{mob.WorldName} · {mob.Name}（{(rank == "S" ? "HHS" : "HHT")}）"
                     : $"来源 {(rank == "S" ? "HHS" : "HHT")} 暂无选中怪物；可发送不含怪物变量的文字宏",
                 selectedSMob: () => SRankUI?.SelectedMacroMob, currentWorld: () => playerState.CurrentWorld.RowId);
+            PointMacroUI.ThanksWorlds = () =>
+            {
+                var worlds = MapHelpers.GetImportableWorlds(playerState.CurrentWorld.RowId, out var chineseRegion);
+                return HuntFinderWorldCatalog.ForTriggerThanks(worlds, chineseRegion);
+            };
+            PointMacroUI.SendThanks = line =>
+            {
+                PointMacros.SendTemplate(line, null, "S");
+                return PointMacros.Status;
+            };
             HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.ToggleWindow, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
                 relayStatus: () => SonarRecorder.AStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));

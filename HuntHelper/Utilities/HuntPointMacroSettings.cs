@@ -6,6 +6,8 @@ namespace HuntHelper.Utilities;
 public sealed class HuntPointMacroSettings
 {
     public const string DefaultTemplate = "/sh 下一站【<服务器>】<名字><flag>";
+    public const string DefaultTriggerThanksTemplate = "/sh 感谢本S的触发【<ID>@<服务器>】";
+    public string TriggerThanksTemplate { get; set; } = DefaultTriggerThanksTemplate;
     public string A { get; set; } = DefaultTemplate;
     public string S { get; set; } = DefaultTemplate;
     public string AName { get; set; } = "A 报点";

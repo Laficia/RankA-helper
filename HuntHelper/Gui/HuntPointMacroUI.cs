@@ -43,7 +43,7 @@ public sealed partial class HuntPointMacroUI
         Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null,
         Func<HuntTrainMob?>? selectedSMob = null, Func<uint>? currentWorld = null)
     {
-        _library = new(settings); _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
+        _library = new(settings); _settings = settings; _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
         _send = send; _target = target; _copy = copy ?? WriteClipboard; _selectedSMob = selectedSMob;
         _currentWorld = currentWorld;
         if (_library.Repair()) _save();
@@ -67,6 +67,11 @@ public sealed partial class HuntPointMacroUI
     public void Draw()
     {
         DrawMacroWindow();
+        if (_thanksWindow.IsOpen)
+        {
+            if (_open && _openedFromRank == "S") _thanksWindow.Draw(DrawThanksContents);
+            else _thanksWindow.Toggle();
+        }
         if (_etWindow.IsOpen) _etWindow.Draw(DrawEtContents);
         if (_templateWindow.IsOpen) _templateWindow.Draw(DrawTemplateContents);
     }
@@ -99,11 +104,18 @@ public sealed partial class HuntPointMacroUI
             if (HeaderButton("S 车模板")) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (ImGui.IsItemHovered()) ShowTemplateTooltip(_library.GetSTrainTemplate(_template.Id));
+            (Vector2 Min, Vector2 Max)? thanksBounds = null;
+            if (_openedFromRank == "S")
+            {
+                if (HeaderButton("感谢触发")) ToggleThanks();
+                thanksBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            }
             if (_busy() && HeaderButton("取消发送")) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
             ItemBounds["et-button"] = etButtonBounds;
             ItemBounds["templates-button"] = templateButtonBounds;
+            if (thanksBounds is { } thanksButton) ItemBounds["thanks-button"] = thanksButton;
 
             bool HeaderButton(string label)
             {

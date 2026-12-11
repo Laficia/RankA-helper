@@ -9,6 +9,9 @@ internal static class MacroQueueChecks
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("Actual S macro manager submits shout input and the foreign record flag through the native boundary", Shout),
+        ("Trigger thanks uses the public 28-world roster in bird, moogle, dog, cat order", ThanksCatalog),
+        ("Trigger thanks sends its preview to game chat without a record or flag", ThanksSubmission),
+        ("Trigger thanks rejects invalid sender data or non-chat templates before submission", ThanksValidation),
         ("A coordinate submission uses its independent saved template", ARank),
         ("Queued lines retain their record and template snapshots with paced submission", Snapshots),
         ("rift eligibility is checked before queueing and again after a macro wait", RiftEligibility),
@@ -219,6 +222,58 @@ internal static class MacroQueueChecks
         var sent = f.Host.Submitted.Single();
         Check(sent.Text == "/sh 下一站【水晶塔】测试S怪<flag>" && sent.Flag is { TerritoryId: 134, MapId: 30, X: 18, Z: 12 });
         Check(f.Host.Flag == null && !f.Sender.Busy && !f.Sender.Status.Contains("本地回显"));
+    }
+
+    private static void ThanksCatalog()
+    {
+        var file = Path.Combine(AppContext.BaseDirectory, "CnWorldCatalog.json");
+        var sheet = System.Text.Json.JsonSerializer.Deserialize<List<HuntWorldCatalogEntry>>(File.ReadAllText(file))!;
+        var worlds = HuntWorldCatalog.Select(sheet, 1183, true);
+        var catalog = HuntFinderWorldCatalog.ForTriggerThanks(worlds, true);
+        Check(catalog.DataCenters.SequenceEqual(["陆行鸟", "莫古力", "豆豆柴", "猫小胖"]));
+        Check(catalog.DataCenters.Select(dc => catalog.VisibleWorlds(dc).Count).SequenceEqual([8, 8, 5, 7]));
+        Check(catalog.Worlds.Count == 28 && catalog.Worlds.All(w => ReferenceEquals(worlds.Single(s => s.WorldID == w.WorldID), w)));
+        Check(HuntFinderWorldCatalog.ForTriggerThanks(worlds, false).Worlds.Count == 0);
+        Check(HuntFinderWorldCatalog.ForNarrowRift(worlds, true).DataCenters.SequenceEqual(["陆行鸟", "莫古力", "猫小胖", "豆豆柴"]));
+    }
+
+    private static void ThanksSubmission()
+    {
+        var catalog = HuntFinderWorldCatalog.ForTriggerThanks([new(101, "银泪湖", "", 0), new(202, "水晶塔", "", 0)], true);
+        foreach (var sample in new[]
+                 {
+                     (Template: new HuntPointMacroSettings().TriggerThanksTemplate, Id: " 测试·触发者 ", World: 101u, Expected: "/sh 感谢本S的触发【测试·触发者@银泪湖】"),
+                     (Template: HuntTriggerThanks.DefaultTemplate, Id: "O'Neil Mei-Lin", World: 202u, Expected: "/sh 感谢本S的触发【O'Neil Mei-Lin@水晶塔】"),
+                     (Template: "/y 谢谢 <id>（<服务器>）", Id: "青空", World: 202u, Expected: "/y 谢谢 青空（水晶塔）")
+                 })
+        {
+            Check(HuntTriggerThanks.TryRender(sample.Template, sample.Id, catalog, sample.World, out var command, out _));
+            Check(command == sample.Expected);
+            using var f = new Fixture();
+            f.Sender.SendTemplate(command, null, "S");
+            f.Framework.Tick();
+            var submitted = f.Host.Submitted.Single();
+            Check(submitted.Text == command && submitted.Flag == null && !f.Sender.Busy);
+        }
+    }
+
+    private static void ThanksValidation()
+    {
+        var catalog = HuntFinderWorldCatalog.ForTriggerThanks([new(101, "银泪湖", "", 0)], true);
+        foreach (var name in new[] { "", "   ", "A\r\n/sh extra", "A@银泪湖", "<wait.2>", "A\u2028B", "\u0002x", new string('狩', 200) })
+            Check(!HuntTriggerThanks.TryRender(HuntTriggerThanks.DefaultTemplate, name, catalog, 101, out var command, out var error)
+                && command.Length == 0 && error.Length > 0);
+        Check(!HuntTriggerThanks.TryRender(HuntTriggerThanks.DefaultTemplate, "Name", catalog, 999, out _, out _));
+        foreach (var bad in new[] { "/sh <服务器>", "/sh <ID>", "/target <ID>@<服务器>", "/sh <ID>@<服务器>\n/echo extra",
+                     "/sh <ID>@<服务器><wait.1>", "/p <ID>@<服务器><flag>" })
+            Check(!HuntTriggerThanks.TryValidateTemplate(bad, out _));
+        const string custom = "/sh 谢谢 <ID>@<服务器>";
+        Check(HuntTriggerThanks.TryValidateTemplate(custom, out _));
+        var settings = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntPointMacroSettings>("{}")!;
+        Check(settings.TriggerThanksTemplate == HuntTriggerThanks.DefaultTemplate);
+        settings.TriggerThanksTemplate = custom;
+        var copy = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntPointMacroSettings>(Newtonsoft.Json.JsonConvert.SerializeObject(settings));
+        Check(copy?.TriggerThanksTemplate == custom);
     }
     private static void ARank()
     {

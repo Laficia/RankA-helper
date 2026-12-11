@@ -46,6 +46,7 @@ public sealed partial class HuntPointMacroUI
         var shownTemplate = _library.GetSTrainTemplate(_template.Id);
         var templateTip = shownTemplate.TryRenderNativeText(sRecord, currentWorld, out var tip) ? tip : shownTemplate.Text;
         var toolbar = new List<NativeFormChoice> { new("legacy", "原版窗口"), new("et", "ET 换算", _etWindow.IsOpen), new("templates", "S 车模板", _templateWindow.IsOpen, Tooltip: templateTip) };
+        if (_openedFromRank == "S") toolbar.Add(new("thanks", "感谢触发", _thanksWindow.IsOpen));
         if (busy) toolbar.Insert(0, new("cancel", "取消发送"));
         return new(true, toolbar, rows, string.Join(" · ", new[] { _status, _sendStatus() }.Where(s => s.Length > 0)));
     }
@@ -65,6 +66,7 @@ public sealed partial class HuntPointMacroUI
             case "legacy": OpenLegacyUi?.Invoke(); break;
             case "et": ToggleEtWindow(); break;
             case "templates": ToggleTemplates(); break;
+            case "thanks": ToggleThanks(); break;
             case "copy-text":
                 if (_library.Find(_selected) is { CopyOnly: true } textPage)
                     _status = CopyPageText(textPage, _drafts.TryGetValue(_selected, out var textDraft) ? textDraft.Text : textPage.Text);

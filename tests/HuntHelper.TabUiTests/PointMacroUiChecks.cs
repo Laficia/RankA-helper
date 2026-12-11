@@ -33,6 +33,7 @@ internal static class PointMacroUiChecks
             && bounds["game-commands"].Max.Y <= bounds["save"].Min.Y);
         Console.WriteLine("PASS Compact macro help is displayed below the editor and above Save on first open");
         TestSTrainTemplates();
+        TestTriggerThanks();
         TestSTrainTemplateEdits();
         TestSTrainSaveRetry();
         Reset();
@@ -194,6 +195,56 @@ internal static class PointMacroUiChecks
         Check(attempts == 4 && diskCopies.Last() == original.Text && library.GetSTrainTemplate("next-world") == original &&
               library.GetSTrainTemplate("route").Text == "另一个模板" && Copied.Count == 0 && Sent.Count == 0);
         Console.WriteLine("PASS A failed template save or reset rolls back just its override and retries the same editable draft");
+    }
+
+    private static void TestTriggerThanks()
+    {
+        Reset();
+        var catalog = HuntFinderWorldCatalog.ForTriggerThanks(WorldPickerChecks.Worlds.Worlds, true);
+        var delivered = new List<string>();
+        Editor.ThanksWorlds = () => catalog;
+        Editor.SendThanks = text => { delivered.Add(text); return "已发送"; };
+        Check(!Editor.ItemBounds.ContainsKey("thanks-button"));
+        Editor.Open("S");
+        Frame(); Frame(); Click("thanks-button"); Frame(); Frame();
+        Check(ImGuiP.FindWindowByName("###HHSTriggerThanks").Active);
+        Click("thanks-send");
+        Check(delivered.Count == 0);
+        SetText("thanks-name", "远行旅人");
+        Click("thanks-world");
+        var visibleChoices = catalog.DataCenters.Select(group => catalog.VisibleWorlds(group)[0])
+            .Select(row => Editor.ItemBounds["thanks-world:" + row.WorldID].Min.Y).ToArray();
+        Check(visibleChoices.Length == 4 && visibleChoices.SequenceEqual(visibleChoices.OrderBy(y => y)) &&
+              Editor.ItemBounds.Keys.Count(k => k.StartsWith("thanks-world:")) == 28);
+        uint world = catalog.VisibleWorlds("陆行鸟")[0].WorldID;
+        Click("thanks-world:" + world);
+        Check(delivered.Count == 0);
+        _busy = true; Frame();
+        Click("thanks-send");
+        Check(delivered.Count == 0);
+        _busy = false; Frame();
+        Click("thanks-send");
+        Check(delivered.SequenceEqual(new[] { $"/sh 感谢本S的触发【远行旅人@{catalog.Find(world)!.WorldName}】" }));
+        Click("thanks-edit"); Frame(); Frame();
+        SetText("thanks-template", "/p 谢谢<ID>@<服务器>");
+        Click("thanks-save"); Frame();
+        Check(_saves == 1 && Settings.TriggerThanksTemplate == "/p 谢谢<ID>@<服务器>" && delivered.Count == 1);
+        Click("thanks-send");
+        Check(delivered.Count == 2 && delivered[1] == $"/p 谢谢远行旅人@{catalog.Find(world)!.WorldName}");
+        Click("thanks-button");
+        Frame();
+        Check(!ImGuiP.FindWindowByName("###HHSTriggerThanks").Active && _saves == 1);
+        Editor.NativePresentation = true;
+        Check(Editor.NativeSnapshot().Toolbar.Any(button => button.Id == "thanks"));
+        Editor.NativeDispatch(new("thanks"));
+        Frame(); Frame();
+        Check(Editor.NativeSnapshot().Toolbar.Single(button => button.Id == "thanks").Selected);
+        SetText("thanks-name", "未发送");
+        Editor.Open("A");
+        Frame();
+        Check(!ImGuiP.FindWindowByName("###HHSTriggerThanks").Active &&
+              Editor.NativeSnapshot().Toolbar.All(button => button.Id != "thanks") && delivered.Count == 2);
+        Console.WriteLine("PASS S thanks toolbar and shared native form require a name, a world and explicit send; busy, close and rank changes send nothing");
     }
 
     private static void Check(bool ok){if(!ok)throw new Exception("Native macro UI assertion failed; saves="+_saves+" sent="+Sent.Count);}

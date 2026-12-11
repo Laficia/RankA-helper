@@ -9,6 +9,7 @@ namespace HuntHelper.Utilities;
 internal sealed class HuntFinderWorldCatalog
 {
     private static readonly string[] OriginalChineseDataCenters = ["陆行鸟", "莫古力", "猫小胖", "豆豆柴"];
+    private static readonly string[] TriggerThanksDataCenters = ["陆行鸟", "莫古力", "豆豆柴", "猫小胖"];
     internal static readonly HuntFinderWorldCatalog Empty = new([], false);
 
     private readonly Dictionary<string, HuntTrainWorld[]> _groups;
@@ -21,16 +22,22 @@ internal sealed class HuntFinderWorldCatalog
     // The four public CN World Visit rosters omit 亚马乌罗提, which Bear does not track.
     // Match those published names to the current client rows so records keep the actual world ID.
     internal static HuntFinderWorldCatalog ForNarrowRift(IReadOnlyList<HuntTrainWorld> worlds, bool chineseRegion) =>
+        PublicChineseWorlds(worlds, chineseRegion, OriginalChineseDataCenters);
+
+    internal static HuntFinderWorldCatalog ForTriggerThanks(IReadOnlyList<HuntTrainWorld> worlds, bool chineseRegion) =>
+        PublicChineseWorlds(worlds, chineseRegion, TriggerThanksDataCenters);
+
+    private static HuntFinderWorldCatalog PublicChineseWorlds(IReadOnlyList<HuntTrainWorld> worlds, bool chineseRegion, string[] groupOrder) =>
         chineseRegion
-            ? new(worlds.Where(w => w.WorldName != "亚马乌罗提" && OriginalChineseGroup(w.WorldName).Length != 0).ToArray(), true)
+            ? new(worlds.Where(w => w.WorldName != "亚马乌罗提" && OriginalChineseGroup(w.WorldName).Length != 0).ToArray(), true, groupOrder)
             : Empty;
 
-    internal HuntFinderWorldCatalog(IReadOnlyList<HuntTrainWorld> worlds, bool chineseRegion)
+    internal HuntFinderWorldCatalog(IReadOnlyList<HuntTrainWorld> worlds, bool chineseRegion, string[]? groupOrder = null)
     {
         _chineseRegion = chineseRegion;
         _byId = worlds.ToDictionary(w => w.WorldID);
         _groups = worlds.GroupBy(GroupName).ToDictionary(g => g.Key, g => g.ToArray());
-        DataCenters = chineseRegion ? OriginalChineseDataCenters : _groups.Keys.ToArray();
+        DataCenters = chineseRegion ? groupOrder ?? OriginalChineseDataCenters : _groups.Keys.ToArray();
         Worlds = chineseRegion
             ? DataCenters.SelectMany(WorldsInGroup).Concat(WorldsInGroup(string.Empty)).ToArray()
             : worlds;
