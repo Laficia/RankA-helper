@@ -5,7 +5,7 @@
     <Authors>https://github.com/img02</Authors>
     <Company></Company>
     <Version>1.0.0.66</Version>
-    <Description>国服狩猎地图、独立 A/S 怪记录、Sonar 聊天录制、区服版本分类、路线巡点和死亡监测</Description>
+    <Description>跨服自动找A怪，S车一键报点</Description>
     <Copyright></Copyright>
     <PackageProjectUrl>https://github.com/Laficia/HuntHelperCN</PackageProjectUrl>
   </PropertyGroup>
