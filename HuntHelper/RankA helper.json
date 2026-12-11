@@ -1,8 +1,8 @@
 {
   "Author": "img02 / Laficia",
   "Name": "RankA helper",
-  "Punchline": "魔改自HUNT HELPER 你开28服A车。",
-  "Changelog": "S 车新增「感谢触发」，可选择角色和服务器喊话。S 车模板支持拖动排序和删除，下一站喊话改用 S 预设。",
+  "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
+  "Changelog": "更新卫月插件列表中的标语和简介。",
   "Description": "跨服自动找A怪，S车一键报点",
   "Tags": [
     "hunt",
