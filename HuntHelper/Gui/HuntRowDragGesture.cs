@@ -33,9 +33,9 @@ internal sealed class HuntRowDragGesture<T> where T : class
         _bounds.Clear();
     }
 
-    public bool Selectable(T row, string label, bool selected, float? rowTop = null, float rowHeight = 0)
+    public bool Selectable(T row, string label, bool selected, float? rowTop = null, float rowHeight = 0, Vector2 size = default)
     {
-        var clicked = ImGui.Selectable(label, selected || (ReferenceEquals(_pressed, row) && Dragging));
+        var clicked = ImGui.Selectable(label, selected || (ReferenceEquals(_pressed, row) && Dragging), ImGuiSelectableFlags.None, size);
         if (!_cancelled && ImGui.IsItemClicked(ImGuiMouseButton.Left))
         { _pressed = row; _pressedAt = ImGui.GetTime(); _moved = false; }
         if (ImGui.IsItemVisible())
@@ -57,11 +57,11 @@ internal sealed class HuntRowDragGesture<T> where T : class
         return order.SequenceEqual(_rows) ? null : order;
     }
 
-    public (T Source, T Target, bool After)? FinishDrop(float scale, System.Func<T, T, bool>? canDropOn = null)
+    public (T Source, T Target, bool After)? FinishDrop(float scale, System.Func<T, T, bool>? canDropOn = null, int dragColumn = 0)
     {
         // Hit testing and draw commands must use the name column's clip rectangle,
         // rather than the last action/death column rendered by the caller.
-        ImGui.TableSetColumnIndex(0);
+        ImGui.TableSetColumnIndex(dragColumn);
         (T Source, T Target, bool After)? result = null;
         if (Dragging && _pressed is { } source && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
         {

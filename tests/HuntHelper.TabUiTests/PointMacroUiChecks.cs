@@ -35,6 +35,7 @@ internal static class PointMacroUiChecks
         TestSTrainTemplates();
         TestTriggerThanks();
         TestSTrainTemplateEdits();
+        TestTemplateColumns();
         TestSTrainTemplateOrder();
         TestSTrainSaveRetry();
         Reset();
@@ -165,6 +166,42 @@ internal static class PointMacroUiChecks
         Console.WriteLine("PASS Editing preserves separate unsaved template drafts, game symbols and stable IDs, saves new page snapshots and resets only one template");
     }
 
+    private static void TestTemplateColumns()
+    {
+        Reset();
+        var library = new HuntMacroLibrary(Settings);
+        const string id = "time-et";
+        const string body = "/sh 集合##等待 100% <t> <pos>\n/y 请在地图旗标附近等待触发者就位，请带队者核对本次开怪时间。请在地图旗标附近等待触发者就位，请带队者核对本次开怪时间。\n/echo 完整末行";
+        library.SaveSTrainTemplate(id, "开怪时间", body);
+        Click("templates-button"); Frame(); Frame();
+        float CheckLayout()
+        {
+            var label = Editor.ItemBounds["template-label:" + id];
+            var text = Editor.ItemBounds["template-body:" + id];
+            var choice = Editor.ItemBounds["template-choice:" + id];
+            var next = Editor.ItemBounds["template-choice:time-lt"];
+            var table = Editor.ItemBounds["template-list"];
+            float height = text.Max.Y - text.Min.Y;
+            float minHeight = ImGui.CalcTextSize(body, false, choice.Max.X - choice.Min.X + 1).Y;
+            Check(label.Max.X <= text.Min.X && text.Max.X <= table.Max.X && text.Min.Y >= choice.Min.Y - 1 &&
+                height >= minHeight - 1 && height >= 3 * ImGui.GetTextLineHeight() - 1 && text.Max.Y <= next.Min.Y + 1);
+            return height;
+        }
+        float wide = CheckLayout();
+        ImGui.GetIO().DisplaySize = new(340, 760); Frame(); Frame(); Frame();
+        Check(CheckLayout() > wide);
+        SetText("template-label:" + id, "晚车");
+        Check(_saves == 0 && library.GetSTrainTemplateLabel(id) == "");
+        Key(ImGuiKey.Enter);
+        Check(_saves == 1 && library.GetSTrainTemplateLabel(id) == "晚车" && library.GetSTrainTemplate(id).Text == body);
+        SetText("template-label:" + id, "晚车二队");
+        Click("template-choice:" + id);
+        Check(_saves == 2 && library.GetSTrainTemplateLabel(id) == "晚车二队" && library.GetSTrainTemplate(id).Name == "开怪时间");
+        Click("template-copy");
+        Check(Copied.Single() == body && Sent.Count == 0);
+        Console.WriteLine("PASS Narrow two-column template rows wrap every macro line including game glyphs, ## and percent signs; Enter and blur save the separate row label");
+    }
+
     private static void TestSTrainTemplateOrder()
     {
         Reset();
@@ -175,17 +212,20 @@ internal static class PointMacroUiChecks
         Click("templates-button"); Frame(); Frame();
         Check(library.STrainTemplates.Count == 7 && !Editor.ItemBounds.ContainsKey("template-choice:next-world")
               && !Editor.ItemBounds.ContainsKey("template-choice:next-local"));
+        SetText("template-label:time-unset", "未定");
+        Key(ImGuiKey.Enter);
         Start("template-choice:time-unset");
         for (int i = 0; i < 32; i++) Frame();
-        var target = Editor.ItemBounds["template-choice:route"];
+        var target = Editor.ItemBounds["template-choice:time-et"];
         Point(new Vector2((target.Min.X + target.Max.X) / 2, target.Max.Y - 2)); Mouse(false); Frame();
-        Check(library.STrainTemplates.Last().Id == "time-unset" && _saves == 1 && Sent.Count == 0);
+        Check(library.STrainTemplates[1].Id == "time-unset" && _saves == 2 && Sent.Count == 0 &&
+              library.GetSTrainTemplateLabel("time-unset") == "未定");
         for (int i = 0; i < 7; i++) Click("template-delete");
-        Check(library.STrainTemplates.Count == 0 && _saves == 8 && !Editor.ItemBounds.ContainsKey("template-add"));
+        Check(library.STrainTemplates.Count == 0 && _saves == 9 && !Editor.ItemBounds.ContainsKey("template-add"));
         Editor.NativePresentation = true;
         Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Tooltip == "暂无 S 车模板");
         Editor.NativeDispatch(new("templates")); Editor.NativeDispatch(new("templates"));
-        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Selected && _saves == 8);
+        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Selected && _saves == 9);
         Editor.NativeDispatch(new("send", prior.Id));
         Check(Sent.Single() == (prior.Text, "S") && Settings.Collection.Contains(prior.Id));
         Console.WriteLine("PASS Seven visible templates support long-press row reordering and deletion down to empty in both views, preserving a historical pinned next-stop page");
@@ -282,7 +322,31 @@ internal static class PointMacroUiChecks
         ImGui.NewFrame(); ImGui.SetNextWindowPos(new(20,20)); ImGui.SetNextWindowSize(new(_width,680));
         Editor.Draw(); ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(_width,680)); ImGui.Render();
     }
-    private static Vector2 Center(string key){var b=Editor.ItemBounds[key];return(b.Min+b.Max)/2;}
+    private static Vector2 Center(string key)
+    {
+        if (key.StartsWith("template-choice:") || key.StartsWith("template-label:"))
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                var list = Editor.ItemBounds["template-list"];
+                var row = Editor.ItemBounds[key];
+                var center = (row.Min + row.Max) / 2;
+                if (center.Y > list.Min.Y + ImGui.GetFrameHeightWithSpacing() && center.Y < list.Max.Y - 2)
+                    return center;
+                Point((list.Min + list.Max) / 2);
+                ImGui.GetIO().AddMouseWheelEvent(0, center.Y < list.Min.Y + ImGui.GetFrameHeightWithSpacing() ? 1 : -1);
+                Frame(); Frame();
+            }
+            throw new Exception("Could not scroll template control into view: " + key);
+        }
+        var bounds = Editor.ItemBounds[key];
+        return (bounds.Min + bounds.Max) / 2;
+    }
+    private static void Key(ImGuiKey key)
+    {
+        ImGui.GetIO().AddKeyEvent(key, true); Frame();
+        ImGui.GetIO().AddKeyEvent(key, false); Frame();
+    }
     private static void Point(Vector2 p){ImGui.GetIO().AddMousePosEvent(p.X,p.Y);Frame();}
     private static void Mouse(bool down){ImGui.GetIO().AddMouseButtonEvent(0,down);Frame();}
     private static void Click(string key){Point(Center(key));Mouse(true);Mouse(false);Frame();}

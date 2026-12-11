@@ -84,7 +84,21 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
     }
 
     internal bool IsSTrainTemplateCustomized(string id) =>
-        settings.STrainTemplateOverrides.TryGetValue(id, out var edit) && edit is not null;
+        settings.STrainTemplateOverrides.GetValueOrDefault(id) is { Name: not null } or { Text: not null };
+
+    internal string GetSTrainTemplateLabel(string id) =>
+        settings.STrainTemplateOverrides.GetValueOrDefault(id)?.RowLabel ?? string.Empty;
+
+    internal bool TryPersistSTrainTemplateLabel(string id, string label, Action save)
+    {
+        if (!VisibleTemplateIds().Contains(id)) return false;
+        var previous = settings.STrainTemplateOverrides.GetValueOrDefault(id);
+        label = label.Trim();
+        if (label == (previous?.RowLabel ?? string.Empty)) return true;
+        var edit = new HuntSTrainTemplateOverride(previous?.Name, previous?.Text, label);
+        SetSTrainTemplateOverride(id, edit);
+        return PersistTemplateChange(id, previous, save);
+    }
 
     internal bool TryDeleteSTrainTemplate(string id, Action save)
     {
@@ -123,20 +137,32 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
         if (original == null) return false;
         name = string.IsNullOrWhiteSpace(name) ? original.Name : name.Trim();
         // Store only changed fields, so later catalog updates still reach untouched fields.
-        var edit = new HuntSTrainTemplateOverride(name == original.Name ? null : name, text == original.Text ? null : text);
-        if (edit.Name == null && edit.Text == null) return ResetSTrainTemplate(id);
-        if (settings.STrainTemplateOverrides.TryGetValue(id, out var previous) && previous == edit) return false;
+        var edit = new HuntSTrainTemplateOverride(name == original.Name ? null : name,
+            text == original.Text ? null : text, GetSTrainTemplateLabel(id));
+        return SetSTrainTemplateOverride(id, edit);
+    }
+
+    private bool SetSTrainTemplateOverride(string id, HuntSTrainTemplateOverride edit)
+    {
+        if (edit.Name == null && edit.Text == null && string.IsNullOrEmpty(edit.Label))
+            return settings.STrainTemplateOverrides.Remove(id);
+        if (settings.STrainTemplateOverrides.GetValueOrDefault(id) == edit) return false;
         settings.STrainTemplateOverrides[id] = edit;
         return true;
     }
 
-    internal bool ResetSTrainTemplate(string id) => settings.STrainTemplateOverrides.Remove(id);
+    internal bool ResetSTrainTemplate(string id) =>
+        SetSTrainTemplateOverride(id, new(null, null, GetSTrainTemplateLabel(id)));
 
     internal bool TryPersistSTrainTemplate(string id, string name, string text, Action save)
     {
-        var overrides = settings.STrainTemplateOverrides;
-        var hadOverride = overrides.TryGetValue(id, out var previous);
+        var previous = settings.STrainTemplateOverrides.GetValueOrDefault(id);
         if (!SaveSTrainTemplate(id, name, text)) return true;
+        return PersistTemplateChange(id, previous, save);
+    }
+
+    private bool PersistTemplateChange(string id, HuntSTrainTemplateOverride? previous, Action save)
+    {
         try
         {
             save();
@@ -144,8 +170,8 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
         }
         catch (Exception)
         {
-            if (hadOverride) overrides[id] = previous!;
-            else overrides.Remove(id);
+            if (previous != null) settings.STrainTemplateOverrides[id] = previous;
+            else settings.STrainTemplateOverrides.Remove(id);
             return false;
         }
     }

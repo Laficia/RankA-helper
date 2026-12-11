@@ -12,14 +12,16 @@ public sealed partial class HuntPointMacroUI
 {
     private const string ChooseSRecord = "请先在 /hhs 选中一条信息完整的 S 怪记录。";
     private readonly Dictionary<string, (string Name, string Text)> _templateDrafts = new();
+    private readonly Dictionary<string, string> _templateLabelDrafts = new();
     private readonly HuntRowDragGesture<string> _templateDrag = new();
     private bool _editingTemplate;
 
     private void ToggleTemplates()
     {
-        _templateStatus = "";
+        if (_templateLabelDrafts.Count == 0) _templateStatus = "";
         _templateDrag.Cancel();
         _templateWindow.Toggle();
+        if (!_templateWindow.IsOpen) FinishTemplateLabelEdits();
     }
 
     private string? NativeTemplateText(HuntSTrainTemplate template)
@@ -79,32 +81,54 @@ public sealed partial class HuntPointMacroUI
             return;
         }
         _templateId = template.Id;
-        ImGui.TextDisabled("单击选择，长按拖动排序");
-        var rowHeight = ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2;
-        if (ImGui.BeginTable("##TemplateList", 1, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
-            new Vector2(0, choices.Count * rowHeight)))
+        ImGui.TextDisabled("单击正文选择，长按拖动排序");
+        var style = ImGui.GetStyle();
+        float available = ImGui.GetContentRegionAvail().X;
+        float font = ImGui.GetFontSize();
+        float labelWidth = MathF.Min(8 * font, available * .22f);
+        float bodyWidth = MathF.Max(1, available - labelWidth - style.CellPadding.X * 4 - style.ScrollbarSize);
+        float headerHeight = ImGui.GetFrameHeight() + style.CellPadding.Y * 2;
+        float fullHeight = headerHeight + choices.Sum(t => MathF.Max(ImGui.GetFrameHeight(),
+            ImGui.CalcTextSize(t.Text, false, bodyWidth).Y) + style.CellPadding.Y * 2);
+        float maxHeight = ImGui.GetWindowViewport().WorkSize.Y * (_editingTemplate ? .40f : .56f);
+        float height = MathF.Min(fullHeight, MathF.Min(21 * font, maxHeight));
+        if (ImGui.BeginTable("##TemplateList", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
+            new Vector2(0, height)))
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("自定义标签", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+            ImGui.TableSetupColumn("宏正文", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableHeadersRow();
             _templateDrag.Begin("s-templates", choices.Select(t => t.Id).ToArray());
             foreach (var choice in choices)
             {
-                ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
+                ImGui.TableNextRow();
                 ImGui.TableSetColumnIndex(0);
                 ImGui.PushID(choice.Id);
-                if (_templateDrag.Selectable(choice.Id, "##TemplateChoice", choice.Id == _templateId))
+                DrawTemplateLabel(choice.Id);
+                ImGui.TableSetColumnIndex(1);
+                var start = ImGui.GetCursorPos();
+                float width = MathF.Max(1, ImGui.GetContentRegionAvail().X);
+                float bodyHeight = MathF.Max(ImGui.GetFrameHeight(), ImGui.CalcTextSize(choice.Text, false, width).Y);
+                if (_templateDrag.Selectable(choice.Id, "##TemplateChoice", choice.Id == _templateId, size: new(width, bodyHeight)))
                 {
                     _templateId = choice.Id;
                     template = choice;
                     _templateStatus = "";
                 }
-                var labelPos = ImGui.GetItemRectMin() + ImGui.GetStyle().CellPadding;
-                ImGui.GetWindowDrawList().AddText(labelPos, ImGui.GetColorU32(ImGuiCol.Text), choice.Name);
                 Remember("template-choice:" + choice.Id);
                 if (!_templateDrag.Dragging) ShowTemplateTooltip(choice);
+                ImGui.SetCursorPos(start);
+                ImGui.PushTextWrapPos(start.X + width);
+                ImGui.TextUnformatted(choice.Text);
+                ImGui.PopTextWrapPos();
+                Remember("template-body:" + choice.Id);
                 ImGui.PopID();
             }
-            if (_templateDrag.FinishDrop(ImGui.GetFontSize() / 16f) is { } drop)
+            if (_templateDrag.FinishDrop(font / 16f, dragColumn: 1) is { } drop)
                 _templateStatus = _library.TryMoveSTrainTemplate(drop.Source, drop.Target, drop.After, _save) ? "" : "顺序未更改。";
             ImGui.EndTable();
+            Remember("template-list");
         }
         ImGui.Separator();
 
@@ -114,12 +138,35 @@ public sealed partial class HuntPointMacroUI
         if (_templateStatus.Length > 0) ImGui.TextWrapped(_templateStatus);
     }
 
+    private void DrawTemplateLabel(string id)
+    {
+        var saved = _library.GetSTrainTemplateLabel(id);
+        string value = _templateLabelDrafts.GetValueOrDefault(id, saved);
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputTextWithHint("##TemplateLabel", "填写标签", ref value, 160);
+        Remember("template-label:" + id);
+        if (value == saved) _templateLabelDrafts.Remove(id);
+        else _templateLabelDrafts[id] = value;
+        if (ImGui.IsItemDeactivated() && _templateLabelDrafts.ContainsKey(id))
+            SaveTemplateLabel(id, value);
+    }
+
+    private void FinishTemplateLabelEdits()
+    {
+        foreach (var (id, value) in _templateLabelDrafts.ToArray())
+            SaveTemplateLabel(id, value);
+    }
+
+    private void SaveTemplateLabel(string id, string value)
+    {
+        if (_library.TryPersistSTrainTemplateLabel(id, value, _save))
+            _templateLabelDrafts.Remove(id);
+        else _templateStatus = "标签保存失败，请重试。";
+    }
+
     private void DrawTemplatePreview(HuntSTrainTemplate template)
     {
         var preview = NativeTemplateText(template);
-        ImGui.PushTextWrapPos(0);
-        ImGui.TextUnformatted(preview ?? template.Text);
-        ImGui.PopTextWrapPos();
         if (preview == null) MutedWrapped(ChooseSRecord);
         else if (template.CopyOnly) MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
         else if (template.RequiresRecord) MutedWrapped("怪物信息取自 /hhs 当前选中的 S 怪。");
@@ -154,6 +201,7 @@ public sealed partial class HuntPointMacroUI
             if (_library.TryDeleteSTrainTemplate(template.Id, _save))
             {
                 _templateDrafts.Remove(template.Id);
+                _templateLabelDrafts.Remove(template.Id);
                 _templateId = null;
                 _templateStatus = "";
             }

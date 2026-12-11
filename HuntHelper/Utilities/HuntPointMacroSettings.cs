@@ -43,7 +43,11 @@ public sealed class HuntPointMacroSettings
         "/echo 【<服务器>】<等级>怪 <名字><flag><分线>";
 }
 
-internal sealed record HuntSTrainTemplateOverride(string? Name, string? Text);
+internal sealed record HuntSTrainTemplateOverride(string? Name, string? Text, string? Label = null)
+{
+    // Before row labels existed, only the player's edited name was available.
+    internal string RowLabel => Label ?? Name ?? string.Empty;
+}
 
 public sealed class HuntCustomMacro
 {

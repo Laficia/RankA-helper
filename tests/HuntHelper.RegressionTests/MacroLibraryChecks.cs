@@ -23,11 +23,55 @@ internal static class MacroLibraryChecks
         ("Custom S copy text resolves every HHT field, preserves raw native parameters, and rejects injected record fields", NativeCatalogFields),
         ("Deleting and sorting S templates persists across reload, including an intentionally empty catalog", CatalogOrder),
         ("Failed template moves and deletions keep their order and overrides; retired templates keep their existing pinned pages", CatalogOrderRollback),
+        ("Template labels start empty, migrate former custom names, and remain independent of edited macro text", TemplateLabels),
+        ("Row label changes survive sorting and reload, and failed saves preserve the previous label", LabelPersistence),
     ];
     internal static readonly HuntSTrainTemplate LegacyNextWorld = new("next-world", "跨服下一站",
         "/sh 无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！\n" +
         "/y 无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！");
     private static void Check(bool ok) { if (!ok) throw new Exception("Macro collection assertion failed"); }
+
+    private static void TemplateLabels()
+    {
+        var library = new HuntMacroLibrary(new());
+        Check(library.STrainTemplates.All(t => library.GetSTrainTemplateLabel(t.Id) == ""));
+        Check(library.SaveSTrainTemplate("route", "新名字", "正文"));
+        Check(library.GetSTrainTemplateLabel("route") == "");
+
+        var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("""
+            {"STrainTemplateOverrides":{"route":{"Name":"自订车序","Text":"旧正文"}}}
+            """)!;
+        library = new(settings);
+        Check(library.GetSTrainTemplateLabel("route") == "自订车序");
+        Check(library.SaveSTrainTemplate("route", "修改后的名字", "新正文"));
+        Check(library.GetSTrainTemplateLabel("route") == "自订车序");
+        Check(library.TryPersistSTrainTemplateLabel("route", "晚车", () => { }));
+        Check(library.GetSTrainTemplate("route") is { Name: "修改后的名字", Text: "新正文" });
+        Check(library.ResetSTrainTemplate("route") && !library.IsSTrainTemplateCustomized("route"));
+        Check(library.GetSTrainTemplateLabel("route") == "晚车");
+    }
+
+    private static void LabelPersistence()
+    {
+        var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("""
+            {"STrainTemplateOverrides":{"route":{"Name":"旧名字","Text":"正文"}}}
+            """)!;
+        var library = new HuntMacroLibrary(settings);
+        void Fail() => throw new IOException();
+        Check(!library.TryPersistSTrainTemplateLabel("route", "", Fail));
+        Check(library.GetSTrainTemplateLabel("route") == "旧名字");
+        Check(library.TryPersistSTrainTemplateLabel("route", " ", () => { }));
+        Check(library.TryPersistSTrainTemplateLabel("time-unset", "等人", () => { }));
+        Check(library.TryMoveSTrainTemplate("route", "time-unset", false, () => { }));
+        var loaded = new HuntMacroLibrary(JsonConvert.DeserializeObject<HuntPointMacroSettings>(JsonConvert.SerializeObject(settings))!);
+        Check(loaded.STrainTemplates[0].Id == "route" && loaded.GetSTrainTemplateLabel("route") == "");
+        Check(loaded.GetSTrainTemplate("route") is { Name: "旧名字", Text: "正文" });
+        Check(loaded.GetSTrainTemplateLabel("time-unset") == "等人");
+        Check(!loaded.TryPersistSTrainTemplate("time-unset", "改名", "/y 正文", Fail));
+        Check(loaded.GetSTrainTemplateLabel("time-unset") == "等人");
+        Check(loaded.TryDeleteSTrainTemplate("time-unset", () => { }));
+        Check(!loaded.TryPersistSTrainTemplateLabel("time-unset", "已删", () => { }));
+    }
 
     private static void CatalogOrder()
     {
