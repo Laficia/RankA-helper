@@ -43,8 +43,9 @@ public sealed partial class HuntPointMacroUI
         if (entry.CopyOnly) actions.Add(new("copy-text", "复制正文"));
         actions.Add(new("pin-selected", "加入宏集合", Enabled: !_library.Collection.Contains(_selected)));
         rows.Add(new("save-row", "", NativeFormKind.Buttons, Choices: actions));
-        var shownTemplate = _library.GetSTrainTemplate(_template.Id);
-        var templateTip = shownTemplate.TryRenderNativeText(sRecord, currentWorld, out var tip) ? tip : shownTemplate.Text;
+        var shownTemplate = CurrentTemplate(_library.STrainTemplates);
+        var templateTip = shownTemplate == null ? "暂无 S 车模板" :
+            shownTemplate.TryRenderNativeText(sRecord, currentWorld, out var tip) ? tip : shownTemplate.Text;
         var toolbar = new List<NativeFormChoice> { new("legacy", "原版窗口"), new("et", "ET 换算", _etWindow.IsOpen), new("templates", "S 车模板", _templateWindow.IsOpen, Tooltip: templateTip) };
         if (_openedFromRank == "S") toolbar.Add(new("thanks", "感谢触发", _thanksWindow.IsOpen));
         if (busy) toolbar.Insert(0, new("cancel", "取消发送"));

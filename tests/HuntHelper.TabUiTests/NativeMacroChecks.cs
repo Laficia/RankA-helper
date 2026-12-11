@@ -31,7 +31,7 @@ internal static class NativeMacroChecks
               ui.NativeSnapshot().Rows.Single(r => r.Key == "text:s").Value.Contains("中文") && saves == 0 && sends.Count == 0);
         Console.WriteLine("PASS Native ET toolbar toggles its converter and preserves the unsaved S macro");
         ui.NativeDispatch(new("send", "s"));
-        Check(sends.Single() == (HuntPointMacroSettings.DefaultTemplate, "S") && saves == 0);
+        Check(sends.Single() == (HuntPointMacroSettings.DefaultSTemplate, "S") && saves == 0);
         ui.NativeDispatch(new("save")); ui.NativeDispatch(new("send", "s"));
         Check(sends.Last() == (settings.S, "S") && settings.S.Contains("\n") && settings.S.Contains("<wait.2>"));
         Console.WriteLine("PASS Native macro sends saved text only and preserves multiline wait commands and aliases");
@@ -83,12 +83,12 @@ internal static class NativeMacroChecks
             (text, rank) => sends++, copy: value => { copied.Add(value); return true; },
             selectedSMob: () => selectedS, currentWorld: () => 101) { NativePresentation = true };
         editor.Open("S");
-        library.SaveSTrainTemplate("next-world", "自定义", "/sh 50% \uE048 【<记录服务器>】<flag>\n/y 50%");
+        library.SaveSTrainTemplate("time-unset", "自定义", "/sh 50% \uE048 【<记录服务器>】<flag>\n/y 50%");
         var tooltips = editor.NativeSnapshot();
-        Check(tooltips.Toolbar.Single(t => t.Id == "templates").Tooltip == library.GetSTrainTemplate("next-world").Text);
+        Check(tooltips.Toolbar.Single(t => t.Id == "templates").Tooltip == library.GetSTrainTemplate("time-unset").Text);
         var pageTips = tooltips.Rows.Single(r => r.Key == "pages").Choices!;
         Check(pageTips.Single(c => c.Id == recruit.Id).Tooltip.StartsWith(recruit.Text + "\n") &&
-            pageTips.Where(c => c.Id is "a" or "s").All(c => c.Tooltip.StartsWith(HuntPointMacroSettings.DefaultTemplate + "\n") && c.Tooltip.Contains("右键")) &&
+            pageTips.Where(c => c.Id is "a" or "s").All(c => c.Tooltip.StartsWith((c.Id == "s" ? settings.S : settings.A) + "\n") && c.Tooltip.Contains("右键")) &&
             tooltips.Rows.Single(r => r.Key == "collection").Choices!.Single(c => c.Id == recruit.Id).Tooltip.Contains(recruit.Text));
         Console.WriteLine("PASS The native template button, saved template pages and collection chips expose complete macro text for hover");
         editor.NativeDispatch(new("templates"));

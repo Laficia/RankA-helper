@@ -2,7 +2,7 @@
 
 源码在默认分支 `source`。卫月一直从 `main/pluginmaster.json` 读取订阅清单，其中也有其他插件。现有根目录回退链接留在 `main`，供已保存旧地址的用户使用。
 
-1. 更新版本并按 [编译说明](../README-CN.md) 验证。运行 `pwsh -File ./scripts/Prepare-Release.ps1 -Repository 'Laficia/RankA-helper'` 准备产物。
+1. 本地开发和游戏测试沿用当前版本号。维护者确认推送后，将累计改动作为一次更新，使用比最近正式发布版高一号的版本号。已分配给本次更新的未发布版本号可以继续使用。按[编译说明](../README-CN.md)验证后，运行 `pwsh -File ./scripts/Prepare-Release.ps1 -Repository 'Laficia/RankA-helper'` 准备产物。
 2. 用暂存目录的 `latest.zip`、插件 JSON 清单和 `SHA256SUMS.txt` 创建与源码提交对应的 GitHub Release。版本标签为 `v<版本号>`，公开说明只放安装入口和必要的用户提示。完整开发记录保存在本地。
 3. 确认附件可匿名下载，再用暂存清单中的 RankA helper 条目更新 `main/pluginmaster.json`。以 `main` 的最新清单为准，保留其他插件的条目。检查订阅内容和安装包校验值。
 

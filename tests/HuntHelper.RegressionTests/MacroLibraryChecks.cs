@@ -14,15 +14,67 @@ internal static class MacroLibraryChecks
         ("Malformed collection entries repair safely without replacing an intentionally empty collection", Repair),
         ("Plain custom reminders can send without selecting a monster", PlainMacro),
         ("Record-dependent macros require a selected monster and never fabricate a target", MissingTarget),
-        ("The S train catalog retains the nine supplied texts, FF14 glyphs and native target tokens", STrainCatalog),
+        ("The S train catalog retains the seven current texts, FF14 glyphs and native target tokens", STrainCatalog),
         ("S train templates create independent unpinned pages and preserve Unicode and copy behavior on reload", STrainPages),
         ("S preset provenance locks S source and checks unset time only on the two timed announcement templates", STrainSendRules),
         ("Cross-server S announcements retain the exact S record world in both channels and refuse an invalid world", RecordWorld),
-        ("All nine S catalog templates can be edited, copied into independent pages, and reloaded without changing existing pages", EditCatalog),
+        ("All seven S catalog templates can be edited, copied into independent pages, and reloaded without changing existing pages", EditCatalog),
         ("S catalog edits reset one template at a time and only require a world when the saved text references it", ResetCatalog),
         ("Custom S copy text resolves every HHT field, preserves raw native parameters, and rejects injected record fields", NativeCatalogFields),
+        ("Deleting and sorting S templates persists across reload, including an intentionally empty catalog", CatalogOrder),
+        ("Failed template moves and deletions keep their order and overrides; retired templates keep their existing pinned pages", CatalogOrderRollback),
     ];
+    internal static readonly HuntSTrainTemplate LegacyNextWorld = new("next-world", "跨服下一站",
+        "/sh 无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！\n" +
+        "/y 无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！");
     private static void Check(bool ok) { if (!ok) throw new Exception("Macro collection assertion failed"); }
+
+    private static void CatalogOrder()
+    {
+        var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("{}")!;
+        var library = new HuntMacroLibrary(settings);
+        var original = library.STrainTemplates.ToArray();
+        Check(original.SequenceEqual(HuntSTrainTemplates.All) && !original.Any(t => t.Id is "next-world" or "next-local"));
+        var item = library.AddTemplate(original[0]);
+        Check(library.Pin(item.Id));
+        string stored = "";
+        void Save() => stored = JsonConvert.SerializeObject(settings);
+        Check(library.TryMoveSTrainTemplate("route", "time-unset", false, Save));
+        Check(library.TryMoveSTrainTemplate("time-unset", "time-lt", true, Save));
+        var reordered = new[] { "route", "time-et", "time-lt", "time-unset", "recruit-unset", "recruit-lt", "recruit-et" };
+        Check(library.STrainTemplates.Select(t => t.Id).SequenceEqual(reordered));
+        Check(!library.TryMoveSTrainTemplate("time-et", "time-lt", false, Save));
+        Check(library.TryDeleteSTrainTemplate(item.STrainTemplateId!, Save));
+        Check(!library.TryDeleteSTrainTemplate(item.STrainTemplateId!, Save));
+        var reloaded = new HuntMacroLibrary(JsonConvert.DeserializeObject<HuntPointMacroSettings>(stored)!);
+        Check(reloaded.STrainTemplates.Select(t => t.Id).SequenceEqual(reordered.Where(id => id != item.STrainTemplateId)));
+        Check(reloaded.Find(item.Id) == item && reloaded.Collection.Contains(item.Id));
+        foreach (var template in library.STrainTemplates)
+            Check(library.TryDeleteSTrainTemplate(template.Id, Save));
+        var empty = new HuntMacroLibrary(JsonConvert.DeserializeObject<HuntPointMacroSettings>(stored)!);
+        empty.Repair();
+        Check(empty.STrainTemplates.Count == 0 && empty.Find(item.Id) == item);
+    }
+
+    private static void CatalogOrderRollback()
+    {
+        var settings = JsonConvert.DeserializeObject<HuntPointMacroSettings>("""
+            {"Custom":[{"Id":"world","Text":"/sh 【手打服务器】<flag>","STrainTemplateId":"next-world"},
+                       {"Id":"here","Text":"/p 【本服】<flag>","STrainTemplateId":"next-local"}],
+             "Collection":["here","world"],"STrainTemplateOverrides":{"next-world":{"Name":"旧名称"}}}
+            """)!;
+        var library = new HuntMacroLibrary(settings);
+        Check(library.SaveSTrainTemplate("route", "自己的车序", "<地图>"));
+        var before = library.STrainTemplates.ToArray();
+        var writes = 0;
+        void Fail() { writes++; throw new IOException(); }
+        Check(!library.TryMoveSTrainTemplate("route", "time-et", true, Fail));
+        Check(!library.TryDeleteSTrainTemplate("route", Fail));
+        Check(writes == 2 && library.STrainTemplates.SequenceEqual(before) && library.IsSTrainTemplateCustomized("route"));
+        Check(library.Find("world")!.SendText == "/sh 【<记录服务器>】<flag>" && library.Find("world")!.SendRank("A") == "S");
+        Check(library.Find("here")!.SendText == "/p 【本服】<flag>" && library.Find("here")!.SendRank("A") == "S");
+        Check(library.Collection.SequenceEqual(new[] { "here", "world" }));
+    }
     private static HuntTrainMob WorldRecord(uint id = 102, string name = "水晶塔") =>
         new("S", 1, 134, 30, 0, "地图", new(20, 25), DateTime.UtcNow, worldId: id, worldName: name);
     private static void NativeCatalogFields()
@@ -87,18 +139,18 @@ internal static class MacroLibraryChecks
     {
         var settings = new HuntPointMacroSettings();
         var library = new HuntMacroLibrary(settings);
-        var original = library.GetSTrainTemplate("next-world");
+        var original = library.GetSTrainTemplate("time-unset");
         Check(!library.SaveSTrainTemplate("unknown", "未知", "文本"));
-        Check(library.SaveSTrainTemplate("next-world", "固定站", "/sh 原生 <t> <flag>"));
-        var fixedTemplate = library.GetSTrainTemplate("next-world");
+        Check(library.SaveSTrainTemplate("time-unset", "固定站", "/sh 原生 <t> <flag>"));
+        var fixedTemplate = library.GetSTrainTemplate("time-unset");
         Check(!fixedTemplate.RequiresRecord && fixedTemplate.TryRenderNativeText(null, 0, out var fixedText) && fixedText == fixedTemplate.Text);
         Check(library.SaveSTrainTemplate("route", "车序", "【<记录服务器>】地图→<记录服务器>"));
         var route = library.GetSTrainTemplate("route");
         Check(route.RequiresRecord && !route.TryRenderNativeText(null, 12, out _));
         Check(route.TryRenderNativeText(WorldRecord(12), 12, out var worldText) && worldText == "【水晶塔】地图→水晶塔");
-        Check(library.ResetSTrainTemplate("next-world") && !library.ResetSTrainTemplate("next-world"));
-        Check(library.GetSTrainTemplate("next-world") == original && library.GetSTrainTemplate("route") == route);
-        Check(!library.IsSTrainTemplateCustomized("next-world") && library.IsSTrainTemplateCustomized("route"));
+        Check(library.ResetSTrainTemplate("time-unset") && !library.ResetSTrainTemplate("time-unset"));
+        Check(library.GetSTrainTemplate("time-unset") == original && library.GetSTrainTemplate("route") == route);
+        Check(!library.IsSTrainTemplateCustomized("time-unset") && library.IsSTrainTemplateCustomized("route"));
         Check(library.SaveSTrainTemplate("route", "", "") && library.GetSTrainTemplate("route").Text.Length == 0);
         var defaultRoute = HuntSTrainTemplates.All.Single(t => t.Id == "route");
         Check(library.SaveSTrainTemplate("route", defaultRoute.Name, defaultRoute.Text));
@@ -109,8 +161,6 @@ internal static class MacroLibraryChecks
     {
         var expected = new Dictionary<string, string>
         {
-            ["next-world"] = "无下一站【<记录服务器>】怪<flag>，请等待触发倒计时/定，不要抢开！",
-            ["next-local"] = "无下一站【本服】怪<flag>，请等待触发倒计时/定，不要抢开！",
             ["time-unset"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， /【未定】",
             ["time-et"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， 【时间】",
             ["time-lt"] = " 》<pos> 恶名精英》级【 <t> 】，当前HP》<targethpp>《， 【时间】开始倒计时",
@@ -130,7 +180,7 @@ internal static class MacroLibraryChecks
             var nativeMessage = message.Replace("【<记录服务器>】", "【水晶塔】", StringComparison.Ordinal);
             Check(template.TryRenderNativeText(record, 102, out var text));
             Check(text == (copyOnly ? nativeMessage : "/sh " + nativeMessage + "\n/y " + nativeMessage));
-            if (template.Id != "next-world") Check(template.TryRenderNativeText(null, 0, out var standalone) && standalone == text);
+            Check(template.TryRenderNativeText(null, 0, out var standalone) && standalone == text);
         }
         // Verify that ordinary game placeholders and icon characters survive the actual send formatter.
         var announcement = HuntSTrainTemplates.All.Single(t => t.Id == "time-unset");
@@ -185,7 +235,7 @@ internal static class MacroLibraryChecks
 
     private static void RecordWorld()
     {
-        var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
+        var template = LegacyNextWorld;
         var mob = WorldRecord();
         Check(template.TryRenderNativeText(mob, 102, out var expected));
         foreach (var playerWorld in new uint[] { 101, 102 })
@@ -195,7 +245,9 @@ internal static class MacroLibraryChecks
         }
         var settings = new HuntPointMacroSettings();
         var library = new HuntMacroLibrary(settings);
-        var legacy = library.AddTemplate(template);
+        var legacy = new HuntCustomMacro { Id = "copied-cross-world", Name = template.Name, Text = template.Text, STrainTemplateId = template.Id };
+        settings.Custom.Add(legacy);
+        Check(library.Find(legacy.Id)!.SendRank("A") == "S");
         var oldText = template.Text.Replace("<记录服务器>", "<服务器>", StringComparison.Ordinal) + "\n/p <服务器>";
         library.Save(legacy.Id, "旧版改名", oldText);
         var old = library.Find(legacy.Id)!;

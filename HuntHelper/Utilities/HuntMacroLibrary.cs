@@ -8,7 +8,7 @@ public sealed record HuntMacroEntry(string Id, string Name, string Text, string 
     bool CopyOnly = false, string? STrainTemplateId = null)
 {
     internal string SendRank(string fallbackRank) =>
-        STrainTemplateId != null && HuntSTrainTemplates.All.Any(t => t.Id == STrainTemplateId && !t.CopyOnly) ? "S" : fallbackRank;
+        STrainTemplateId != null && !CopyOnly ? "S" : fallbackRank;
 
     internal bool NeedsTime => STrainTemplateId is "time-et" or "time-lt" &&
         Text.Contains("【时间】", StringComparison.Ordinal);
@@ -27,6 +27,13 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
         new HuntMacroEntry("s", settings.SName, settings.S, "S预设", true)
     }.Concat(settings.Custom.Select(CustomEntry)).ToArray();
     public IReadOnlyList<string> Collection => settings.Collection;
+    internal IReadOnlyList<HuntSTrainTemplate> STrainTemplates => VisibleTemplateIds().Select(GetSTrainTemplate).ToArray();
+
+    private IEnumerable<string> VisibleTemplateIds()
+    {
+        var defaults = HuntSTrainTemplates.All.Select(t => t.Id);
+        return settings.STrainTemplateOrder is { } order ? order.Intersect(defaults, StringComparer.Ordinal) : defaults;
+    }
     public HuntMacroEntry? Find(string id)
     {
         if (id == "a") return new("a", settings.AName, settings.A, "A预设", true);
@@ -78,6 +85,37 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
 
     internal bool IsSTrainTemplateCustomized(string id) =>
         settings.STrainTemplateOverrides.TryGetValue(id, out var edit) && edit is not null;
+
+    internal bool TryDeleteSTrainTemplate(string id, Action save)
+    {
+        var order = VisibleTemplateIds().ToList();
+        if (!order.Remove(id)) return false;
+        var removedOverride = settings.STrainTemplateOverrides.Remove(id, out var previous);
+        if (TryPersistTemplateOrder(order, save)) return true;
+        if (removedOverride) settings.STrainTemplateOverrides[id] = previous!;
+        return false;
+    }
+
+    internal bool TryMoveSTrainTemplate(string id, string targetId, bool after, Action save)
+    {
+        var order = VisibleTemplateIds().ToList();
+        var from = order.IndexOf(id);
+        var target = order.IndexOf(targetId);
+        if (from < 0 || target < 0 || from == target) return false;
+        var to = target + (after ? 1 : 0) - (from < target ? 1 : 0);
+        if (from == to) return false;
+        order.RemoveAt(from);
+        order.Insert(to, id);
+        return TryPersistTemplateOrder(order, save);
+    }
+
+    private bool TryPersistTemplateOrder(List<string> order, Action save)
+    {
+        var previous = settings.STrainTemplateOrder;
+        settings.STrainTemplateOrder = order;
+        try { save(); return true; }
+        catch (Exception) { settings.STrainTemplateOrder = previous; return false; }
+    }
 
     internal bool SaveSTrainTemplate(string id, string name, string text)
     {

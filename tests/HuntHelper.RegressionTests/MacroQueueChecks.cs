@@ -130,7 +130,7 @@ internal static class MacroQueueChecks
     private static void STrainWorldSnapshot()
     {
         using var f = new Fixture();
-        var template = HuntSTrainTemplates.All.Single(t => t.Id == "next-world");
+        var template = MacroLibraryChecks.LegacyNextWorld;
         var record = Mob();
         f.Player.CurrentWorld = new(record.WorldID, null);
         Check(template.TryRenderNativeText(record, f.Player.CurrentWorld.RowId, out var first));
@@ -220,7 +220,8 @@ internal static class MacroQueueChecks
     {
         using var f = new Fixture(); f.Sender.Send(Mob(), "S"); Check(f.Host.Submitted.Count == 0); f.Framework.Tick();
         var sent = f.Host.Submitted.Single();
-        Check(sent.Text == "/sh 下一站【水晶塔】测试S怪<flag>" && sent.Flag is { TerritoryId: 134, MapId: 30, X: 18, Z: 12 });
+        Check(sent.Text == "/sh 无下一站【水晶塔】测试S怪<flag>，请等待触发倒计时/定，不要抢开！" &&
+            sent.Flag is { TerritoryId: 134, MapId: 30, X: 18, Z: 12 });
         Check(f.Host.Flag == null && !f.Sender.Busy && !f.Sender.Status.Contains("本地回显"));
     }
 

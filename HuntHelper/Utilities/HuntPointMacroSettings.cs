@@ -6,10 +6,11 @@ namespace HuntHelper.Utilities;
 public sealed class HuntPointMacroSettings
 {
     public const string DefaultTemplate = "/sh 下一站【<服务器>】<名字><flag>";
+    public const string DefaultSTemplate = "/sh \uE048无\uE083\uE083下一站\uE0DA【<服务器>】<名字><flag>，请等待触发倒计时/定\uE0D2，不要抢开！\uE048";
     public const string DefaultTriggerThanksTemplate = "/sh 感谢本S的触发【<ID>@<服务器>】";
     public string TriggerThanksTemplate { get; set; } = DefaultTriggerThanksTemplate;
     public string A { get; set; } = DefaultTemplate;
-    public string S { get; set; } = DefaultTemplate;
+    public string S { get; set; } = DefaultSTemplate;
     public string AName { get; set; } = "A 报点";
     public string SName { get; set; } = "S 报点";
     public List<HuntCustomMacro> Custom { get; set; } = new();
@@ -17,14 +18,21 @@ public sealed class HuntPointMacroSettings
     public List<string> Collection { get; set; } = new() { "a", "s" };
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     internal Dictionary<string, HuntSTrainTemplateOverride> STrainTemplateOverrides { get; set; } = new();
+    // Older settings have no order. An explicitly saved empty list means the player removed every template.
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace, NullValueHandling = NullValueHandling.Ignore)]
+    internal List<string>? STrainTemplateOrder { get; set; }
     public int DefaultsVersion { get; set; }
 
     public bool UpgradeLegacyDefaults()
     {
-        if (DefaultsVersion >= 1) return false;
-        if (IsLegacyPreset(A)) A = DefaultTemplate;
-        if (IsLegacyPreset(S)) S = DefaultTemplate;
-        DefaultsVersion = 1;
+        if (DefaultsVersion >= 2) return false;
+        if (DefaultsVersion < 1)
+        {
+            if (IsLegacyPreset(A)) A = DefaultTemplate;
+            if (IsLegacyPreset(S)) S = DefaultSTemplate;
+        }
+        if (S == DefaultTemplate) S = DefaultSTemplate;
+        DefaultsVersion = 2;
         return true;
     }
 

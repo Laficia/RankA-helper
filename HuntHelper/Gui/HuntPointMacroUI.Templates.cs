@@ -12,11 +12,13 @@ public sealed partial class HuntPointMacroUI
 {
     private const string ChooseSRecord = "请先在 /hhs 选中一条信息完整的 S 怪记录。";
     private readonly Dictionary<string, (string Name, string Text)> _templateDrafts = new();
+    private readonly HuntRowDragGesture<string> _templateDrag = new();
     private bool _editingTemplate;
 
     private void ToggleTemplates()
     {
         _templateStatus = "";
+        _templateDrag.Cancel();
         _templateWindow.Toggle();
     }
 
@@ -26,7 +28,8 @@ public sealed partial class HuntPointMacroUI
         return template.TryRenderNativeText(record, _currentWorld?.Invoke() ?? 0, out var text) ? text : null;
     }
 
-    private string? CurrentTemplateNativeText() => NativeTemplateText(_library.GetSTrainTemplate(_template.Id));
+    private HuntSTrainTemplate? CurrentTemplate(IReadOnlyList<HuntSTrainTemplate> choices) =>
+        choices.FirstOrDefault(t => t.Id == _templateId) ?? choices.FirstOrDefault();
 
     private static string EntryPreview(HuntMacroEntry entry, HuntTrainMob? record, uint currentWorld)
     {
@@ -68,65 +71,74 @@ public sealed partial class HuntPointMacroUI
 
     private void DrawTemplateContents()
     {
-        _template = _library.GetSTrainTemplate(_template.Id);
-        ImGui.SetNextItemWidth(-1);
-        bool select = ImGui.BeginCombo("##STrainTemplate", _template.Name, ImGuiComboFlags.HeightLarge);
-        if (select)
+        var choices = _library.STrainTemplates;
+        var template = CurrentTemplate(choices);
+        if (template == null)
         {
-            foreach (var original in HuntSTrainTemplates.All)
+            ImGui.TextDisabled("暂无 S 车模板。");
+            return;
+        }
+        _templateId = template.Id;
+        ImGui.TextDisabled("单击选择，长按拖动排序");
+        var rowHeight = ImGui.GetTextLineHeight() + ImGui.GetStyle().CellPadding.Y * 2;
+        if (ImGui.BeginTable("##TemplateList", 1, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY,
+            new Vector2(0, choices.Count * rowHeight)))
+        {
+            _templateDrag.Begin("s-templates", choices.Select(t => t.Id).ToArray());
+            foreach (var choice in choices)
             {
-                var choice = _library.GetSTrainTemplate(original.Id);
-                bool selected = choice.Id == _template.Id;
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
+                ImGui.TableSetColumnIndex(0);
                 ImGui.PushID(choice.Id);
-                if (ImGui.Selectable("##TemplateChoice", selected, ImGuiSelectableFlags.None, new Vector2(0, ImGui.GetTextLineHeight())))
+                if (_templateDrag.Selectable(choice.Id, "##TemplateChoice", choice.Id == _templateId))
                 {
-                    _template = choice;
+                    _templateId = choice.Id;
+                    template = choice;
                     _templateStatus = "";
                 }
-                var labelPos = ImGui.GetItemRectMin() + ImGui.GetStyle().ItemSpacing * .5f;
+                var labelPos = ImGui.GetItemRectMin() + ImGui.GetStyle().CellPadding;
                 ImGui.GetWindowDrawList().AddText(labelPos, ImGui.GetColorU32(ImGuiCol.Text), choice.Name);
                 Remember("template-choice:" + choice.Id);
-                if (selected) ImGui.SetItemDefaultFocus();
-                ShowTemplateTooltip(choice);
+                if (!_templateDrag.Dragging) ShowTemplateTooltip(choice);
                 ImGui.PopID();
             }
-            ImGui.EndCombo();
+            if (_templateDrag.FinishDrop(ImGui.GetFontSize() / 16f) is { } drop)
+                _templateStatus = _library.TryMoveSTrainTemplate(drop.Source, drop.Target, drop.After, _save) ? "" : "顺序未更改。";
+            ImGui.EndTable();
         }
-        Remember("template-select");
-        if (!select) ShowTemplateTooltip(_template);
         ImGui.Separator();
 
-        if (_editingTemplate) DrawTemplateEditor();
-        else DrawTemplatePreview();
+        if (_editingTemplate) DrawTemplateEditor(template);
+        else DrawTemplatePreview(template);
 
         if (_templateStatus.Length > 0) ImGui.TextWrapped(_templateStatus);
     }
 
-    private void DrawTemplatePreview()
+    private void DrawTemplatePreview(HuntSTrainTemplate template)
     {
-        var preview = CurrentTemplateNativeText();
+        var preview = NativeTemplateText(template);
         ImGui.PushTextWrapPos(0);
-        ImGui.TextUnformatted(preview ?? _template.Text);
+        ImGui.TextUnformatted(preview ?? template.Text);
         ImGui.PopTextWrapPos();
         if (preview == null) MutedWrapped(ChooseSRecord);
-        else if (_template.CopyOnly) MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
-        else if (_template.RequiresRecord) MutedWrapped("怪物信息取自 /hhs 当前选中的 S 怪。");
-        else if (_template.Text.Contains("【时间】", StringComparison.Ordinal)) MutedWrapped("使用前将【时间】改为开怪或倒计时的时间。");
+        else if (template.CopyOnly) MutedWrapped("可复制到招募说明或车序，也可新建文本页再编辑。");
+        else if (template.RequiresRecord) MutedWrapped("怪物信息取自 /hhs 当前选中的 S 怪。");
+        else if (template.Text.Contains("【时间】", StringComparison.Ordinal)) MutedWrapped("使用前将【时间】改为开怪或倒计时的时间。");
 
-        if (ImGui.Button(_template.CopyOnly ? "新建文本页" : "新建宏"))
+        if (ImGui.Button(template.CopyOnly ? "新建文本页" : "新建宏"))
         {
-            _selected = _library.AddTemplate(_template).Id;
+            _selected = _library.AddTemplate(template).Id;
             _save();
             _drag.Cancel();
             _open = true;
             _templateWindow.Toggle();
-            _status = "已新建「" + _template.Name + "」";
+            _status = "已新建「" + template.Name + "」";
         }
         Remember("template-add");
-        SameLineIfRoom(_template.CopyOnly ? "复制文本" : "复制游戏宏");
+        SameLineIfRoom(template.CopyOnly ? "复制文本" : "复制游戏宏");
         ImGui.BeginDisabled(preview == null);
-        if (ImGui.Button(_template.CopyOnly ? "复制文本" : "复制游戏宏"))
-            _templateStatus = CurrentTemplateNativeText() is { } current ? CopyText(current) : ChooseSRecord;
+        if (ImGui.Button(template.CopyOnly ? "复制文本" : "复制游戏宏") && preview != null)
+            _templateStatus = CopyText(preview);
         Remember("template-copy");
         ImGui.EndDisabled();
         SameLineIfRoom("编辑模板");
@@ -136,12 +148,24 @@ public sealed partial class HuntPointMacroUI
             _templateStatus = "";
         }
         Remember("template-edit");
+        SameLineIfRoom("删除模板");
+        if (ImGui.Button("删除模板"))
+        {
+            if (_library.TryDeleteSTrainTemplate(template.Id, _save))
+            {
+                _templateDrafts.Remove(template.Id);
+                _templateId = null;
+                _templateStatus = "";
+            }
+            else _templateStatus = "删除失败，请重试。";
+        }
+        Remember("template-delete");
     }
 
-    private void DrawTemplateEditor()
+    private void DrawTemplateEditor(HuntSTrainTemplate template)
     {
-        var id = _template.Id;
-        var draft = _templateDrafts.GetValueOrDefault(id, (_template.Name, _template.Text));
+        var id = template.Id;
+        var draft = _templateDrafts.GetValueOrDefault(id, (template.Name, template.Text));
         var name = draft.Item1;
         var text = draft.Item2;
         ImGui.PushID(id);
@@ -155,7 +179,7 @@ public sealed partial class HuntPointMacroUI
         Remember("template-text");
         if (changed)
         {
-            if (name == _template.Name && text == _template.Text) _templateDrafts.Remove(id);
+            if (name == template.Name && text == template.Text) _templateDrafts.Remove(id);
             else _templateDrafts[id] = (name, text);
             _templateStatus = "";
         }
@@ -163,10 +187,9 @@ public sealed partial class HuntPointMacroUI
         {
             if (_library.TryPersistSTrainTemplate(id, name, text, _save))
             {
-                _template = _library.GetSTrainTemplate(id);
                 _templateDrafts.Remove(id);
                 _editingTemplate = false;
-                _templateStatus = "已保存「" + _template.Name + "」";
+                _templateStatus = "已保存「" + _library.GetSTrainTemplate(id).Name + "」";
             }
             else _templateStatus = "保存失败，草稿已保留。请重试。";
         }

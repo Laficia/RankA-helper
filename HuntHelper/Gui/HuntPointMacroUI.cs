@@ -29,7 +29,7 @@ public sealed partial class HuntPointMacroUI
     private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
     private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
     private readonly TrainToolWindow _templateWindow = new("S 车模板###HHTSTrainTemplates", 31);
-    private HuntSTrainTemplate _template = HuntSTrainTemplates.All[0];
+    private string? _templateId;
     private string _templateStatus = "";
     private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
     private string _etInput = "", _etResult = "";
@@ -103,7 +103,7 @@ public sealed partial class HuntPointMacroUI
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (HeaderButton("S 车模板")) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (ImGui.IsItemHovered()) ShowTemplateTooltip(_library.GetSTrainTemplate(_template.Id));
+            if (ImGui.IsItemHovered() && CurrentTemplate(_library.STrainTemplates) is { } current) ShowTemplateTooltip(current);
             (Vector2 Min, Vector2 Max)? thanksBounds = null;
             if (_openedFromRank == "S")
             {

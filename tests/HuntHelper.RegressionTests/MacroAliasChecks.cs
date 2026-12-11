@@ -9,7 +9,7 @@ internal static class MacroAliasChecks
         ("Requested English aliases expand identically to Chinese for name map rank world and instance", Aliases),
         ("English aliases retain local-world substitution and are case insensitive", LocalAndCase),
         ("Removed x and y variables fail clearly before a message can be submitted", RemovedCoordinates),
-        ("A and S share one default and migrate only legacy built-ins once", Defaults),
+        ("New and upgraded S presets use their own default and preserve edited text on restart", Defaults),
     ];
     private static HuntTrainMob Mob(uint line = 2) => new("女王蜂", 1, 134, 30, line, "基拉巴尼亚边区", new Vector2(20, 25),
         DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
@@ -42,17 +42,26 @@ internal static class MacroAliasChecks
     private static void Defaults()
     {
         const string expected = "/sh 下一站【<服务器>】<名字><flag>";
-        var fresh = new HuntPointMacroSettings(); Check(fresh.A == expected && fresh.S == expected);
+        const string expectedS = "/sh 无下一站【<服务器>】<名字><flag>，请等待触发倒计时/定，不要抢开！";
+        var fresh = new HuntPointMacroSettings(); Check(fresh.A == expected && fresh.S == expectedS);
         var old = new HuntPointMacroSettings
         {
             A = "/p 下一站【<服务器>】<名字><flag>",
             S = "/sh 下一站【<服务器>】S怪<flag>，请等待触发倒计时/定，不要抢开！"
         };
-        Check(old.UpgradeLegacyDefaults() && old.A == expected && old.S == expected);
+        Check(old.UpgradeLegacyDefaults() && old.A == expected && old.S == expectedS);
         old.A = "/p 下一站【<服务器>】<名字><flag>";
         Check(!old.UpgradeLegacyDefaults() && old.A.StartsWith("/p"));
         var custom = new HuntPointMacroSettings { A = "/p 自定义<name><flag>", S = "/sh <sever> <lv><name><flag>" };
         var a = custom.A; var s = custom.S;
         Check(custom.UpgradeLegacyDefaults() && custom.A == a && custom.S == s);
+        var previousVersion = new HuntPointMacroSettings { A = a, S = expected, DefaultsVersion = 1 };
+        Check(previousVersion.UpgradeLegacyDefaults() && previousVersion.S == expectedS && previousVersion.A == a);
+        previousVersion.S = expected;
+        var reopened = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntPointMacroSettings>(
+            Newtonsoft.Json.JsonConvert.SerializeObject(previousVersion))!;
+        Check(!reopened.UpgradeLegacyDefaults() && reopened.S == expected && reopened.A == a);
+        var personalized = new HuntPointMacroSettings { S = expected + " 请等团长", DefaultsVersion = 1 };
+        Check(personalized.UpgradeLegacyDefaults() && personalized.S == expected + " 请等团长");
     }
 }
