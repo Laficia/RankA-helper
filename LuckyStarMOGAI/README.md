@@ -1,8 +1,13 @@
-# LuckyStarMOGAI 0.0.0.15
+# LuckyStarMOGAI 0.0.0.16
 
 基于 [NiGuangOwO/LuckyStar](https://github.com/NiGuangOwO/LuckyStar) 的独立国服 API 15 定制版。保留原作六个农怪项目，新增红玉海巨大鳐三洞循环。原作署名与 AGPL-3.0-or-later 许可证保留；完整可构建源码随发行版提供。
 
 原六项保留独立巡点控制器，沿用原有点位、三维最近邻排序、水平接近和下坐骑距离、换点及首怪刷新等待。三洞循环、分类计数和完成通知仅用于红玉海。
+
+## 0.0.0.16 更新
+
+- 修复北萨纳兰等原六项农怪在目标上方悬停的问题。飞行中进入原有 3 米水平范围后，与预设点的高度差仍超过 1.5 米时继续沿原路线下降，保留卡路监测。
+- 等待骑乘和飞行状态都解除后再交接选怪。下坐骑超过 15 秒仍未完成时停止并提示，避免重复尝试。原点位、巡航顺序、红玉海三洞和 B 级狩猎逻辑保持不变。
 
 ## 0.0.0.15 更新
 
@@ -154,7 +159,7 @@ dotnet run --project tools/VerifyNav/VerifyNav.csproj -c Release -- "国服vnavm
 
 ## 署名与许可
 
-原作者：NiGuangOwO。基准源码提交：`51c2a355a44200eb59c374c8211001c80f4b9d30`，上游版本 1.2.0.0。本次定制：Laficia，2026-11-13 至 2026-12-12。
+原作者：NiGuangOwO。基准源码提交：`51c2a355a44200eb59c374c8211001c80f4b9d30`，上游版本 1.2.0.0。本次定制：Laficia，2026-11-13 至 2026-12-13。
 
 本项目按 **AGPL-3.0-or-later** 发布，完整文本见 `LICENSE.md`。包含的 ECommons 3.2.0.15 采用 MIT 许可，见 `THIRD-PARTY-LICENSES/ECommons-MIT.txt`；B 级狩猎点位数据基于 img02/HuntHelper（MIT 许可），见 `THIRD-PARTY-LICENSES/HuntHelper-MIT.txt`。本库根目录中 RankA helper 的 MIT 许可不替代本项目的 AGPL 许可。
 

@@ -15,3 +15,4 @@ Source, tests and build instructions accompany this release. No warranty; see LI
 2026-11-19: added automatic death recovery (confirm return prompt, teleport back to the original farm zone via unlocked aetheryte, preserve Ruby Sea session counts, keep S-spawn watch active, verify world/instance).
 2026-12-06: added the B-rank hunting tab and patrol loop across 47 zones (77 marks, 920 unique waypoints derived from img02/HuntHelper MIT data) with per-mark kill goals, flight interruption on sighting, and automatic stop notification on completion.
 2026-12-12: added bounded navigation recovery and combat positioning checks, improved B-rank patrol ordering and kill confirmation, and revised the window layout and regression tests.
+2026-12-13: kept navigation recovery active during the final descent on original preset routes and added a timeout for dismount confirmation.
