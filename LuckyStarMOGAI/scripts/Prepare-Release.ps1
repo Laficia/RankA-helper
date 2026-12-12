@@ -1,4 +1,4 @@
-param([string]$Version='0.0.0.14')
+param([string]$Version='0.0.0.15')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $stage=Join-Path $root "obj/release-v$Version"
@@ -23,7 +23,7 @@ $rollbackName=if($previous){"rollback-luckystarmogai-$($previous.AssemblyVersion
 $entry=Get-Content (Join-Path $buildOutput 'LuckyStarMOGAI/LuckyStarMOGAI.json') -Raw | ConvertFrom-Json
 if($entry.AssemblyVersion -ne $Version){throw 'Manifest version mismatch'}
 $link="https://github.com/Laficia/RankA-helper/releases/download/luckystarmogai-v$Version/latest.zip"
-$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：新增「B级狩猎」页，支持 47 张地图共 77 种 B 怪的 920 个点位自动巡航。可勾选当前地图的一种或两种 B 怪并自定义每种击杀次数，飞行发现目标自动切换落点开怪，全部达标后自动停止并通知。"} -Force
+$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：优化农怪与 B 级巡航。导航持续停滞时会尝试小幅绕行后继续原路线。根据职业技能射程和视线调整站位，能攻击时停步。优化 B 怪排点和战后续巡，修复短暂不可选中时的击杀漏计，改善小窗口排版。"} -Force
 @($index | Where-Object InternalName -NE 'LuckyStarMOGAI') + @($entry) | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $stage 'pluginmaster.json') -Encoding utf8
 Copy-Item (Join-Path $root 'README.md') (Join-Path $stage 'LuckyStarMOGAI-README.md') -Force
 Copy-Item (Join-Path $root 'LICENSE.md') (Join-Path $stage 'LICENSE-AGPL-3.0.md') -Force

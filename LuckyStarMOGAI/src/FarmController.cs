@@ -28,20 +28,37 @@ public sealed unsafe class FarmController : IDisposable
     public LegacyFarmController Legacy { get; }
     internal BRankPatrol BRank { get; }
     internal bool ShowingBRank { get; private set; }
-    private bool rubyMode;
     private bool legacyMode;
     private FarmScope legacyScope;
+    private string legacyStatus = "未运行";
+    private long? legacyLoadingSince;
     private static readonly Dictionary<uint,int> NoLegacyDeaths = [];
     public bool IsRunning => recovery != null || Session.Running || Ruby.Running || Legacy.IsRunning || BRank.Running;
     private string cleanupError="";
     public bool CleanupFailed=>cleanupError.Length>0;
-    public string State => (ShowingBRank ? BRank.State : recovery?.State ?? (legacyMode ? Legacy.State : rubyMode ? Ruby.State : Session.State))+(cleanupError.Length>0?"；"+cleanupError:"");
-    public bool ShowingRuby => rubyMode;
-    public IReadOnlyDictionary<uint,int> Deaths => legacyMode ? NoLegacyDeaths : rubyMode ? Ruby.Deaths : Session.Deaths;
+    public string State
+    {
+        get
+        {
+            var state = recovery?.State ?? (ShowingBRank ? BRank.State : !legacyMode ? Ruby.State :
+                legacyStatus.Length > 0 ? legacyStatus : Legacy.State);
+            return CleanupFailed ? $"{state}；{cleanupError}" : state;
+        }
+    }
+    public bool ShowingRuby => !legacyMode && !ShowingBRank;
+    public IReadOnlyDictionary<uint,int> Deaths => ShowingRuby ? Ruby.Deaths : NoLegacyDeaths;
     public FarmProfile? ActiveProfile { get; private set; }
-    private FarmProgress Progress => rubyMode ? Ruby.Progress : Session.Progress;
+    private FarmProgress Progress => Ruby.Progress;
     private long nextUpdate;
-    public FarmController() { Session = new(host); Ruby = new(host); BRank = new(host); Legacy = new(false); legacyMode=Plugin.Configuration.SelectedFarm!=0;rubyMode=!legacyMode;Svc.Framework.Update += Update; }
+    public FarmController()
+    {
+        Session = new(host);
+        Ruby = new(host);
+        BRank = new(host);
+        Legacy = new(false, host, SelectedTargetId);
+        legacyMode = Plugin.Configuration.SelectedFarm != 0;
+        Svc.Framework.Update += Update;
+    }
     public void Dispose() { Svc.Framework.Update -= Update; try { Stop("插件已卸载"); } finally { sSpawn.Dispose();Legacy.Dispose();host.Dispose(); } }
     public string CombatAvailability => host.Rotation.Availability(Plugin.Configuration.Rotation);
     public string CombatStatus => host.Rotation.Message;
@@ -54,10 +71,10 @@ public sealed unsafe class FarmController : IDisposable
                 Rotation = Plugin.Configuration.Rotation.ToString(), CombatStatus, c.Mounted, c.Flying, c.Diving, c.Combat, c.Ready,
                 Names = BRank.Selected.Select(mark => mark.NameId), BRank.KillGoal, Kills = BRank.Kills, Navigation = BRank.Diagnostics });
         return JsonSerializer.Serialize(new{Running=IsRunning,State,Version=typeof(FarmController).Assembly.GetName().Version?.ToString(),
-            Phase=recovery!=null?"DeathRecovery":legacyMode?"OriginalPatrol":rubyMode?Ruby.Phase.ToString():"Farm",Ruby.CaveIndex,Ruby.CompletedVisits,Rotation=Plugin.Configuration.Rotation.ToString(),CombatStatus,
-            Position=new{c.Position.X,c.Position.Y,c.Position.Z},c.Scope,SessionScope=legacyMode?legacyScope:rubyMode?Ruby.BoundScope:Session.BoundScope,
+            Phase=recovery!=null?"DeathRecovery":legacyMode?"OriginalPatrol":Ruby.Phase.ToString(),Ruby.CaveIndex,Ruby.CompletedVisits,Rotation=Plugin.Configuration.Rotation.ToString(),CombatStatus,
+            Position=new{c.Position.X,c.Position.Y,c.Position.Z},c.Scope,SessionScope=legacyMode?legacyScope:Ruby.BoundScope,
             FarmIndex=Plugin.Configuration.SelectedFarm,Names=ActiveProfile?.Names,
-            c.Mounted,c.Flying,c.Diving,c.Combat,c.Ready,EngageDistance=host.EngageDistance,Deaths,SStop=sSpawn.Diagnostics,Navigation=legacyMode?LegacyDiagnostics():rubyMode?Ruby.NavigationDiagnostics:Session.NavigationDiagnostics});
+            c.Mounted,c.Flying,c.Diving,c.Combat,c.Ready,EngageDistance=host.EngageDistance,Deaths,SStop=sSpawn.Diagnostics,Navigation=legacyMode?LegacyDiagnostics():Ruby.NavigationDiagnostics});
     }
     public void Stop(string reason = "已停止")
     {
@@ -66,23 +83,29 @@ public sealed unsafe class FarmController : IDisposable
             StopBRank(reason);
             return;
         }
-        var wasRecovering=recovery!=null;
         recovery=null;
         recoveryPlan=null;
         recoveryCheckpoint=null;
         sSpawn.Disarm();
-        if(wasRecovering && legacyMode)
-            cleanupError=reason=="已停止" ? "" : reason;
-        else
-        {
-            StopFarm(reason);
-            if(legacyMode && reason!="已停止")cleanupError=reason;
-        }
+        StopFarm(reason);
     }
     private bool StopFarm(string reason)
     {
         var stopped=true;
-        try { if(legacyMode)Legacy.Stop();else try { Session.Stop(reason); } finally { Ruby.Stop(reason); } }
+        try
+        {
+            if (legacyMode)
+            {
+                legacyStatus = reason;
+                legacyLoadingSince = null;
+                Legacy.Stop();
+            }
+            else
+            {
+                try { Session.Stop(reason); }
+                finally { Ruby.Stop(reason); }
+            }
+        }
         catch (Exception ex) { stopped=false;Svc.Log.Error(ex, "LuckyStarMOGAI stop failed"); }
         finally { EndRotation(); }
         return stopped && !CleanupFailed;
@@ -99,29 +122,36 @@ public sealed unsafe class FarmController : IDisposable
         ShowingBRank=false;
         var profile=plan.Profile;
         recoveryPlan=null;
-        rubyMode=profile.Ground;
-        legacyMode=!rubyMode;
+        legacyMode = !profile.Ground;
+        legacyStatus = "";
+        legacyLoadingSince = null;
+        ActiveProfile = null;
         cleanupError="";
+        if (profile.Names.Length == 0 || legacyMode && plan.Points.Length == 0)
+        {
+            Stop("请至少勾选一种有巡航点位的小怪");
+            return false;
+        }
         try{if(!resuming)sSpawn.Arm(profile,host.Context);}
         catch(Exception ex){Stop("S怪检测未能确认服务器／地图："+ex.Message);return false;}
         if(legacyMode)
         {
-            ActiveProfile=null;
             try
             {
                 if(checkpoint!=null)throw new InvalidOperationException("原版项目不使用红玉海进度恢复");
                 legacyScope=host.Context.Scope;
-                if(Plugin.Configuration.Rotation==RotationProvider.AE)Legacy.SetRotationCallbacks(null,null);
+                var useAe = Plugin.Configuration.Rotation == RotationProvider.AE;
+                if (useAe) Legacy.SetRotationCallbacks(null, null);
                 else
                 {
                     host.Rotation.Begin(Plugin.Configuration.Rotation,Plugin.Configuration.AllowRotationStart);
-                    Legacy.SetRotationCallbacks(host.Rotation.SetCombat,FocusLegacyTarget);
+                    Legacy.SetRotationCallbacks(host.Rotation.SetCombat, () => FocusLegacyTarget(profile.Names));
                 }
-                Legacy.Start(plan.Points.Select(p=>(p.X,p.Y,p.Z)).ToList());
+                Legacy.Start(plan.Points.Select(p => (p.X, p.Y, p.Z)).ToList(), useAe ? null : profile.Names);
                 recoveryPlan=plan;
                 return true;
             }
-            catch(Exception ex){Stop();cleanupError="启动失败："+ex.Message;Svc.Log.Error(ex,"LuckyStarMOGAI original patrol start failed");return false;}
+            catch(Exception ex){Stop("启动失败：" + ex.Message);Svc.Log.Error(ex,"LuckyStarMOGAI original patrol start failed");return false;}
         }
         Session.DelaySeconds = Plugin.Configuration.DelayEnable ? Plugin.Configuration.DelayTime : 0;
         Ruby.DelaySeconds = Session.DelaySeconds;
@@ -134,7 +164,7 @@ public sealed unsafe class FarmController : IDisposable
             if(checkpoint!=null && (checkpoint.Scope.Territory!=profile.Territory || !checkpoint.Matches(host.Context.Scope,Plugin.Configuration.SelectedFarm,profile.Names,DateTimeOffset.UtcNow)))
                 throw new InvalidOperationException("进度记录已过期，或服务器、地图、分线、农怪项目已变化");
             var error=CombatAvailability;if(error.Length>0)throw new InvalidOperationException(error);
-            var started=rubyMode ? Ruby.Start(profile,Plugin.Configuration.RubyCaves,Environment.TickCount64) : Session.Start(profile, plan.Points, Environment.TickCount64);
+            var started = Ruby.Start(profile, Plugin.Configuration.RubyCaves, Environment.TickCount64);
             if(!started){sSpawn.Disarm();return false;}
             if(checkpoint!=null)Progress.RestoreDeaths(checkpoint.Deaths);
             host.Rotation.Begin(Plugin.Configuration.Rotation,Plugin.Configuration.AllowRotationStart);
@@ -147,6 +177,7 @@ public sealed unsafe class FarmController : IDisposable
     {
         if (IsRunning) return false;
         ShowingBRank = true;
+        ActiveProfile = null;
         cleanupError = "";
         try
         {
@@ -198,6 +229,7 @@ public sealed unsafe class FarmController : IDisposable
     }
     public List<Vector3> RubyPoints(uint[] names)
     {
+        host.BeginTick();
         var c = host.Context;
         return host.Mobs.Where(m => names.Contains(m.NameId) && m.Hp > 0 && FarmSession.Finite(m.Position) &&
             Vector3.Distance(m.Position, c.Position) <= 120 && Math.Abs(m.Position.Y - c.Position.Y) <= 18)
@@ -206,13 +238,14 @@ public sealed unsafe class FarmController : IDisposable
     private void Update(IFramework framework)
     {
         if (BRank.Running) { TickBRank(Environment.TickCount64); return; }
-        if(!IsRunning){if(legacyMode)Legacy.Tick(framework);return;}
+        if (!IsRunning) return;
+        host.BeginTick();
         FarmContext? observedContext=null;
         try
         {
             var context=host.Context;
             observedContext=context;
-            if(sSpawn.Check(context,()=>{host.BeginTick();return host.Mobs;},recovery!=null) is { } spawned)
+            if(sSpawn.Check(context,()=>host.Mobs,recovery!=null) is { } spawned)
             {Stop(spawned);Notify(spawned);return;}
         }
         catch(Exception ex){Svc.Log.Warning(ex,"LuckyStarMOGAI S-spawn observation skipped");}
@@ -233,21 +266,19 @@ public sealed unsafe class FarmController : IDisposable
         }
         if(legacyMode)
         {
-            // Keep the original per-frame movement; only the requested stop check precedes it.
-            if(Environment.TickCount64>=nextUpdate)
+            try { TickLegacy(framework, observedContext, Environment.TickCount64); }
+            catch (Exception ex)
             {
-                nextUpdate=Environment.TickCount64+50;
-                if(host.Rotation.Begun && host.Rotation.CheckWhileReady() is { } error){Stop(error);return;}
+                Stop("农怪中断：" + ex.Message);
+                Svc.Log.Error(ex, "LuckyStarMOGAI original patrol tick failed");
             }
-            Legacy.Tick(framework);
             return;
         }
         if(Environment.TickCount64<nextUpdate)return;
         nextUpdate = Environment.TickCount64 + 50;
         try
         {
-            host.BeginTick();
-            var context=host.Context;
+            var context=observedContext ?? host.Context;
             if(context.Ready && !context.Busy && host.Rotation.CheckWhileReady() is { } error){Stop(error);return;}
             if(Ruby.Running) Ruby.Tick(Environment.TickCount64); else Session.Tick(Environment.TickCount64);
         }
@@ -257,15 +288,61 @@ public sealed unsafe class FarmController : IDisposable
         {
             foreach(var name in Progress.TakeCompletedKinds())
                 Notify($"{MobName(name)} 数量已完成（{Deaths.GetValueOrDefault(name)}/{ActiveProfile?.Goals?.GetValueOrDefault(name)}），将跳过该种类");
-            if(!IsRunning && (rubyMode ? Ruby.Completed : Session.Completed))
+            if(!IsRunning && Ruby.Completed)
                 Notify($"{ActiveProfile?.Name}：已勾选小怪数量目标全部完成，已停止农怪。S 怪是否刷新仍受冷却等条件影响。");
             else if(!IsRunning && State.StartsWith("发现"))Notify(State);
         }
         catch(Exception ex){Svc.Log.Error(ex,"LuckyStarMOGAI notification failed");}
     }
+    private void TickLegacy(IFramework framework, FarmContext? observed, long now)
+    {
+        if (observed is not { } context)
+        {
+            Stop("无法读取角色状态，农怪已停止");
+            return;
+        }
+        if (!context.LoggedIn && !context.Loading)
+        {
+            Stop("已登出，农怪已停止");
+            return;
+        }
+        if (!context.Ready || context.Loading || context.Scope.World == 0 || context.Scope.Territory == 0)
+        {
+            Legacy.SuspendNavigation(now);
+            legacyLoadingSince ??= now;
+            legacyStatus = "等待角色和地图加载完成";
+            if (now - legacyLoadingSince >= 120000) Stop("地图加载超时，农怪已停止");
+            return;
+        }
+        legacyLoadingSince = null;
+        if (context.Scope != legacyScope)
+        {
+            Stop("地图、服务器或分线已变化，农怪已停止");
+            return;
+        }
+        if (context.Busy)
+        {
+            Legacy.SuspendNavigation(now);
+            legacyStatus = "等待过场结束";
+            return;
+        }
+        legacyStatus = "";
+        if (now >= nextUpdate)
+        {
+            nextUpdate = now + 50;
+            if (host.Rotation.Begun && host.Rotation.CheckWhileReady() is { } error)
+            {
+                Stop(error);
+                return;
+            }
+        }
+        Legacy.Tick(framework);
+        if (!Legacy.IsRunning) Stop(Legacy.State);
+    }
+
     private void BeginRecovery(RecoveryPlan plan)
     {
-        recoveryCheckpoint=rubyMode ? new(plan.Scope,plan.FarmIndex,plan.Profile.Names,new Dictionary<uint,int>(Deaths),DateTimeOffset.UtcNow) : null;
+        recoveryCheckpoint=ShowingRuby ? new(plan.Scope,plan.FarmIndex,plan.Profile.Names,new Dictionary<uint,int>(Deaths),DateTimeOffset.UtcNow) : null;
         if(!StopFarm("已死亡，准备返回复活点"))
         {
             Stop("导航或循环未能释放，农怪已停止");
@@ -315,17 +392,37 @@ public sealed unsafe class FarmController : IDisposable
     }
     private object LegacyDiagnostics()=>new
     {
-        OriginalPresetRoute=true,Legacy.DataIndex,Legacy.PosDistance,Legacy.WaitingFirst,
+        OriginalPresetRoute=true,Legacy.DataIndex,Legacy.PosDistance,Legacy.WaitingFirst,Legacy.NavigationDiagnostics,
         Legacy.NeedToTakeOff,Legacy.ReadyToTheNextPos,PointCount=Legacy.CurrentList.Count,
         Goal=Legacy.DataIndex<Legacy.CurrentList.Count ? new{Legacy.CurrentList[Legacy.DataIndex].X,Legacy.CurrentList[Legacy.DataIndex].Y,Legacy.CurrentList[Legacy.DataIndex].Z} : new{X=0f,Y=0f,Z=0f}
     };
-    private void FocusLegacyTarget()
+    // AE keeps its original selection mode. Don't move toward incidental targets it selects.
+    private ulong SelectedTargetId() =>
+        recoveryPlan is { } plan && Svc.Targets.Target is IBattleChara target && plan.Profile.Names.Contains(target.NameId)
+            ? target.GameObjectId : 0;
+
+    private void FocusLegacyTarget(uint[] names)
     {
-        host.BeginTick();
-        var position=host.Context.Position;
-        var target=host.Mobs.Where(m=>MobsData.Nameid.Contains(m.NameId) && m.Hp>0 && Vector3.Distance(position,m.Position)<=25)
-            .OrderBy(m=>m.Id==Svc.Targets.Target?.GameObjectId ? -1 : Vector3.DistanceSquared(position,m.Position)).FirstOrDefault();
-        if(target.Id!=0)host.Focus(target.Id);
+        if (Svc.Objects.LocalPlayer is not { } player) return;
+        var position = player.Position;
+        var currentId = Svc.Targets.Target?.GameObjectId;
+        var nearest = 25f * 25f;
+        ulong id = 0;
+        foreach (var mob in host.Mobs)
+        {
+            if (mob.Hp == 0 || !names.Contains(mob.NameId)) continue;
+            var distance = Vector3.DistanceSquared(position, mob.Position);
+            if (!(distance <= 25 * 25)) continue;
+            if (mob.Id == currentId)
+            {
+                id = mob.Id;
+                break;
+            }
+            if (distance > nearest) continue;
+            nearest = distance;
+            id = mob.Id;
+        }
+        if (id != 0) host.Focus(id);
     }
     private static void Notify(string message)
     {
@@ -342,14 +439,16 @@ public sealed unsafe class FarmController : IDisposable
 
 internal sealed unsafe partial class GameFarmHost : IBRankHost, IDisposable
 {
-    private IReadOnlyList<FarmMob>? tickMobs;
-    public void BeginTick()=>tickMobs=null;
+    // All consumers finish on the framework thread before the next update.
+    private readonly List<FarmMob> tickMobs = [];
+    private bool mobsLoaded;
+    public void BeginTick() => mobsLoaded = false;
     private readonly GameRotationApi rotationApi = new();
     public CombatRotationSession Rotation { get; }
     public GameFarmHost()=>Rotation=new(rotationApi);
     public void Dispose(){try{Rotation.Dispose();}finally{StopOwnedAttack();rotationApi.Dispose();}}
-    public float EngageDistance=>Rotation.Provider==RotationProvider.AE || Svc.Objects.LocalPlayer?.ClassJob.Value.Role is 3 or 4 ? 25 : 3;
-    public bool ManagesCombatMovement=>Rotation.Provider!=RotationProvider.AE;
+    public bool ManagesCombatMovement => (Rotation.Begun ? Rotation.Provider : Plugin.Configuration.Rotation) != RotationProvider.AE;
+    public float EngageDistance => !ManagesCombatMovement || Svc.Objects.LocalPlayer?.ClassJob.Value.Role is 3 or 4 ? 25 : 3;
     public FarmContext Context
     {
         get
@@ -365,12 +464,45 @@ internal sealed unsafe partial class GameFarmHost : IBRankHost, IDisposable
                 Svc.Condition[ConditionFlag.Diving], loading, Svc.ClientState.IsLoggedIn, p?.IsCasting ?? false);
         }
     }
-    public IReadOnlyList<FarmMob> Mobs => tickMobs ??= Svc.Objects.OfType<IBattleChara>()
-        .Where(b => b.NameId is > 0 && b.EntityId != 0xE0000000)
-        .Select(b => new FarmMob(b.GameObjectId, b.NameId, b.Position, b.CurrentHp, b.MaxHp, b.HitboxRadius)).ToList();
+    public IReadOnlyList<FarmMob> Mobs
+    {
+        get
+        {
+            if (mobsLoaded) return tickMobs;
+            tickMobs.Clear();
+            foreach (var obj in Svc.Objects)
+            {
+                if (obj is not IBattleChara b || b.EntityId == 0xE0000000) continue;
+                var nameId = b.NameId;
+                if (nameId != 0)
+                    tickMobs.Add(new(b.GameObjectId, nameId, b.Position, b.CurrentHp, b.MaxHp, b.HitboxRadius));
+            }
+            mobsLoaded = true;
+            return tickMobs;
+        }
+    }
     public bool NavigationReady => Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady") is { HasFunction: true } gate && gate.InvokeFunc();
-    public bool NavigationBusy => Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress").InvokeFunc() ||
-        Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning").InvokeFunc();
+    public bool PathRunning => Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning").InvokeFunc();
+    public bool NavigationBusy => Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress").InvokeFunc() || PathRunning;
+    public Vector3? NavigationPoint(Vector3 candidate, bool fly)
+    {
+        var query = fly ? "vnavmesh.Query.Voxel.NearestPoint" : "vnavmesh.Query.Mesh.NearestPointReachable";
+        try
+        {
+            var gate = Svc.PluginInterface.GetIpcSubscriber<Vector3, float, float, Vector3?>(query);
+            return gate.HasFunction ? gate.InvokeFunc(candidate, 1.5f, 1.5f) : null;
+        }
+        catch (Exception ex)
+        {
+            Svc.Log.Warning(ex, $"LuckyStarMOGAI 无法确认微调点，跳过本次调整 ({query})");
+            return null;
+        }
+    }
+    public void ReportNavigation(string message)
+    {
+        var c = Context;
+        Svc.Log.Information($"[LuckyStar] {message}，位置 {c.Position}，{c.Scope}，骑乘 {c.Mounted}，飞行 {c.Flying}，潜水 {c.Diving}");
+    }
     public bool MovementAllowed => Svc.PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Path.GetMovementAllowed") is { HasFunction: true } gate && gate.InvokeFunc();
     public bool Move(Vector3 p, bool fly) => Svc.PluginInterface.GetIpcSubscriber<Vector3, bool, bool>("vnavmesh.SimpleMove.PathfindAndMoveTo").InvokeFunc(p, fly);
     public Vector3? GroundPoint(Vector3 position)
@@ -397,8 +529,11 @@ internal sealed unsafe partial class GameFarmHost : IBRankHost, IDisposable
     }
     public void Focus(ulong id)
     {
-        var b = Svc.Objects.FirstOrDefault(b => b.GameObjectId == id);
-        if (b != null){focusedTarget=id;if(Svc.Targets.Target?.GameObjectId != id)Svc.Targets.Target = b;}
+        var current = Svc.Targets.Target;
+        var b = current?.GameObjectId == id ? current : Svc.Objects.SearchById(id);
+        if (b == null) return;
+        focusedTarget = id;
+        if (current?.GameObjectId != id) Svc.Targets.Target = b;
         if(b is IBattleChara battle && battle.CurrentHp>0 && Rotation.Provider!=RotationProvider.AE &&
             !Svc.Condition[ConditionFlag.InCombat] && !UIState.Instance()->WeaponState.AutoAttackState.IsAutoAttacking &&
             Svc.Objects.LocalPlayer is { } player && Vector3.Distance(player.Position,b.Position)<=3 && Environment.TickCount64>=nextAttack)

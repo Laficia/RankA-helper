@@ -8,6 +8,7 @@ public sealed class FarmProgress
 {
     public Dictionary<uint,int> Deaths { get; } = [];
     private readonly Dictionary<ulong,FarmMob> observed = [];
+    private readonly HashSet<ulong> present = [];
     private readonly HashSet<uint> announced = [];
     private readonly Queue<uint> completedKinds = [];
     private FarmProfile? profile;
@@ -32,9 +33,10 @@ public sealed class FarmProgress
     public void Observe(IReadOnlyList<FarmMob> mobs)
     {
         if(profile==null)return;
-        var present=new HashSet<ulong>();
-        foreach(var mob in mobs.Where(m=>profile.Names.Contains(m.NameId) && m.Id!=0 && m.MaxHp>0))
+        present.Clear();
+        foreach (var mob in mobs)
         {
+            if (mob.Id == 0 || mob.MaxHp == 0 || !profile.Names.Contains(mob.NameId)) continue;
             present.Add(mob.Id);
             if(observed.TryGetValue(mob.Id,out var previous) && previous.NameId==mob.NameId && previous.Hp>0 && mob.Hp==0)
             {
@@ -43,6 +45,7 @@ public sealed class FarmProgress
             }
             observed[mob.Id]=mob;
         }
-        foreach(var id in observed.Keys.Where(id=>!present.Contains(id)).ToArray())observed.Remove(id);
+        foreach (var id in observed.Keys)
+            if (!present.Contains(id)) observed.Remove(id);
     }
 }

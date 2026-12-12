@@ -112,6 +112,56 @@ internal static class BRankChecks
             patrol.Tick(200);
             Expect(patrol.Kills.Count == 0 && patrol.Running && host.Actions.Contains("fight:off"));
         });
+        Check("B patrol confirms delayed zero HP on the same untargetable mark only once", () =>
+        {
+            var (host, patrol) = BeginWithGoal(2, First.NameId);
+            host.Seen = [Sighting(First)];
+            patrol.Tick(0);
+            host.Seen = [Sighting(First, hp: 1) with { Targetable = false }];
+            patrol.Tick(100);
+            Expect(patrol.Kills.Count == 0 && host.Actions.Last() == "fight:off");
+            host.Seen = [Sighting(First, hp: 0)];
+            patrol.Tick(200);
+            patrol.Tick(300);
+            Expect(patrol.Running && patrol.Kills.GetValueOrDefault(First.NameId) == 1);
+        });
+        Check("B patrol resumes an engaged mark when targetability returns", () =>
+        {
+            var (host, patrol) = Begin(First.NameId, Second.NameId);
+            host.Seen = [Sighting(First)];
+            patrol.Tick(0);
+            host.Seen = [Sighting(First) with { Targetable = false }, Sighting(Second, 2)];
+            patrol.Tick(100);
+            host.Seen = [Sighting(First, position: new(2, 0, 0)), Sighting(Second, 2)];
+            patrol.Tick(200);
+            Expect(host.Actions.SequenceEqual(["focus:1", "fight:on", "fight:off", "focus:1", "fight:on"]));
+            Expect(patrol.Kills.Count == 0);
+        });
+        Check("B patrol drops stale, missing or reused target identities before a corpse can count", () =>
+        {
+            foreach (var replacement in new BRankSighting?[] { null, Sighting(Second, hp: 0),
+                Sighting(First, 2, hp: 0), Sighting(First, hp: 0) with { BaseId = 1337 } })
+            {
+                var (host, patrol) = Begin(First.NameId, Second.NameId);
+                host.Seen = [Sighting(First)];
+                patrol.Tick(0);
+                host.Seen = [Sighting(First) with { Targetable = false }];
+                patrol.Tick(100);
+                host.Seen = replacement.HasValue ? [replacement.Value] : [];
+                patrol.Tick(200);
+                host.Seen = [Sighting(First, hp: 0)];
+                patrol.Tick(300);
+                Expect(patrol.Running && patrol.Kills.Count == 0);
+            }
+            var (staleHost, stalePatrol) = Begin(First.NameId);
+            staleHost.Seen = [Sighting(First)];
+            stalePatrol.Tick(0);
+            staleHost.Seen = [Sighting(First) with { Targetable = false }];
+            stalePatrol.Tick(100);
+            staleHost.Seen = [Sighting(First, hp: 0)];
+            stalePatrol.Tick(2000);
+            Expect(stalePatrol.Running && stalePatrol.Kills.Count == 0);
+        });
         Check("B patrol interrupts flight for a sighting and lands near the target before combat", () =>
         {
             var (host, patrol) = Begin(First.NameId);
@@ -141,6 +191,122 @@ internal static class BRankChecks
             patrol.Tick(100);
             Expect(host.Moves.Count == 0 && patrol.Running);
         });
+        Check("B patrol attacks immediately on foot after its route has stopped", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Seen = [Sighting(First, position: new(6, 0, 0))];
+            patrol.Tick(0);
+            host.Ctx = host.Ctx with { Position = new(5, 0, 0) };
+            patrol.Tick(100);
+            Expect(host.Actions.SequenceEqual(["stop", "focus:1", "fight:on"]));
+            Expect(!host.NavBusy && host.Moves.Count == 1);
+        });
+        Check("B patrol waits for navigation to be idle even when the target is in range", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Seen = [Sighting(First)];
+            host.NavBusy = true;
+            patrol.Tick(0);
+            Expect(!patrol.Running && host.NavBusy && host.Actions.Count == 0);
+        });
+        Check("B patrol stops on verified reach, even beyond the distance estimate and during a detour", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.AllowProjection = true;
+            host.Seen = [Sighting(Second, 2), Sighting(First, position: new(7, 0, 0))];
+            patrol.Tick(0);
+            patrol.Tick(5000);
+            Expect(host.Moves.Count == 2 && host.Moves.All(move => !move.Fly));
+            host.Reach = AttackReach.InRange;
+            patrol.Tick(5100);
+            host.Seen = [Sighting(Second, 2), Sighting(First, position: new(8, 0, 0))];
+            patrol.Tick(5200);
+            Expect(host.Actions.SequenceEqual(["stop", "stop", "focus:1", "fight:on", "focus:1"]));
+            Expect(!host.NavBusy && host.Moves.Count == 2 && patrol.Kills.Count == 0);
+        });
+        Check("B patrol uses a short ground sidestep for blocked sight and never attacks an unselected mark", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.AllowProjection = true;
+            host.Reach = AttackReach.Blocked;
+            host.Seen = [Sighting(Second, 2), Sighting(First, position: new(2, 0, 0))];
+            patrol.Tick(0);
+            patrol.Tick(299);
+            Expect(host.Moves.Count == 0 && host.Actions.Count == 0);
+            patrol.Tick(300);
+            Expect(host.Moves is [{ Fly: false }] && Math.Abs(host.Moves[0].Point.Z) >= 1);
+            host.Reach = AttackReach.InRange;
+            patrol.Tick(400);
+            Expect(host.Actions.SequenceEqual(["stop", "focus:1", "fight:on"]) && !host.NavBusy);
+            host.Reach = AttackReach.Blocked;
+            patrol.Tick(500);
+            patrol.Tick(800);
+            Expect(host.NavBusy && host.Actions.Last() == "fight:off");
+            host.Seen = [Sighting(Second, 2)];
+            patrol.Tick(900);
+            Expect(!host.NavBusy && host.Actions.Last() == "stop" && patrol.Kills.Count == 0);
+            Expect(!host.Actions.Contains("focus:2"));
+        });
+        Check("B patrol honors an out-of-range result while close and never moves during a cast", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Seen = [Sighting(First, position: new(2, 0, 0))];
+            host.Reach = AttackReach.OutOfRange;
+            host.Ctx = host.Ctx with { Casting = true };
+            patrol.Tick(0);
+            Expect(host.Actions.Count == 0 && host.Moves.Count == 0);
+            host.Ctx = host.Ctx with { Casting = false };
+            patrol.Tick(100);
+            Expect(host.Moves is [{ Fly: false }] && host.Actions.Count == 0);
+            host.Reach = AttackReach.InRange;
+            patrol.Tick(200);
+            Expect(host.Actions.SequenceEqual(["stop", "focus:1", "fight:on"]));
+        });
+        Check("B patrol keeps the 30-second damage deadline through combat repositioning", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Seen = [Sighting(First, position: new(2, 0, 0))];
+            patrol.Tick(0);
+            host.Reach = AttackReach.OutOfRange;
+            patrol.Tick(15000);
+            host.Ctx = host.Ctx with { Position = new(1, 0, 0) };
+            host.Reach = AttackReach.InRange;
+            patrol.Tick(15500);
+            Expect(patrol.Running && host.Actions.Last() == "fight:on");
+            patrol.Tick(30000);
+            Expect(!patrol.Running && patrol.State.Contains("未掉血") && patrol.Kills.Count == 0);
+        });
+        Check("B patrol allows a long approach with movement, but requires damage after engaging", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            host.Seen = [Sighting(First, position: new(95, 0, 0))];
+            for (var now = 0; now <= 30000; now += 1000)
+            {
+                host.Ctx = host.Ctx with { Position = new(now / 400f, 9, 0) };
+                patrol.Tick(now);
+            }
+            Expect(host.NavBusy && host.Moves.Count == 1 && !host.Actions.Contains("stop"));
+            host.Ctx = host.Ctx with { Position = host.Moves[0].Point };
+            patrol.Tick(31000);
+            host.Ctx = host.Ctx with { Mounted = false, Flying = false, Position = new(95, 0, 0) };
+            patrol.Tick(31200);
+            Expect(host.Actions.Last() == "fight:on");
+            patrol.Tick(61200);
+            Expect(!patrol.Running && patrol.State.Contains("未掉血"));
+        });
+        Check("B patrol still releases a stalled target approach and honors the retry interval", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Seen = [Sighting(First, position: new(7, 0, 0))];
+            patrol.Tick(0);
+            patrol.Tick(15100);
+            Expect(!host.NavBusy && host.Actions.Last() == "stop");
+            patrol.Tick(15200);
+            Expect(host.Moves.Count == 1);
+            patrol.Tick(30200);
+            Expect(host.Moves.Count == 2 && host.NavBusy);
+        });
         Check("B patrol tries the next waypoint after a failed path", () =>
         {
             var (host, patrol) = Begin(First.NameId);
@@ -153,6 +319,75 @@ internal static class BRankChecks
             patrol.Tick(2000);
             Expect(host.Moves.Count == 2 && host.Moves[0] != host.Moves[1]);
         });
+        Check("B patrol resumes the same flight after a detour without skipping or counting the point", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            host.AllowProjection = true;
+            patrol.Tick(0);
+            patrol.Tick(100);
+            patrol.Tick(5099);
+            Expect(host.Moves.Count == 1);
+            patrol.Tick(5100);
+            Expect(host.Moves.Count == 2 && host.Moves[1].Fly && patrol.State.Contains("微调"));
+            host.Ctx = host.Ctx with { Position = host.Moves[1].Point };
+            host.NavBusy = false;
+            patrol.Tick(5200);
+            Expect(host.Moves.Count == 3 && host.Moves[0] == host.Moves[2] && host.NavBusy);
+            Expect(patrol.Running && patrol.Kills.Count == 0 && patrol.Laps == 0);
+            host.Ctx = host.Ctx with { Position = host.Moves[2].Point };
+            patrol.Tick(5300);
+            patrol.Tick(5600);
+            patrol.Tick(5700);
+            Expect(host.Moves.Count == 4 && host.Moves[3].Point.X == 220);
+        });
+        Check("B patrol never resubmits or stops someone else's path after an observed cancellation", () =>
+        {
+            foreach (var pending in new[] { false, true })
+            {
+                var (host, patrol) = Begin(First.NameId);
+                host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+                patrol.Tick(0);
+                patrol.Tick(100);
+                patrol.Tick(200);
+                host.NavBusy = host.Calculating = pending;
+                patrol.Tick(300);
+                patrol.Tick(3000);
+                Expect(!patrol.Running && host.NavBusy == pending && host.Moves.Count == 1);
+                Expect(host.Actions.Count == 0 && patrol.Kills.Count == 0);
+            }
+        });
+        Check("B patrol stops on an interrupted sidestep instead of trying another side", () =>
+        {
+            var (host, patrol) = Begin(First.NameId);
+            host.AllowProjection = true;
+            host.Reach = AttackReach.Blocked;
+            host.Seen = [Sighting(First, position: new(2, 0, 0))];
+            patrol.Tick(0);
+            patrol.Tick(300);
+            patrol.Tick(400);
+            host.NavBusy = false;
+            patrol.Tick(500);
+            patrol.Tick(10000);
+            Expect(!patrol.Running && host.Moves.Count == 1 && host.Actions.Count == 0);
+        });
+        Check("B patrol prioritizes external cancellation over a new or moving mark on the same tick", () =>
+        {
+            foreach (var chasing in new[] { false, true })
+            {
+                var (host, patrol) = Begin(First.NameId);
+                host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+                if (chasing) host.Seen = [Sighting(First, position: new(50, 0, 0))];
+                patrol.Tick(0);
+                patrol.Tick(100);
+                patrol.Tick(200);
+                host.NavBusy = false;
+                host.Seen = [Sighting(First, position: new(70, 0, 0))];
+                patrol.Tick(2300);
+                patrol.Tick(3000);
+                Expect(!patrol.Running && host.Moves.Count == 1 && host.Actions.Count == 0);
+            }
+        });
         Check("B patrol gives up when every waypoint failed to resolve", () =>
         {
             var (host, patrol) = Begin(First.NameId);
@@ -160,6 +395,75 @@ internal static class BRankChecks
             patrol.Tick(0);
             patrol.Tick(100);
             Expect(!patrol.Running && host.Moves.Count == 0);
+        });
+        Check("B patrol retries only unresolved points on the next lap", () =>
+        {
+            var host = new Host();
+            var patrol = new BRankPatrol(host);
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            host.FailFirst.Add(new(160, 0));
+            Expect(patrol.Start(Ruby with { Points = [new(0, 0), new(160, 0)] }, [First.NameId], 1));
+            for (var now = 0; now <= 3500; now += 100) patrol.Tick(now);
+            Expect(patrol.Running && patrol.Laps == 1);
+            Expect(host.Queries.SequenceEqual([new Vector2(0, 0), new Vector2(160, 0), new Vector2(160, 0)]));
+            Expect(host.Moves.Count == 1 && host.Moves[0].Point == new Vector3(160, 5, 0));
+        });
+        Check("B patrol shortens a nearest-neighbor backtrack while still visiting every stop", () =>
+        {
+            var host = new Host();
+            host.Ctx = host.Ctx with { Position = new(0, 5, 0), Mounted = true, Flying = true };
+            var patrol = new BRankPatrol(host);
+            var map = Ruby with { Points = [new(100, 0), new(200, 0), new(400, 0), new(-120, 0)] };
+            Expect(patrol.Start(map, [First.NameId], 1));
+            for (var now = 0; now <= 5000 && patrol.Laps == 0; now += 100)
+            {
+                patrol.Tick(now);
+                if (host.NavBusy) host.Ctx = host.Ctx with { Position = host.Moves[^1].Point };
+            }
+            // Moving right first would end with a 520m return flight (920m total).
+            Expect(patrol.Laps == 1 && host.Moves.Select(move => move.Point.X).SequenceEqual([-120f, 100f, 200f, 400f]));
+        });
+        Check("B patrol returns to grouped stops outside the actual observation radius", () =>
+        {
+            var host = new Host();
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            var patrol = new BRankPatrol(host);
+            Expect(patrol.Start(Ruby with { Points = [new(160, 0), new(203, 0)] }, [First.NameId], 1));
+            patrol.Tick(0);
+            patrol.Tick(100);
+            host.Ctx = host.Ctx with { Position = new(153, 5, 0) };
+            patrol.Tick(200);
+            patrol.Tick(500);
+            patrol.Tick(600);
+            Expect(patrol.Laps == 0 && host.Moves.Select(move => move.Point.X).SequenceEqual([160f, 203f]));
+        });
+        Check("B patrol replans remaining stops from the actual post-combat position and keeps the kill count", () =>
+        {
+            var (host, patrol) = BeginWithGoal(2, First.NameId);
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            patrol.Tick(0);
+            patrol.Tick(100);
+            host.Ctx = host.Ctx with { Position = new(160, 5, 0) };
+            patrol.Tick(200);
+            patrol.Tick(500);
+            patrol.Tick(600);
+            Expect(host.Moves[^1].Point.X == 220);
+
+            host.Ctx = host.Ctx with { Mounted = false, Flying = false, Position = new(405, 5, 0) };
+            host.Seen = [Sighting(First, position: host.Ctx.Position)];
+            patrol.Tick(700);
+            host.Seen = [Sighting(First, hp: 0)];
+            patrol.Tick(800);
+            host.Ctx = host.Ctx with { Mounted = true, Flying = true };
+            patrol.Tick(1200);
+            Expect(host.Moves[^1].Point.X == 390 && patrol.Kills.GetValueOrDefault(First.NameId) == 1);
+            for (var now = 1300; now <= 4500 && patrol.Laps == 0; now += 100)
+            {
+                if (host.NavBusy) host.Ctx = host.Ctx with { Position = host.Moves[^1].Point };
+                patrol.Tick(now);
+            }
+            Expect(patrol.Laps == 1 && patrol.Kills.GetValueOrDefault(First.NameId) == 1);
+            Expect(host.Moves.Select(move => move.Point.X).SequenceEqual([160f, 220f, 390f, 220f]));
         });
         Check("B patrol drops the session on world, territory or instance change", () =>
         {
@@ -214,15 +518,25 @@ internal static class BRankChecks
         public List<BRankSighting> Seen = [];
         public List<string> Actions = [];
         public List<(Vector3 Point, bool Fly)> Moves = [];
-        public bool NavBusy, Resolve = true;
+        public List<Vector2> Queries = [];
+        public HashSet<Vector2> FailFirst = [];
+        public bool NavBusy, Calculating, AllowProjection, Resolve = true;
+        public AttackReach Reach;
         public FarmContext Context => Ctx;
         public IReadOnlyList<FarmMob> Mobs => [];
-        public IEnumerable<BRankSighting> HuntSightings => Seen;
+        public void CollectHuntSightings(ReadOnlySpan<BRankMark> marks, List<BRankSighting> results) => results.AddRange(Seen);
         public bool NavigationReady => true;
         public bool NavigationBusy => NavBusy;
+        public bool PathRunning => NavBusy && !Calculating;
+        public Vector3? NavigationPoint(Vector3 candidate, bool fly) => AllowProjection ? candidate : null;
+        public AttackReach ProbeAttack(FarmMob mob) => Reach;
         public bool MovementAllowed => true;
         public float HuntAttackRange => 2.8f;
-        public Vector3? ResolveHuntPoint(Vector2 point, float playerHeight) => Resolve ? new(point.X, 5, point.Y) : null;
+        public Vector3? ResolveHuntPoint(Vector2 point, float playerHeight)
+        {
+            Queries.Add(point);
+            return Resolve && !FailFirst.Remove(point) ? new(point.X, 5, point.Y) : null;
+        }
         public bool Move(Vector3 position, bool fly) { Moves.Add((position, fly)); NavBusy = true; return true; }
         public bool MoveDirect(Vector3 position, bool fly) => throw new NotSupportedException();
         public void StopMovement() { Actions.Add("stop"); NavBusy = false; }

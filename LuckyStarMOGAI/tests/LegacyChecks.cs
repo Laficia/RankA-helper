@@ -1,4 +1,5 @@
 using LuckyStar;
+using Dalamud.Game.ClientState.Conditions;
 using ECommons.DalamudServices;
 using System.Numerics;
 
@@ -11,6 +12,285 @@ internal static class LegacyChecks
         static void Assert(bool value){if(!value)throw new Exception("original patrol assertion failed");}
         static void Tick()=>Svc.Framework.Tick();
         static List<string> Flights()=>LegacyRuntime.Commands.Where(c=>c.StartsWith("/vnav flyto ")).ToList();
+        Check("idle stop and repeated stop leave other navigation and rotation alone", () =>
+        {
+            using var patrol = new LegacyFarmController();
+            patrol.Stop();
+            Assert(LegacyRuntime.Commands.Count == 0);
+            patrol.Start([(10, 0, 0)]);
+            patrol.Stop();
+            var afterStop = LegacyRuntime.Commands.Count;
+            patrol.Stop();
+            Assert(LegacyRuntime.Commands.Count == afterStop);
+        });
+        Check("empty route and empty selected names never turn on a rotation", () =>
+        {
+            using var patrol = new LegacyFarmController();
+            try { patrol.Start([]); throw new Exception("empty route accepted"); }
+            catch (InvalidOperationException) { }
+            try { patrol.Start([(10, 0, 0)], []); throw new Exception("empty selection accepted"); }
+            catch (InvalidOperationException) { }
+            patrol.Stop();
+            Assert(!patrol.IsRunning && LegacyRuntime.Commands.Count == 0);
+        });
+        Check("loading without a player suspends the original route and arrival check", () =>
+        {
+            using var patrol = new LegacyFarmController();
+            var player = Svc.Objects.LocalPlayer!;
+            Svc.Objects.LocalPlayer = null;
+            try { patrol.Start([(10, 0, 0)]); throw new Exception("empty scene accepted"); }
+            catch (InvalidOperationException) { }
+            Assert(!patrol.IsRunning && LegacyRuntime.Commands.Count == 0);
+            Svc.Objects.LocalPlayer = player;
+            patrol.Start([(10, 0, 0)]);
+            Tick();
+            Tick();
+            Svc.Objects.LocalPlayer = null;
+            Tick();
+            Assert(patrol.DataIndex == 0 && Flights().Count == 1 && LegacyRuntime.Actions.Count == 0);
+            player.Position = new(10, 0, 0);
+            Svc.Objects.LocalPlayer = player;
+            Tick();
+            Assert(patrol.DataIndex == 1 && Flights().Count == 1);
+        });
+        Check("mount and dismount wait for confirmation without repeating commands each frame", () =>
+        {
+            using var patrol = new LegacyFarmController(false);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
+            patrol.Start([(2, 0, 0)]);
+            for (var t = 0; t < 250; t += 10) patrol.Tick(t);
+            Assert(LegacyRuntime.Actions.SequenceEqual([9u]));
+            Svc.Condition[ConditionFlag.Mounted] = true;
+            patrol.Tick(250);
+            Assert(LegacyRuntime.Actions.SequenceEqual([9u, 2u]));
+            Svc.Condition[ConditionFlag.InFlight] = true;
+            Svc.Objects.Add(new LegacyMob(113, new(2, 0, 0), false));
+            for (var t = 260; t < 500; t += 10) patrol.Tick(t);
+            Assert(LegacyRuntime.Actions.SequenceEqual([9u, 2u, 23u]));
+            Assert(LegacyRuntime.Commands.Count(c => c == "/vnav stop") == 2);
+            patrol.Tick(1200);
+            Assert(LegacyRuntime.Actions.Count(a => a == 23) == 2);
+            patrol.Stop();
+            patrol.Start([(20, 0, 0)]);
+            Assert(patrol.State == "准备农怪" && patrol.PosDistance == 0);
+        });
+        Check("takeoff retries are throttled until actual flight is confirmed", () =>
+        {
+            using var patrol = new LegacyFarmController(false);
+            Svc.Condition[ConditionFlag.InFlight] = false;
+            patrol.Start([(10, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(100);
+            patrol.Tick(1499);
+            Assert(patrol.NeedToTakeOff && LegacyRuntime.Actions.SequenceEqual([2u]) && Flights().Count == 0);
+            patrol.Tick(1500);
+            Assert(patrol.NeedToTakeOff && LegacyRuntime.Actions.SequenceEqual([2u, 2u]));
+            Svc.Condition[ConditionFlag.InFlight] = true;
+            patrol.Tick(1600);
+            patrol.Tick(1700);
+            Assert(!patrol.NeedToTakeOff && Flights().Single() == "/vnav flyto 10 0 0");
+        });
+        Check("manual rotation ignores nearby unselected species at a preset point", () =>
+        {
+            using var patrol = new LegacyFarmController();
+            var focus = 0;
+            patrol.SetRotationCallbacks(_ => { }, () => focus++);
+            patrol.Start([(10, 0, 0), (35, 0, 0)], [10701]);
+            Tick();
+            Tick();
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            Svc.Objects.Add(new LegacyMob(10697, new(10, 0, 0), false));
+            Tick();
+            Assert(patrol.DataIndex == 1 && focus == 0 && !LegacyRuntime.Actions.Contains(23));
+            Tick();
+            Tick();
+            Svc.Objects.LocalPlayer.Position = new(35, 0, 0);
+            Svc.Objects.Add(new LegacyMob(10701, new(35, 0, 0), false));
+            Tick();
+            Assert(LegacyRuntime.Actions.Last() == 23);
+            Svc.Condition[ConditionFlag.Mounted] = false;
+            Svc.Condition[ConditionFlag.InFlight] = false;
+            Tick();
+            Assert(focus == 1 && Flights().Count == 2);
+        });
+        Check("first spawn delay uses a 64-bit millisecond deadline", () =>
+        {
+            using var patrol = new LegacyFarmController(false);
+            Plugin.Configuration.DelayEnable = true;
+            Plugin.Configuration.DelayTime = int.MaxValue;
+            patrol.Start([(10, 0, 0)]);
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            for (var frame = 0; frame < 7; frame++) patrol.Tick(frame);
+            Assert(patrol.WaitingFirst);
+            Svc.Objects.Add(new LegacyMob(113, new(10, 0, 0), false));
+            patrol.Tick(10);
+            patrol.Tick(1000);
+            Assert(patrol.WaitingFirst && !LegacyRuntime.Actions.Contains(23));
+            patrol.Tick(11 + int.MaxValue * 1000L);
+            Assert(!patrol.WaitingFirst && LegacyRuntime.Actions.Last() == 23);
+        });
+        Check("a stuck flight offsets once and resumes its original preset before advancing", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(100, 10, 0), (150, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            host.Busy = true;
+            var now = 100L;
+            while (now <= 30000 && host.Moves.Count == 0)
+            {
+                patrol.Tick(now);
+                now += 100;
+            }
+            Assert(patrol.IsRunning && patrol.DataIndex == 0 && host.Moves.Count == 1);
+            var offset = host.Moves[0];
+            Assert(offset.Fly && offset.Goal.Length() is > 0 and < 20);
+            Svc.Objects.LocalPlayer!.Position = offset.Goal;
+            host.Busy = false;
+            for (var i = 0; i < 30 && host.Moves.Count == 1; i++) patrol.Tick(now += 100);
+            Assert(patrol.IsRunning && patrol.DataIndex == 0);
+            Assert(host.Moves.Count == 2 && host.Moves[1] == (new Vector3(100, 10, 0), true));
+            Assert(Flights().SequenceEqual(["/vnav flyto 100 10 0"]));
+            Svc.Objects.LocalPlayer.Position = new(100, 10, 0);
+            host.Busy = false;
+            patrol.Tick(now += 100);
+            Assert(patrol.DataIndex == 1 && patrol.NeedToTakeOff);
+        });
+        Check("a manually stopped flight never starts a detour or cancels another path", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(100, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            host.Busy = true;
+            patrol.Tick(200);
+            var sent = LegacyRuntime.Commands.Count(c => c == "/vnav stop");
+            host.Busy = false;
+            for (var now = 300; now < 10000 && patrol.IsRunning; now += 100) patrol.Tick(now);
+            Assert(!patrol.IsRunning && host.Moves.Count == 0 && host.Stops == 0);
+            Assert(LegacyRuntime.Commands.Count(c => c == "/vnav stop") == sent && Flights().Count == 1);
+        });
+        Check("another active path at launch is left untouched", () =>
+        {
+            var host = new PatrolHost { Busy = true };
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(100, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            Assert(!patrol.IsRunning && host.Busy && host.Stops == 0);
+            Assert(!LegacyRuntime.Commands.Any(c => c.StartsWith("/vnav ")));
+        });
+        Check("loading and cutscenes never count towards flight stall time", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(100, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            host.Busy = true;
+            patrol.Tick(100);
+            patrol.SuspendNavigation(60000);
+            patrol.Tick(60050);
+            Assert(patrol.IsRunning && host.Moves.Count == 0 && Flights().Count == 1);
+        });
+        Check("on-foot positioning follows the rotation's selected target and returns to preset order", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host, () => 42);
+            patrol.SetRotationCallbacks(_ => { }, () => { });
+            patrol.Start([(10, 0, 0), (50, 0, 0)], [113]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            host.Seen.Add(new(41, 113, new(11, 0, 0), 100, 100));
+            host.Seen.Add(new(42, 113, new(24, 0, 0), 100, 100));
+            patrol.Tick(20);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
+            for (var now = 100; now <= 2500 && host.Moves.Count == 0; now += 100) patrol.Tick(now);
+            Assert(host.Moves.Count == 1 && !host.Moves[0].Fly && host.Moves[0].Goal.X > 15);
+            Svc.Objects.LocalPlayer.Position = new(22, 0, 0);
+            patrol.Tick(2600);
+            Assert(!host.Busy && patrol.DataIndex == 0);
+            host.Seen[1] = host.Seen[1] with { Position = new(23, 0, 0) };
+            patrol.Tick(3000);
+            Assert(host.Moves.Count == 1);
+            host.Seen.Clear();
+            patrol.Tick(3100);
+            Assert(patrol.DataIndex == 1 && patrol.NeedToTakeOff);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = true;
+            patrol.Tick(3200);
+            patrol.Tick(3300);
+            Assert(Flights().SequenceEqual(["/vnav flyto 10 0 0", "/vnav flyto 50 0 0"]));
+        });
+        Check("standing inside attack range or targeting an unselected species never triggers positioning", () =>
+        {
+            var host = new PatrolHost();
+            ulong id = 1;
+            using var patrol = new LegacyFarmController(false, host, () => id);
+            patrol.SetRotationCallbacks(_ => { }, () => { });
+            patrol.Start([(10, 0, 0)], [113]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            host.Seen.Add(new(1, 113, new(11, 0, 0), 100, 100));
+            host.Seen.Add(new(2, 10701, new(25, 0, 0), 100, 100));
+            patrol.Tick(20);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
+            for (var now = 100; now <= 3000; now += 100) patrol.Tick(now);
+            id = 2;
+            for (var now = 3100; now <= 6000; now += 100) patrol.Tick(now);
+            Assert(patrol.IsRunning && host.Moves.Count == 0 && host.Stops == 0);
+        });
+        Check("losing the rotation target stops only the current approach", () =>
+        {
+            var host = new PatrolHost();
+            ulong id = 1;
+            using var patrol = new LegacyFarmController(false, host, () => id);
+            patrol.Start([(10, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            host.Seen.Add(new(1, 113, new(22, 0, 0), 100, 100));
+            patrol.Tick(20);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
+            for (var now = 100; now <= 2500 && !host.Busy; now += 100) patrol.Tick(now);
+            Assert(host.Busy && host.Moves.Count == 1);
+            id = 0;
+            patrol.Tick(2600);
+            Assert(!host.Busy && host.Stops == 1 && patrol.IsRunning && patrol.DataIndex == 0);
+            host.Busy = true;
+            patrol.Stop();
+            Assert(host.Busy && host.Stops == 1 && LegacyRuntime.Commands.Count(c => c == "/vnav stop") == 2);
+        });
+        Check("a blocked AE target prompts a short sidestep that ends as soon as attacks work", () =>
+        {
+            var host = new PatrolHost { Reach = AttackReach.InRange };
+            using var patrol = new LegacyFarmController(false, host, () => 42);
+            patrol.Start([(10, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            Svc.Objects.LocalPlayer!.Position = new(10, 0, 0);
+            host.Seen.Add(new(42, 113, new(18, 0, 0), 100, 100));
+            patrol.Tick(20);
+            Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
+            patrol.Tick(100);
+            Assert(host.Moves.Count == 0);
+            host.Reach = AttackReach.Blocked;
+            patrol.Tick(1000);
+            Assert(host.Moves.Count == 0);
+            patrol.Tick(1600);
+            var step = host.Moves.Single();
+            Assert(!step.Fly && Math.Abs(step.Goal.Z) > 1 &&
+                Vector3.Distance(step.Goal, Svc.Objects.LocalPlayer.Position) < 4);
+            host.Reach = AttackReach.InRange;
+            patrol.Tick(1700);
+            host.Seen[0] = host.Seen[0] with { Position = new(24, 0, 0) };
+            patrol.Tick(2100);
+            Assert(!host.Busy && host.Stops == 1 && host.Moves.Count == 1);
+            Assert(patrol.IsRunning && patrol.DataIndex == 0 && Flights().Count == 1);
+        });
         Check("AE retains the original on, mode7, pull and stop commands",()=>{
             using var c=new LegacyFarmController();c.Start([(10,0,0)]);
             Assert(LegacyRuntime.Commands.SequenceEqual(["/aeTargetSelector on","/aeTargetSelector mode7","/aepull on"]));
@@ -49,5 +329,37 @@ internal static class LegacyChecks
                 c.Stop();rotation.End();Assert(!rotation.Begun);
             });
         return count;
+    }
+
+    private sealed class PatrolHost : IFarmHost
+    {
+        public bool Busy;
+        public AttackReach Reach;
+        public int Stops;
+        public List<FarmMob> Seen = [];
+        public List<(Vector3 Goal, bool Fly)> Moves = [];
+        public FarmContext Context => new(true, new(1, 147, 0), Svc.Objects.LocalPlayer!.Position, false,
+            false, false, Svc.Condition[ConditionFlag.Mounted], Svc.Condition[ConditionFlag.InFlight], false);
+        public IReadOnlyList<FarmMob> Mobs => Seen;
+        public float EngageDistance => 3;
+        public AttackReach ProbeAttack(FarmMob mob) => Reach;
+        public bool NavigationReady => true;
+        public bool NavigationBusy => Busy;
+        public bool PathRunning => Busy;
+        public bool MovementAllowed => true;
+        public Vector3? NavigationPoint(Vector3 candidate, bool fly) => candidate;
+        public bool Move(Vector3 position, bool fly)
+        {
+            Moves.Add((position, fly));
+            Busy = true;
+            return true;
+        }
+        public void StopMovement() { Busy = false; Stops++; }
+        public bool MoveDirect(Vector3 position, bool fly) => throw new NotSupportedException();
+        public void SetCombat(bool enabled) => throw new NotSupportedException();
+        public void Focus(ulong id) => throw new NotSupportedException();
+        public void Mount() => throw new NotSupportedException();
+        public void TakeOff() => throw new NotSupportedException();
+        public void Dismount() => throw new NotSupportedException();
     }
 }

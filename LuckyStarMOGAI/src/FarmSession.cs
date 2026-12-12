@@ -17,12 +17,18 @@ public readonly record struct FarmContext(bool Ready, FarmScope Scope, Vector3 P
     bool Dead, bool Busy, bool Combat, bool Mounted, bool Flying, bool Diving,
     bool Loading = false, bool LoggedIn = true, bool Casting = false);
 
+public enum AttackReach { Unknown, InRange, OutOfRange, Blocked }
+
 public interface IFarmHost
 {
     FarmContext Context { get; }
     IReadOnlyList<FarmMob> Mobs { get; }
     bool NavigationReady { get; }
     bool NavigationBusy { get; }
+    bool PathRunning => NavigationBusy;
+    Vector3? NavigationPoint(Vector3 candidate, bool fly) => null;
+    void ReportNavigation(string message) { }
+    AttackReach ProbeAttack(FarmMob mob) => AttackReach.Unknown;
     bool MovementAllowed { get; }
     float EngageDistance => 25;
     bool ManagesCombatMovement => EngageDistance < 25;
@@ -50,21 +56,23 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
     public int Index { get; private set; }
     public int RoundsCompleted { get; private set; }
     public int RoutesSubmitted { get; private set; }
-    public object NavigationDiagnostics=>new{Moving=_moving,FlightApproach=flightApproach,OnFootApproach=onFootApproach,
-        Target=_target,Goal=new{_moveGoal.X,_moveGoal.Y,_moveGoal.Z},RoutesSubmitted};
+    public object NavigationDiagnostics=>new{Moving=_moving || positioning.Moving,FlightApproach=flightApproach,OnFootApproach=onFootApproach,
+        Target=_target,Goal=new{_moveGoal.X,_moveGoal.Y,_moveGoal.Z},RoutesSubmitted,Recovery=navigation.Diagnostics,Positioning=positioning.State};
     public FarmProgress Progress { get; } = sharedProgress ?? new();
     public Dictionary<uint, int> Deaths => Progress.Deaths;
     public bool Completed { get; private set; }
     public bool MountBetweenTargets { get; set; } = true;
     public bool FlyBetweenTargets { get; set; } = true;
     private readonly FarmTravel travel = new(host);
+    private readonly FarmNavigationRecovery navigation = new(host);
+    private readonly CombatPositioning positioning = new(host);
     private bool onFootApproach;
     private bool flightApproach;
     private bool firstTargetDelayPending;
     public int DelaySeconds { get; set; }
     private List<Vector3> _points = [];
     private FarmScope _scope;
-    private bool _moving, _combatOn, _chasing, _approachingTarget;
+    private bool _moving, _combatOn, _approachingTarget;
     private long _moveAt, _progressAt, _waitUntil, _targetSince;
     private Vector3 _lastProgress, _moveGoal;
     private ulong _target;
@@ -86,7 +94,7 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
             Vector3.Distance(m.Position, c.Position) <= 120 && Math.Abs(m.Position.Y - c.Position.Y) <= 18)))
             return Reject("附近未找到每种已勾选的小怪；请靠近两类观梦螺，或调整勾选后重试");
         Profile = profile; _scope = c.Scope; _points = Order(valid, c.Position);
-        Index = 0; RoundsCompleted = RoutesSubmitted = 0; _moving = _chasing = _approachingTarget = false; _target = 0; _combatOn = false;
+        Index = 0; RoundsCompleted = RoutesSubmitted = 0; _moving = _approachingTarget = false; _target = 0; _combatOn = false;
         _waitUntil = now; _targetSince = now;
         if(sharedProgress==null)Progress.Reset(profile);
         Completed=false;targetName=0;onFootApproach=flightApproach=false;firstTargetDelayPending=true;travel.Reset();Running = true; State = "准备农怪";
@@ -100,13 +108,15 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
         if (Running)
         {
             Running = false;
-            try { if (_moving) host.StopMovement(); }
+            try { ReleaseMovement(); positioning.Reset(); }
             finally { if (_combatOn) host.SetCombat(false); }
         }
         _moving = _combatOn = false; _target = 0; State = reason;
     }
 
-    public void Tick(long now)
+    public void Tick(long now) => Tick(now, progressObserved: false);
+
+    internal void Tick(long now, bool progressObserved)
     {
         if (!Running || Profile is not { } profile) return;
         var c = host.Context;
@@ -116,17 +126,17 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
         var mobs = host.Mobs;
         if (profile.StopOnName != 0 && mobs.Any(m => m.NameId == profile.StopOnName && m.Hp > 0))
         { Stop("发现巨大鳐，已停止农怪；请通知狩猎玩家"); return; }
-        Progress.Observe(mobs);
+        if (!progressObserved) Progress.Observe(mobs);
         if(Progress.Completed){Completed=true;Stop("已勾选小怪的数量目标全部完成，农怪已停止");host.ClearTarget();return;}
         if(_target!=0 && Progress.Done(targetName))
-        {Combat(false);host.ClearTarget();_target=0;targetName=0;onFootApproach=false;}
+        {positioning.Reset();Combat(false);host.ClearTarget();_target=0;targetName=0;onFootApproach=false;}
         if (c.Busy) { Stop("角色正在切图、过场或执行其他操作，农怪已停止"); return; }
         if (profile.Ground && c.Diving) { Stop("已离开洞穴陆地，农怪已停止"); return; }
         if (c.Combat)
         {
             firstTargetDelayPending=false;
-            if(c.Mounted || c.Flying){if(_moving){host.StopMovement();_moving=false;}WaitDismount(now);return;}
-            if (_moving && !_chasing) { host.StopMovement(); _moving = false; }
+            if (_moving) ReleaseMovement();
+            if(c.Mounted || c.Flying){positioning.Reset();WaitDismount(now);return;}
             var enemy = mobs.Where(m => profile.Names.Contains(m.NameId) && !Progress.Done(m.NameId) && m.Hp > 0 && Finite(m.Position) &&
                 Vector3.Distance(m.Position,c.Position) <= 40).OrderBy(m => m.Id==_target ? -1 : Vector3.DistanceSquared(m.Position,c.Position)).FirstOrDefault();
             var justEnabled=!_combatOn;
@@ -145,26 +155,11 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
                 if(_target!=enemy.Id){_target=enemy.Id;targetName=enemy.NameId;_targetSince=now;}
                 if(!justEnabled)host.Focus(enemy.Id);
             }
-            if(enemy.Id!=0 && host.ManagesCombatMovement && Vector3.Distance(enemy.Position,c.Position)>host.AttackDistance(enemy))
-            {
-                if(!_moving)
-                {
-                    if(host.NavigationBusy || !host.Move(enemy.Position,false)){Stop("无法靠近交战目标，请检查地面寻路");return;}
-                    _moving=_chasing=_approachingTarget=true;_moveGoal=enemy.Position;_moveAt=_progressAt=now;_lastProgress=c.Position;
-                }
-                else
-                {
-                    if(Vector3.Distance(c.Position,_lastProgress)>1){_lastProgress=c.Position;_progressAt=now;}
-                    if(now-_progressAt>20000 || now-_moveAt>60000 || (now-_moveAt>1500 && !host.NavigationBusy))
-                    {Stop("靠近交战目标的路线已中断，农怪已停止");return;}
-                }
-                State="靠近交战目标";return;
-            }
-            if(_chasing){host.StopMovement();_moving=_chasing=false;}
             if (now - _targetSince > 180000) { Stop("战斗持续过久，请检查自动循环和角色状态"); return; }
+            if (enemy.Id == 0) positioning.Reset();
+            else if (!ReadyToAttack(c, enemy, now)) return;
             State = "战斗中，等待脱战"; return;
         }
-        if(_chasing){host.StopMovement();_moving=_chasing=false;}
         if (now < _waitUntil) { State = "等待下一轮刷新"; return; }
         var point = _points[Index];
         var target = mobs.Where(m => profile.Names.Contains(m.NameId) && !Progress.Done(m.NameId) && m.Hp>0 && Finite(m.Position) &&
@@ -172,6 +167,7 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
                 ? Vector3.Distance(m.Position,c.Position)<=120 && Math.Abs(m.Position.Y-c.Position.Y)<=18 && _points.Any(p=>Vector3.Distance(m.Position,p)<=25)
                 : Vector3.Distance(m.Position,point)<=25))
             .OrderBy(m=>m.Id==_target ? -1 : Vector3.DistanceSquared(m.Position,c.Position)).FirstOrDefault();
+        if (target.Id == 0 || target.Id != _target) positioning.Reset();
         if(target.Id==0 && profile.PointNames?.TryGetValue(point,out var pointName)==true && Progress.Done(pointName))
         {
             ReleaseMovement();Combat(false);Advance(now);State="跳过已完成种类的点位";return;
@@ -181,9 +177,9 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
             // Stop the owned route before dismounting, using the live target position.
             var tracked=mobs.FirstOrDefault(m=>m.Id==_target && m.Hp>0 && !Progress.Done(m.NameId));
             if(_approachingTarget && tracked.Id==0){ReleaseMovement();onFootApproach=false;_approachingTarget=false;}
-            var nearTarget=target.Id!=0 && Vector3.Distance(c.Position,target.Position)<=
-                (c.Mounted ? DismountDistance(target) : host.AttackDistance(target)) &&
-                !c.Flying;
+            var nearTarget = target.Id != 0 && !c.Flying && (c.Mounted
+                ? Vector3.Distance(c.Position, target.Position) <= DismountDistance(target)
+                : CombatPositioning.CanAttack(host.ProbeAttack(target), Vector3.Distance(c.Position, target.Position), host.AttackDistance(target)));
             var atGoal=flightApproach && c.Flying ? AtLandingPoint(c.Position) :
                 Vector3.Distance(c.Position,_moveGoal)<=Math.Min(3,host.EngageDistance);
             if(_moving && (nearTarget || atGoal))
@@ -192,18 +188,29 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
             {
                 if (Vector3.Distance(c.Position, _lastProgress)>=1){_lastProgress=c.Position;_progressAt=now;}
                 if(now-_moveAt>120000 || now-_progressAt>20000){Stop("移动超时或卡住，请检查路线后重新开始");return;}
-                if(now-_moveAt>1500 && !host.NavigationBusy){Stop("寻路已被停止或未找到路线；不会自动重启");return;}
-                State=$"骑乘巡怪／前往点位 {Index+1}/{_points.Count}";return;
+                var step = navigation.Tick(c, now);
+                if (step == NavigationStep.Cancelled) _moving = false;
+                if (step is NavigationStep.Cancelled or NavigationStep.Failed) { Stop(navigation.State); return; }
+                State=navigation.Adjusting ? navigation.State : $"骑乘巡怪／前往点位 {Index+1}/{_points.Count}";return;
             }
         }
         if(target.Id!=0)
         {
             if(_target!=target.Id){Combat(false);_target=target.Id;targetName=target.NameId;_targetSince=now;onFootApproach=flightApproach=false;travel.Reset();}
-            if(now-_targetSince>120000){Stop("小怪长时间未击杀，请检查自动循环配置");return;}
-            if(firstTargetDelayPending && now-_targetSince<Math.Clamp(DelaySeconds,0,120)*1000L){State="首只小怪延迟等待";return;}
-            firstTargetDelayPending=false;
+            if (firstTargetDelayPending)
+            {
+                if (now - _targetSince < Math.Clamp(DelaySeconds, 0, 120) * 1000L)
+                {
+                    State = "首只小怪延迟等待";
+                    return;
+                }
+                firstTargetDelayPending = false;
+                _targetSince = now;
+            }
+            if (now - _targetSince > 120000) { Stop("小怪长时间未击杀，请检查自动循环配置"); return; }
             var distance=Vector3.Distance(c.Position,target.Position);
-            if(distance>DismountDistance(target) && !onFootApproach)
+            var reach = !c.Mounted && !c.Flying ? host.ProbeAttack(target) : AttackReach.Unknown;
+            if(distance>DismountDistance(target) && !onFootApproach && !positioning.Moving && reach != AttackReach.InRange)
             {
                 Combat(false);
                 if(MountBetweenTargets && !PrepareTravel(now))return;
@@ -219,10 +226,7 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
                 MoveTo(target.Position,true,now,true);return;
             }
             if(c.Mounted || c.Flying){Combat(false);onFootApproach=true;WaitDismount(now);return;}
-            if(distance>host.AttackDistance(target))
-            {
-                Combat(false);onFootApproach=true;MoveTo(target.Position,false,now,true);return;
-            }
+            if (!ReadyToAttack(c, target, now, reach)) { if (Running) onFootApproach = true; return; }
             host.Focus(target.Id);Combat(true);State="等待所选循环击杀小怪";return;
         }
         Combat(false);_target=0;onFootApproach=false;_approachingTarget=false;
@@ -245,7 +249,20 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
         // Keep active flights and higher/sideways cancellations under the strict rule.
         return !host.NavigationBusy && delta.X*delta.X+delta.Z*delta.Z<=0.25f && delta.Y is >=-0.5f and <=1.5f;
     }
-    private void ReleaseMovement(){if(_moving)host.StopMovement();_moving=false;}
+    private bool ReadyToAttack(FarmContext context, FarmMob mob, long now, AttackReach? reach = null)
+    {
+        var step = positioning.Tick(context, mob, host.AttackDistance(mob), now, reach);
+        if (step == CombatStep.Ready) return true;
+        State = positioning.State;
+        if (step == CombatStep.Failed) Stop(State);
+        return false;
+    }
+    private void ReleaseMovement()
+    {
+        navigation.Reset();
+        if (_moving) host.StopMovement();
+        _moving = false;
+    }
     private bool PrepareTravel(long now)
     {
         if(travel.Prepare(now,FlyBetweenTargets))return true;
@@ -271,6 +288,7 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
         RoutesSubmitted++;
         flightApproach=fly && target;
         _moving=true;_approachingTarget=target;_moveGoal=position;_moveAt=_progressAt=now;_lastProgress=host.Context.Position;
+        navigation.Begin(_lastProgress, position, fly, now);
     }
     private void Advance(long now)
     {
