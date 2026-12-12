@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.21.0",
+    "AssemblyVersion": "0.0.22.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.21/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.21/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.21/latest.zip",
-    "LastUpdate": 1796978410,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
+    "LastUpdate": 1797067187,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "修复发布、续期或自动更改后因游戏详情尚未同步而过早报错的问题。对同一招募编号最多查询三次，复查期间不重复提交。仍有差异时显示具体字段。"
+    "Changelog": "优化 /zm 双栏布局、长留言预览与预设编辑，切换条目时暂存草稿，右键删除增加确认。修复跨班次重试、续期阈值调整和到点结束时的编号核对。重载后只读核对已有招募，条件相符才接管。减少重复计算，显示切图、战斗等等待原因。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
