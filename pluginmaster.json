@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.22.0",
+    "AssemblyVersion": "0.0.23.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.22/latest.zip",
-    "LastUpdate": 1797067187,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
+    "LastUpdate": 1797078284,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "优化 /zm 双栏布局、长留言预览与预设编辑，切换条目时暂存草稿，右键删除增加确认。修复跨班次重试、续期阈值调整和到点结束时的编号核对。重载后只读核对已有招募，条件相符才接管。减少重复计算，显示切图、战斗等等待原因。"
+    "Changelog": "招募留言按国服字体预估换行，最多 2 行、192 个 UTF-8 字节。超出部分标红，保留原文供修改。排班、预设、预填、发布和续期统一检查，自动改写后再次核对。修复快速保存漏检、长预设列表滚动偏移，减少重复排版。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
