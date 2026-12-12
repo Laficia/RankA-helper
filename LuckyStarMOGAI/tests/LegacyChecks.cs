@@ -296,15 +296,84 @@ internal static class LegacyChecks
             Assert(LegacyRuntime.Commands.SequenceEqual(["/aeTargetSelector on","/aeTargetSelector mode7","/aepull on"]));
             c.Stop();Assert(LegacyRuntime.Commands.TakeLast(3).SequenceEqual(["/vnav stop","/aeTargetSelector off","/aepull off"]));
         });
-        Check("flight uses the exact preset XYZ and dismount uses horizontal distance despite the height difference",()=>{
+        Check("flight keeps the exact preset XYZ and waits for descent before dismounting",()=>{
             using var c=new LegacyFarmController();c.Start([(10,20,30)]);Tick();Tick();
             Assert(Flights().Single()=="/vnav flyto 10 20 30");
             Svc.Objects.LocalPlayer!.Position=new(12,24,30);Svc.Objects.Add(new LegacyMob(113,new(10,20,30),false));Tick();
+            Assert(LegacyRuntime.Actions.Count == 0 && LegacyRuntime.Commands.Count(c => c == "/vnav stop") == 1);
+            Svc.Objects.LocalPlayer.Position=new(12,20.8f,30);Tick();
             Assert(LegacyRuntime.Actions.Last()==23 && Flights().Count==1 && c.PosDistance==2);
+        });
+        Check("Northern Thanalan at 2.96 horizontal and 6.86 vertical keeps recovery armed until low", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(236.53552f, 25.176203f, 12.5873575f)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            host.Busy = true;
+            host.Seen.Add(new(1, 113, new(235, 25, 8.93f), 2501, 2501));
+            Svc.Objects.LocalPlayer!.Position = new(233.68315f, 32.038704f, 11.789191f);
+            patrol.Tick(100);
+            patrol.Tick(5000);
+            Assert(patrol.PosDistance is > 2.95 and < 3 && !LegacyRuntime.Actions.Contains(23));
+            Assert(patrol.State.Contains("下降") && host.Moves.Count == 0);
+            patrol.Tick(5150);
+            Assert(host.Moves.Count == 1 && host.Moves[0].Fly && host.Stops == 1);
+            Svc.Objects.LocalPlayer.Position = host.Moves[0].Goal;
+            patrol.Tick(5400);
+            Assert(host.Moves.Count == 2 && host.Moves[1].Goal == new Vector3(236.53552f, 25.176203f, 12.5873575f));
+            Svc.Objects.LocalPlayer.Position = new(236.53552f, 25.55f, 12.5873575f);
+            patrol.Tick(6200);
+            Assert(patrol.IsRunning && patrol.DataIndex == 0 && LegacyRuntime.Actions.SequenceEqual([23u]));
+            Assert(patrol.State.Contains("下坐骑") && Flights().Count == 1);
+        });
+        Check("an interrupted high approach inside the dismount radius cannot resubmit or attack", () =>
+        {
+            var host = new PatrolHost();
+            using var patrol = new LegacyFarmController(false, host);
+            patrol.Start([(10, 0, 0)]);
+            patrol.Tick(0);
+            patrol.Tick(1);
+            host.Busy = true;
+            host.Seen.Add(new(1, 113, new(10, 0, 0), 100, 100));
+            Svc.Objects.LocalPlayer!.Position = new(9, 7, 0);
+            patrol.Tick(120);
+            host.Busy = false;
+            patrol.Tick(300);
+            patrol.Tick(8000);
+            Assert(!patrol.IsRunning && host.Moves.Count == 0 && LegacyRuntime.Actions.Count == 0);
+            Assert(LegacyRuntime.Commands.Count(c => c == "/vnav stop") == 1);
+        });
+        Check("the rotation does not get the target while the flight flag is still set", () =>
+        {
+            using var patrol = new LegacyFarmController(false);
+            var focus = 0;
+            patrol.SetRotationCallbacks(_ => { }, () => focus++);
+            patrol.Start([(1, 0, 0)]);
+            Svc.Objects.Add(new LegacyMob(113, new(1, 0, 0), false));
+            patrol.Tick(0);
+            patrol.Tick(1);
+            patrol.Tick(2);
+            Svc.Condition[ConditionFlag.Mounted] = false;
+            patrol.Tick(600);
+            Assert(focus == 0 && LegacyRuntime.Actions.Count == 1);
+            Svc.Condition[ConditionFlag.InFlight] = false;
+            patrol.Tick(700);
+            Assert(focus == 1 && patrol.State == "等待击杀当前小怪");
+        });
+        Check("a game refusal to dismount times out without endless landing commands", () =>
+        {
+            using var patrol = new LegacyFarmController(false);
+            patrol.Start([(1, 0, 0)]);
+            Svc.Objects.Add(new LegacyMob(113, new(1, 0, 0), false));
+            for (var now = 0; now < 17000 && patrol.IsRunning; now += 100) patrol.Tick(now);
+            Assert(!patrol.IsRunning && patrol.State.Contains("下坐骑超时"));
+            Assert(LegacyRuntime.Actions.Count is > 1 and <= 30);
         });
         Check("a roaming mob never redirects the preset route or creates a nearby landing point",()=>{
             using var c=new LegacyFarmController();c.Start([(10,0,0)]);Tick();Tick();
-            Svc.Objects.LocalPlayer!.Position=new(12,0,0);Svc.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.Mounted]=false;
+            Svc.Objects.LocalPlayer!.Position=new(12,0,0);Svc.Condition[ConditionFlag.Mounted] = Svc.Condition[ConditionFlag.InFlight] = false;
             foreach(var offset in new[]{5,10,15}){Svc.Objects.Clear();Svc.Objects.Add(new LegacyMob(113,new(10+offset,0,0),false));Tick();}
             Assert(Flights().Count==1 && c.DataIndex==0 && c.State=="等待击杀当前小怪");
         });

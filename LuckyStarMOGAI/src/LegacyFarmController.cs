@@ -28,9 +28,11 @@ public unsafe class LegacyFarmController : IDisposable
     private readonly Func<ulong>? currentTarget;
     private readonly FarmNavigationRecovery? navigation;
     private readonly CombatPositioning? positioning;
+    private const float LandingHeightTolerance = 1.5f;
     private bool flyingToPoint, atCombatPoint;
     private HashSet<uint> targetNames = MobsData.Nameid;
     private long nextMountAt, nextTakeoffAt, nextDismountAt;
+    private long? dismountStartedAt;
     private long throttleTime;
 
     public void SetRotationCallbacks(Action<bool>? control, Action? focus)
@@ -56,6 +58,7 @@ public unsafe class LegacyFarmController : IDisposable
     internal void SuspendNavigation(long now)
     {
         navigation?.Suspend(now);
+        if (dismountStartedAt.HasValue) dismountStartedAt = now;
         positioning?.Reset();
     }
 
@@ -118,6 +121,7 @@ public unsafe class LegacyFarmController : IDisposable
         CurrentList.Clear();
         WaitingFirst = false;
         throttleTime = 0;
+        dismountStartedAt = null;
         nextMountAt = nextTakeoffAt = nextDismountAt = 0;
         PosDistance = 0;
         DataIndex = 0;
@@ -206,17 +210,22 @@ public unsafe class LegacyFarmController : IDisposable
             return;
         }
 
-        // XZ 平面距离（忽略 Y 轴高度差，用于判断水平接近程度）
+        // Keep the original horizontal search radius. The last segment can be a vertical descent.
         var xzDist = Math.Sqrt(
             Math.Pow(target.X - playerPosition.X, 2) +
             Math.Pow(target.Z - playerPosition.Z, 2));
         PosDistance = xzDist;
 
         if (ReadyToTheNextPos) return;
-        if (flyingToPoint && WaitingFirst && xzDist < 3 && host is { NavigationBusy: false })
+        if (dismountStartedAt.HasValue)
         {
-            flyingToPoint = false;
-            navigation?.Reset();
+            if (Svc.Condition[ConditionFlag.Mounted] || Svc.Condition[ConditionFlag.InFlight])
+            {
+                WaitForDismount(now);
+                return;
+            }
+            dismountStartedAt = null;
+            atCombatPoint = true;
         }
         if (xzDist >= 5 && !atCombatPoint)
         {
@@ -224,7 +233,20 @@ public unsafe class LegacyFarmController : IDisposable
             return;
         }
 
-        if (!HasNearbyMob(playerPosition))
+        var hasMob = HasNearbyMob(playerPosition);
+        if (xzDist < 3 && (hasMob || WaitingFirst) && Svc.Condition[ConditionFlag.InFlight] &&
+            Math.Abs(playerPosition.Y - target.Y) > LandingHeightTolerance)
+        {
+            State = $"正在下降至巡航点 ({DataIndex + 1}/{CurrentList.Count})";
+            CheckFlight(now);
+            return;
+        }
+        if (flyingToPoint && WaitingFirst && xzDist < 3 && host is { NavigationBusy: false })
+        {
+            flyingToPoint = false;
+            navigation?.Reset();
+        }
+        if (!hasMob)
         {
             positioning?.Reset();
             atCombatPoint = false;
@@ -292,7 +314,6 @@ public unsafe class LegacyFarmController : IDisposable
                 return;
             }
         }
-        State = "等待击杀当前小怪";
         throttleTime = 0;
         WaitingFirst = false;
         TryDismountIfClose(xzDist, now);
@@ -322,21 +343,39 @@ public unsafe class LegacyFarmController : IDisposable
 
     private void TryDismountIfClose(double xzDist, long now)
     {
-        if (Svc.Condition[ConditionFlag.Mounted] && xzDist < 3 && now >= nextDismountAt)
+        if (Svc.Condition[ConditionFlag.Mounted] || Svc.Condition[ConditionFlag.InFlight])
         {
-            nextDismountAt = now + 500;
+            positioning?.Reset();
+            if (xzDist >= 3)
+            {
+                State = "正在接近巡航点";
+                return;
+            }
             if (host == null || flyingToPoint) VnavmeshStop();
             flyingToPoint = false;
             navigation?.Reset();
-            Dismount();
-        }
-        if (Svc.Condition[ConditionFlag.Mounted])
-        {
-            positioning?.Reset();
+            dismountStartedAt = now;
+            WaitForDismount(now);
             return;
         }
+        State = "等待击杀当前小怪";
         targetReady?.Invoke();
-        if (!Svc.Condition[ConditionFlag.InFlight]) AdjustCombatPosition(now);
+        AdjustCombatPosition(now);
+    }
+
+    private void WaitForDismount(long now)
+    {
+        State = "正在落地并下坐骑";
+        if (now - dismountStartedAt >= 15000)
+        {
+            const string reason = "下坐骑超时，农怪已停止，请检查落地点";
+            host?.ReportNavigation($"{reason}，巡航点 {DataIndex + 1}");
+            StopWithReason(reason);
+            return;
+        }
+        if (!Svc.Condition[ConditionFlag.Mounted] || now < nextDismountAt) return;
+        nextDismountAt = now + 500;
+        Dismount();
     }
 
     private void AdjustCombatPosition(long now)
