@@ -72,6 +72,14 @@ public sealed partial class HuntFinderUI
         else { _feedback = string.Empty; _automation.Session.Start(routes, _options, Environment.TickCount64); }
     }
 
+    private bool MatchesExpansion(PatrolRoute map) => _expansion < 0 || map.Expansion == _expansion;
+
+    private void SelectVisibleMaps(IReadOnlyList<PatrolRoute> maps)
+    {
+        foreach (var map in maps)
+            if (MatchesExpansion(map)) _selectedMaps.Add(map.TerritoryId);
+    }
+
     private void SetRouteMode(PatrolRouteMode mode)
     {
         if (_automation.Session.Active || _options.RouteMode == mode) return;

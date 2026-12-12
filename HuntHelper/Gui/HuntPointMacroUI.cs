@@ -130,11 +130,11 @@ public sealed partial class HuntPointMacroUI
                 return neutral.Button(label, new Vector2(width, 28 * scale));
             }
             var entries = _library.Entries;
-            if (_library.Find(_selected) == null) _selected = "a";
+            if (FindEntry(entries, _selected) == null) _selected = "a";
             _drag.Begin(_sourceRank + ":" + string.Join(",", entries.Select(e => e.Id)) + ":" + string.Join(",", _library.Collection));
             ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
-            DrawCollection(scale);
-            ImGui.TextWrapped(_target?.Invoke(_library.Find(_selected)!.SendRank(_sourceRank)) ?? "使用当前选中怪物：请先在 HHT / HHS 选中记录");
+            DrawCollection(entries, scale);
+            ImGui.TextWrapped(_target?.Invoke(FindEntry(entries, _selected)!.SendRank(_sourceRank)) ?? "使用当前选中怪物：请先在 HHT / HHS 选中记录");
             ImGui.Separator();
             DrawTabs(entries, scale);
             ImGui.Separator();
@@ -190,7 +190,14 @@ public sealed partial class HuntPointMacroUI
         else _status = "发送接口尚未就绪";
     }
 
-    private void DrawCollection(float scale)
+    private static HuntMacroEntry? FindEntry(IReadOnlyList<HuntMacroEntry> entries, string id)
+    {
+        for (var i = 0; i < entries.Count; i++)
+            if (entries[i].Id == id) return entries[i];
+        return null;
+    }
+
+    private void DrawCollection(IReadOnlyList<HuntMacroEntry> entries, float scale)
     {
         ImGui.TextUnformatted("宏集合");
         if (ImGui.GetContentRegionAvail().X > ImGui.CalcTextSize("宏集合 点击使用 · 按住拖动排序").X) ImGui.SameLine();
@@ -203,7 +210,7 @@ public sealed partial class HuntPointMacroUI
         var n = 0;
         foreach (var id in _library.Collection.ToArray())
         {
-            var entry = _library.Find(id); if (entry == null) continue;
+            var entry = FindEntry(entries, id); if (entry == null) continue;
             if (n++ % columns != 0) ImGui.SameLine();
             var clicked = shortcutTheme.Button($"##MacroCollection-{id}", new Vector2(width, 28 * scale));
             Remember("collection:" + id); _drag.Register(id, true);
@@ -242,12 +249,13 @@ public sealed partial class HuntPointMacroUI
         var first = true;
         foreach (var entry in entries)
         {
-            var width = Math.Min(190 * scale, ImGui.CalcTextSize(entry.Tab).X + ImGui.GetStyle().FramePadding.X * 2);
+            var tabWidth = ImGui.CalcTextSize(entry.Tab).X;
+            var width = Math.Min(190 * scale, tabWidth + ImGui.GetStyle().FramePadding.X * 2);
             if (!first && ImGui.GetCursorPosX() + ImGui.GetItemRectSize().X + width + ImGui.GetStyle().ItemSpacing.X <= right)
                 ImGui.SameLine();
             else if (!first) ImGui.SetCursorPosX(startX);
             var theme = entry.Id == _selected ? accent : neutral;
-            var clicked = theme.Button(Fit(entry.Tab, width - ImGui.GetStyle().FramePadding.X * 2) + "###MacroPage-" + entry.Id,
+            var clicked = theme.Button(Fit(entry.Tab, width - ImGui.GetStyle().FramePadding.X * 2, tabWidth) + "###MacroPage-" + entry.Id,
                 new Vector2(width, 28 * scale));
             Remember("tab:" + entry.Id); _drag.Register(entry.Id, false);
             if (ImGui.IsItemHovered() && !_drag.Dragging)
@@ -345,9 +353,9 @@ public sealed partial class HuntPointMacroUI
         ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetColorU32(ImGuiCol.TextDisabled));
         ImGui.TextWrapped(text); ImGui.PopStyleColor();
     }
-    private static string Fit(string text, float width)
+    private static string Fit(string text, float width, float? measuredWidth = null)
     {
-        if (ImGui.CalcTextSize(text).X <= width) return text;
+        if ((measuredWidth ?? ImGui.CalcTextSize(text).X) <= width) return text;
         var length = text.Length;
         while (length > 0 && ImGui.CalcTextSize(text[..length] + "…").X > width)
         { length--; if (length > 0 && char.IsHighSurrogate(text[length - 1])) length--; }

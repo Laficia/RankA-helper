@@ -35,6 +35,7 @@ internal static class PointMacroUiChecks
         TestSTrainTemplates();
         TestTriggerThanks();
         TestSTrainTemplateEdits();
+        TestSingleLineTemplateAlignment();
         TestTemplateColumns();
         TestTemplateColumnResize();
         TestSTrainTemplateOrder();
@@ -165,6 +166,20 @@ internal static class PointMacroUiChecks
         Click("template-choice:route"); Click("template-edit"); Click("template-save");
         Check(_saves == 4 && library.GetSTrainTemplate("route").Text == "水晶塔→拉诺西亚" && Sent.Count == 0);
         Console.WriteLine("PASS Editing preserves separate unsaved template drafts, game symbols and stable IDs, saves new page snapshots and resets only one template");
+    }
+
+    private static void TestSingleLineTemplateAlignment()
+    {
+        Reset();
+        const string id = "time-unset";
+        new HuntMacroLibrary(Settings).SaveSTrainTemplate(id, "集合", "/sh <flag>");
+        Click("templates-button"); Frame(); Frame();
+        var label = Editor.ItemBounds["template-label:" + id];
+        var body = Editor.ItemBounds["template-body:" + id];
+        var hit = Editor.ItemBounds["template-choice:" + id];
+        Check(Math.Abs((label.Min.Y + label.Max.Y - body.Min.Y - body.Max.Y) / 2) <= 1);
+        Check(hit.Min.Y <= body.Min.Y && hit.Max.Y >= body.Max.Y && label.Max.X <= body.Min.X);
+        Console.WriteLine("PASS Single-line S template text is centered on its label within the original selectable row");
     }
 
     private static void TestTemplateColumns()

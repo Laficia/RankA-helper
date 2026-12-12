@@ -24,6 +24,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             AtkStage.Instance()->AtkInputManager->SetFocus(FocusNode, addon, 0);
         }
     }
+    private static readonly NativeFormChoice AddPage = new("+", "+");
+
     private sealed class Field
     {
         internal required ResNode Root;
@@ -187,8 +189,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
         var row = field.Row; var choices = row.Choices ?? Array.Empty<NativeFormChoice>();
         field.Binding = true; field.Used = true;
         field.Label.String = row.Label; field.Label.TextTooltip = row.Tooltip.Length > 0 ? row.Tooltip : row.Label;
+        Place(field.Label, 2, 0, width, 24);
         field.Label.IsVisible = row.Label.Length > 0 && row.Kind != NativeFormKind.Check;
-        Place(field.Label, 2, 0, width, 24); field.Label.IsVisible = row.Label.Length > 0 && row.Kind != NativeFormKind.Check;
         float height = 28;
         switch (row.Kind)
         {
@@ -215,9 +217,15 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 break;
             case NativeFormKind.Choice:
                 Place(field.Label, 2, 0, 104); Place(field.Choice!, 110, 0, width - 110);
-                var options = choices.Select(c => c.Label).ToList();
-                if (!field.Choice!.Options.SequenceEqual(options)) field.Choice.Options = options;
-                var selected = choices.ToList().FindIndex(c => c.Id == row.Value);
+                var options = field.Choice!.Options;
+                var labelsChanged = options.Count != choices.Count;
+                var selected = -1;
+                for (int i = 0; i < choices.Count; i++)
+                {
+                    if (!labelsChanged && options[i] != choices[i].Label) labelsChanged = true;
+                    if (selected < 0 && choices[i].Id == row.Value) selected = i;
+                }
+                if (labelsChanged) field.Choice.Options = choices.Select(c => c.Label).ToList();
                 if (selected >= 0 && field.Choice.SelectedIndex != selected) field.Choice.SelectedIndex = selected;
                 field.Choice.IsEnabled = row.Enabled; break;
             case NativeFormKind.Input: case NativeFormKind.Multiline:
@@ -255,13 +263,14 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 field.List!.ContentNode.Size = new(width - 12, MathF.Max(listHeight, ((choices.Count + columns - 1) / columns) * 30 + 8));
                 field.List.RecalculateSizes(); height = listHeight + 30; break;
             case NativeFormKind.Buttons: case NativeFormKind.Collection: case NativeFormKind.Pages:
-                var list = choices.ToList(); if (row.Kind == NativeFormKind.Pages) list.Add(new("+", "+"));
-                while (field.Buttons.Count < list.Count) field.Buttons.Add(Button(field.Root));
+                var buttonCount = choices.Count + (row.Kind == NativeFormKind.Pages ? 1 : 0);
+                while (field.Buttons.Count < buttonCount) field.Buttons.Add(Button(field.Root));
                 float x = 0, y = row.Label.Length > 0 ? 24 : 0;
                 for (int i = 0; i < field.Buttons.Count; i++)
                 {
-                    var button = field.Buttons[i]; button.IsVisible = i < list.Count; if (i >= list.Count) continue;
-                    var choice = list[i]; var macro = row.Kind is NativeFormKind.Collection or NativeFormKind.Pages;
+                    var button = field.Buttons[i]; button.IsVisible = i < buttonCount; if (i >= buttonCount) continue;
+                    var choice = i < choices.Count ? choices[i] : AddPage;
+                    var macro = row.Kind is NativeFormKind.Collection or NativeFormKind.Pages;
                     var w = row.Kind == NativeFormKind.Collection ? Math.Min(176, (width - 8) / Math.Max(1, (int)(width / 176))) : Math.Min(ButtonWidth(choice.Label), width);
                     if (x > 0 && x + w > width) { x = 0; y += 32; }
                     Place(button, x, y, w); button.String = choice.Label; button.IsChecked = choice.Selected;
@@ -282,7 +291,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                     }
                     x += w + 4;
                 }
-                height = y + (list.Count > 0 ? 32 : 0);
+                height = y + (buttonCount > 0 ? 32 : 0);
                 if (field.DropZone != null)
                 {
                     Place(field.DropZone, MathF.Max(0, width - 160), 0, MathF.Min(160, width), 22);

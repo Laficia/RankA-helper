@@ -31,42 +31,6 @@ public sealed partial class HuntFinderUI
                     new NativeFormChoice("patrol", "巡逻模式"),
                 }),
         };
-        var advanced = new List<NativeFormRow>();
-        if (!patrol)
-        {
-            advanced.Add(new("recorded", "跳过已找齐的地图", NativeFormKind.Check, _options.UseRecordedHunts.ToString(), !active,
-                Tooltip: "自动跳过当前服务器已收录齐全部存活 A 怪的地图（含现场扫描、Sonar 及导入记录），不重复传送巡逻。"));
-            advanced.Add(new("recheck", "缺怪时本服复核 1 次", NativeFormKind.Check, _options.RecheckMissingOnce.ToString(), !active,
-                Tooltip: "单服所选地图全部找完后，若仍有未找齐 A 怪的地图，仅对缺少的地图再复核 1 次。"));
-        }
-        advanced.Add(new("monitor", "自动监测怪物死亡", NativeFormKind.Check, _config.HuntDeathMonitoring.ToString()));
-        if (dr)
-            advanced.Add(new("dr-info", "自动飞行 · 安全离地高度 · 拉怪暂停脱战继续", NativeFormKind.Label,
-                Tooltip: "400 米是 DR 算法假设，不是实测探测距离；使用正常水晶传送与 vnavmesh 飞行，不自动切换分线。"));
-        else if (patrol)
-        {
-            advanced.AddRange(new[] {
-                new NativeFormRow("mount", "自动上坐骑", NativeFormKind.Check, _options.Mount.ToString(), !active),
-                new("takeoff", "可飞行时自动起飞", NativeFormKind.Check, _options.Takeoff.ToString(), !active),
-                new("smart", "智能水晶传送", NativeFormKind.Check, _options.SmartTeleport.ToString(), !active),
-                new("teleport-seconds", "读条 / 加载（秒）", NativeFormKind.Number, ((int)_options.TeleportSeconds).ToString(), !active, Min: 10, Max: 120),
-                new("wait", "点位确认等待（秒）", NativeFormKind.Number, Math.Max(3, _options.WaitMs / 1000).ToString(), !active, Min: 3, Max: 30),
-            });
-        }
-        else
-        {
-            advanced.AddRange(new[] {
-                new NativeFormRow("rankA", "A 怪", NativeFormKind.Check, _options.RankA.ToString(), !active),
-                new("rankB", "B 怪", NativeFormKind.Check, _options.RankB.ToString(), !active),
-                new("mount", "自动上坐骑", NativeFormKind.Check, _options.Mount.ToString(), !active),
-                new("takeoff", "可飞行时自动起飞", NativeFormKind.Check, _options.Takeoff.ToString(), !active),
-                new("smart", "智能水晶传送", NativeFormKind.Check, _options.SmartTeleport.ToString(), !active),
-                new("teleport-seconds", "读条 / 加载（秒）", NativeFormKind.Number, ((int)_options.TeleportSeconds).ToString(), !active, Min: 10, Max: 120),
-                new("adaptive", "自适应探测距离", NativeFormKind.Check, _options.AdaptiveDetection.ToString(), !active),
-                new("radius", "基础停靠距离（米）", NativeFormKind.Number, ((int)_options.Radius).ToString(), !active, Min: 10, Max: 150),
-                new("wait", "点位等待（秒）", NativeFormKind.Number, (_options.WaitMs / 1000).ToString(), !active, Min: 1, Max: 30),
-            });
-        }
         rows.Add(new("multi", "多服找怪（按勾选顺序）", NativeFormKind.Check, _config.HuntFinderMultiWorld.ToString(), !active));
         if (_config.HuntFinderMultiWorld)
         {
@@ -92,10 +56,10 @@ public sealed partial class HuntFinderUI
             rows.Add(new("map-actions", "", NativeFormKind.Buttons, Enabled: !active,
                 Choices: new[] { new NativeFormChoice("maps-all", "全选本版本"), new NativeFormChoice("maps-clear", "清空") }));
             rows.Add(new("map", $"地图 · 已选 {_selectedMaps.Count} 张", NativeFormKind.CheckList, Enabled: !active,
-                Choices: maps.Where(m => _expansion < 0 || m.Expansion == _expansion)
+                Choices: maps.Where(MatchesExpansion)
                     .Select(m => new NativeFormChoice(m.TerritoryId.ToString(), $"{m.Expansion + 2}.0 · {m.Name}", _selectedMaps.Contains(m.TerritoryId))).ToArray()));
         }
-        if (_compactOptions) rows.AddRange(advanced);
+        if (_compactOptions) AddNativeOptions(rows, active, dr, patrol);
         var status = _feedback.Length > 0 ? _feedback : _automation.CoverageDataError.Length > 0 && dr ? _automation.CoverageDataError : _automation.Session.Message;
         if (active)
         {
@@ -110,6 +74,41 @@ public sealed partial class HuntFinderUI
             : (active ? "停止找怪" : "开始找怪");
         return new(true, new[] { new NativeFormChoice("settings", "设置", _compactOptions) }, rows, status,
             new NativeFormChoice("start", actionLabel));
+    }
+
+    private void AddNativeOptions(List<NativeFormRow> rows, bool active, bool dr, bool patrol)
+    {
+        if (!patrol)
+        {
+            rows.Add(new("recorded", "跳过已找齐的地图", NativeFormKind.Check, _options.UseRecordedHunts.ToString(), !active,
+                Tooltip: "自动跳过当前服务器已收录齐全部存活 A 怪的地图（含现场扫描、Sonar 及导入记录），不重复传送巡逻。"));
+            rows.Add(new("recheck", "缺怪时本服复核 1 次", NativeFormKind.Check, _options.RecheckMissingOnce.ToString(), !active,
+                Tooltip: "单服所选地图全部找完后，若仍有未找齐 A 怪的地图，仅对缺少的地图再复核 1 次。"));
+        }
+        rows.Add(new("monitor", "自动监测怪物死亡", NativeFormKind.Check, _config.HuntDeathMonitoring.ToString()));
+        if (dr)
+        {
+            rows.Add(new("dr-info", "自动飞行 · 安全离地高度 · 拉怪暂停脱战继续", NativeFormKind.Label,
+                Tooltip: "400 米是 DR 算法假设，不是实测探测距离；使用正常水晶传送与 vnavmesh 飞行，不自动切换分线。"));
+            return;
+        }
+        if (!patrol)
+        {
+            rows.Add(new("rankA", "A 怪", NativeFormKind.Check, _options.RankA.ToString(), !active));
+            rows.Add(new("rankB", "B 怪", NativeFormKind.Check, _options.RankB.ToString(), !active));
+        }
+        rows.Add(new("mount", "自动上坐骑", NativeFormKind.Check, _options.Mount.ToString(), !active));
+        rows.Add(new("takeoff", "可飞行时自动起飞", NativeFormKind.Check, _options.Takeoff.ToString(), !active));
+        rows.Add(new("smart", "智能水晶传送", NativeFormKind.Check, _options.SmartTeleport.ToString(), !active));
+        rows.Add(new("teleport-seconds", "读条 / 加载（秒）", NativeFormKind.Number, ((int)_options.TeleportSeconds).ToString(), !active, Min: 10, Max: 120));
+        if (patrol)
+            rows.Add(new("wait", "点位确认等待（秒）", NativeFormKind.Number, Math.Max(3, _options.WaitMs / 1000).ToString(), !active, Min: 3, Max: 30));
+        else
+        {
+            rows.Add(new("adaptive", "自适应探测距离", NativeFormKind.Check, _options.AdaptiveDetection.ToString(), !active));
+            rows.Add(new("radius", "基础停靠距离（米）", NativeFormKind.Number, ((int)_options.Radius).ToString(), !active, Min: 10, Max: 150));
+            rows.Add(new("wait", "点位等待（秒）", NativeFormKind.Number, (_options.WaitMs / 1000).ToString(), !active, Min: 1, Max: 30));
+        }
     }
 
     internal void NativeDispatch(NativeFormRequest request)
@@ -134,7 +133,7 @@ public sealed partial class HuntFinderUI
             case "version": _expansion = number; break;
             case "dc": _worldPicker.DataCenter = request.Value; break;
             case "map": if (uint.TryParse(request.Value, out var map) && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == map)) { if (!_selectedMaps.Add(map)) _selectedMaps.Remove(map); } break;
-            case "maps-all": foreach (var route in _automation.GetMaps(_options.RouteMode).Where(m => _expansion < 0 || m.Expansion == _expansion)) _selectedMaps.Add(route.TerritoryId); break;
+            case "maps-all": SelectVisibleMaps(_automation.GetMaps(_options.RouteMode)); break;
             case "maps-clear": _selectedMaps.Clear(); break;
             case "multi": _config.HuntFinderMultiWorld = value; _config.Save(); break;
             case "world":

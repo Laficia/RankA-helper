@@ -43,6 +43,7 @@
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainColumnResize.cs" Link="Production\CompactTrainColumnResize.cs" />
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainTable.cs" Link="Production\CompactTrainTable.cs" />
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainToolbar.cs" Link="Production\CompactTrainToolbar.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\CompactTrainLeader.cs" Link="Production\CompactTrainLeader.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainExportWindow.cs" Link="Production\TrainExportWindow.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainToolWindow.cs" Link="Production\TrainToolWindow.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainTheme.cs" Link="Production\TrainTheme.cs" />

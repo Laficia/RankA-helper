@@ -21,13 +21,23 @@ public sealed record HuntMacroEntry(string Id, string Name, string Text, string 
 /// <summary>A/S retain their existing fields. Custom pages and collection reference stable IDs.</summary>
 public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
 {
-    public IReadOnlyList<HuntMacroEntry> Entries => new[]
+    public IReadOnlyList<HuntMacroEntry> Entries
     {
-        new HuntMacroEntry("a", settings.AName, settings.A, "A预设", true),
-        new HuntMacroEntry("s", settings.SName, settings.S, "S预设", true)
-    }.Concat(settings.Custom.Select(CustomEntry)).ToArray();
+        get
+        {
+            var entries = new HuntMacroEntry[2 + settings.Custom.Count];
+            entries[0] = AEntry();
+            entries[1] = SEntry();
+            for (var i = 0; i < settings.Custom.Count; i++)
+                entries[2 + i] = CustomEntry(settings.Custom[i]);
+            return entries;
+        }
+    }
     public IReadOnlyList<string> Collection => settings.Collection;
-    internal IReadOnlyList<HuntSTrainTemplate> STrainTemplates => VisibleTemplateIds().Select(GetSTrainTemplate).ToArray();
+    internal IReadOnlyList<HuntSTrainTemplate> STrainTemplates =>
+        settings.STrainTemplateOrder == null && settings.STrainTemplateOverrides.Count == 0
+            ? HuntSTrainTemplates.All
+            : VisibleTemplateIds().Select(GetSTrainTemplate).ToArray();
 
     private IEnumerable<string> VisibleTemplateIds()
     {
@@ -36,11 +46,15 @@ public sealed class HuntMacroLibrary(HuntPointMacroSettings settings)
     }
     public HuntMacroEntry? Find(string id)
     {
-        if (id == "a") return new("a", settings.AName, settings.A, "A预设", true);
-        if (id == "s") return new("s", settings.SName, settings.S, "S预设", true);
-        var macro = settings.Custom.FirstOrDefault(m => m.Id == id);
-        return macro == null ? null : CustomEntry(macro);
+        if (id == "a") return AEntry();
+        if (id == "s") return SEntry();
+        foreach (var macro in settings.Custom)
+            if (macro.Id == id) return CustomEntry(macro);
+        return null;
     }
+
+    private HuntMacroEntry AEntry() => new("a", settings.AName, settings.A, "A预设", true);
+    private HuntMacroEntry SEntry() => new("s", settings.SName, settings.S, "S预设", true);
 
     private static HuntMacroEntry CustomEntry(HuntCustomMacro macro) =>
         new(macro.Id, macro.Name, macro.Text, macro.Name, false, macro.CopyOnly, macro.STrainTemplateId);

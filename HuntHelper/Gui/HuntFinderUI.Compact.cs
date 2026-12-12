@@ -79,9 +79,8 @@ public sealed partial class HuntFinderUI
         }
         else
         {
-            var visible = maps.Where(m => _expansion < 0 || m.Expansion == _expansion).ToList();
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            if (neutral.Button("全选本版本", new Vector2(100, 28) * scale)) foreach (var map in visible) _selectedMaps.Add(map.TerritoryId);
+            if (neutral.Button("全选本版本", new Vector2(100, 28) * scale)) SelectVisibleMaps(maps);
             ImGui.SameLine(); if (neutral.Button("清空", new Vector2(60, 28) * scale)) _selectedMaps.Clear();
             ImGui.SameLine(); ImGui.TextDisabled($"已选 {_selectedMaps.Count} 张");
             var height = Math.Clamp(ImGui.GetContentRegionAvail().Y - 8 * scale, 120 * scale, 240 * scale);
@@ -90,8 +89,10 @@ public sealed partial class HuntFinderUI
                 var columns = ImGui.GetContentRegionAvail().X >= 440 * scale ? 2 : 1;
                 if (ImGui.BeginTable("FinderMapGrid", columns))
                 {
-                    foreach (var map in visible)
+                    for (var i = 0; i < maps.Count; i++)
                     {
+                        var map = maps[i];
+                        if (!MatchesExpansion(map)) continue;
                         ImGui.TableNextColumn(); var selected = _selectedMaps.Contains(map.TerritoryId);
                         if (ImGui.Checkbox($"{map.Expansion + 2}.0 · {map.Name}##Find{map.TerritoryId}", ref selected))
                         { if (selected) _selectedMaps.Add(map.TerritoryId); else _selectedMaps.Remove(map.TerritoryId); }

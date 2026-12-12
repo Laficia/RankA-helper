@@ -2,7 +2,7 @@
   "Author": "img02 / Laficia",
   "Name": "RankA helper",
   "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
-  "Changelog": "更新卫月插件列表中的标语和简介。",
+  "Changelog": "原版与原生版 S 怪记录新增带车模式，默认关闭。优化列表、地图和巡航预览的绘制。",
   "Description": "跨服自动找A怪，S车一键报点",
   "Tags": [
     "hunt",

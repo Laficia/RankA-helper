@@ -90,7 +90,7 @@ public partial class HuntTrainUI : IDisposable
     private List<HuntTrainMob> VisibleMobs => VisibleIndices.Select(i => _mobList[i]).ToList();
     public HuntTrainMob? SelectedMacroMob => _selectedIndex >= 0 && _selectedIndex < _mobList.Count && VisibleIndices.Contains(_selectedIndex)
         ? _mobList[_selectedIndex] : null;
-    private string VersionLabel => _versions.Groups(_mobList).FirstOrDefault(g => g.Version == _versions.Selected(DisplayWorldId, _mobList)).Label ?? "全部";
+    private string VersionLabel => _versions.SelectedGroup(DisplayWorldId, _versions.Groups(_mobList)).Label ?? "全部";
     private readonly IReadOnlyList<HuntTrainMob> _importedTrain;
 
     //import new is basically the same as import all but doesn't delete anything, think it's fine to leave as default
@@ -125,6 +125,7 @@ public partial class HuntTrainUI : IDisposable
         _settings = _isS ? (config.SRankTrain ??= new()) : config;
         _relayStatus = relayStatus; _toggleOther = toggleOther; _macros = macros; _toggleMacros = toggleMacros;
         _trainManager = trainManager;
+        if (_isS) _leader = new(trainManager, _settings);
         _trainManager.RecordInserted += OnRecordInserted;
         _navigation = navigation;
         _automation = automation;
@@ -146,6 +147,7 @@ public partial class HuntTrainUI : IDisposable
         if (_exportWindow.IsOpen) _exportWindow.Draw(VersionLabel, CreateExportCode, CopyExportCode, !AllWorldsSelected);
         if (_backupWindow.IsOpen) _backupWindow.Draw(DrawBackups);
         RiftWindow?.Draw();
+        DrawLeaderClock();
     }
 
     public void Dispose()
@@ -187,18 +189,25 @@ public partial class HuntTrainUI : IDisposable
     }
 
 
-    private void DrawWorldTabs()
+    // This view lives for one draw only. Rebuild it immediately when a tab action changes the records or filter.
+    private readonly record struct TrainView(List<TrainVersionGroup> Groups, TrainVersionGroup Selected, List<int> Visible);
+
+    private TrainView ResolveTrainView(List<TrainVersionGroup>? groups = null)
+    {
+        var records = _mobList;
+        groups ??= _versions.Groups(records);
+        var selected = _versions.SelectedGroup(DisplayWorldId, groups);
+        return new(groups, selected, _versions.IndicesForVersion(selected.Version, records));
+    }
+
+    private TrainView DrawWorldTabs(HuntTrainWorld current, IReadOnlyList<HuntTrainWorld> worlds, TrainView view)
     {
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(NearbyPlayersText);
         ImGui.SameLine();
-        if (new TrainTheme(AllWorldsSelected ? TrainButtonTone.Accent : TrainButtonTone.Neutral).Button("全部###AllTrainWorlds"))
-            SelectAllWorlds();
+        var showAll = new TrainTheme(AllWorldsSelected ? TrainButtonTone.Accent : TrainButtonTone.Neutral).Button("全部###AllTrainWorlds");
+        if (showAll) SelectAllWorlds();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("按服务器标签顺序查看全部已录入记录");
-        var current = _trainManager.GetCurrentWorld();
-        var worlds = _trainManager.GetWorlds();
-        EnsureVisibleWorld(worlds, current.WorldID);
-        _settings.HuntTrainWorldTabOrder ??= new();
         var action = _worldTabs.Draw(worlds, DisplayWorldId, _settings.HuntTrainWorldTabOrder, ImGuiHelpers.GlobalScale);
         if (action.Selected is { } selected) SelectDisplayedWorld(selected);
         if (action.Deleted is { } deleted)
@@ -214,7 +223,10 @@ public partial class HuntTrainUI : IDisposable
             }
         }
         if (action.OrderChanged || action.Deleted.HasValue) _config.Save();
-        ClampSelection();
+        if (showAll || action.Selected.HasValue || action.Deleted.HasValue || action.OrderChanged)
+            view = ResolveTrainView();
+        ClampSelection(view.Visible);
+        return view;
     }
 
     private void EnsureVisibleWorld(IReadOnlyList<HuntTrainWorld> worlds, uint currentWorld)
@@ -288,28 +300,29 @@ public partial class HuntTrainUI : IDisposable
         }
     }
 
-    private void ClampSelection()
+    private void ClampSelection(List<int>? visible = null)
     {
-        var visible = VisibleIndices;
+        visible ??= VisibleIndices;
         _selectedIndex = TrainVersionFilter.Clamp(_selectedIndex, visible);
     }
 
-    private void DrawVersionTabs()
+    private TrainView DrawVersionTabs(TrainView view)
     {
         var world = DisplayWorldId;
         if (!_settings.HuntTrainVersionTabOrders.TryGetValue(world, out var order))
             _settings.HuntTrainVersionTabOrders[world] = order = new();
-        var groups = _versions.Groups(_mobList);
-        var action = _versionTabs.Draw(groups, _versions.Selected(world, _mobList), ImGuiHelpers.GlobalScale, order);
+        var action = _versionTabs.Draw(view.Groups, view.Selected.Version, ImGuiHelpers.GlobalScale, order);
         if (action.OrderChanged) _config.Save();
         if (action.Changed) { _versions.Select(world, action.Version); _trainActionMessage = string.Empty; }
-        if (action.ClearVersion is { } clearVersion && groups.Find(g => g.Version == clearVersion) is { Count: > 0 } target)
+        if (action.ClearVersion is { } clearVersion && view.Groups.Find(g => g.Version == clearVersion) is { Count: > 0 } target)
             ClearVersionTab(target.Version);
-        var version = _versions.Selected(world, _mobList);
+        if (action.Changed || action.ClearVersion.HasValue) view = ResolveTrainView();
+        var version = view.Selected.Version;
         _rosterSnapshot = !AllWorldsSelected && _settings.HuntTrainShowMissingRoster && version is >= 2
             ? _roster.Snapshot(world, version.Value, _mobList, territory => _automation.GetMapInstances(world, territory))
             : null;
-        ClampSelection();
+        ClampSelection(view.Visible);
+        return view;
     }
 
     private void ClearVersionTab(int? version) =>

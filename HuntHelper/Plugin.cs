@@ -20,6 +20,7 @@ using HuntHelper.Utilities;
 using System;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 
 namespace HuntHelper
 {
@@ -47,6 +48,7 @@ namespace HuntHelper
         private readonly NearbyPlayerCounter _nearbyPlayers;
         private long _nextTrainScan;
         private long _nextNativeSnapshot;
+        private readonly Action<string, Vector2> _saveNativeSize;
         private string? _lastTrainScanError;
         private Configuration Configuration { get; init; }
         private MapUI MapUi { get; init; }
@@ -203,6 +205,7 @@ namespace HuntHelper
             bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
                 playerState.CurrentWorld.RowId != 0 && clientState.TerritoryType != 0 && !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51] &&
                 !condition[ConditionFlag.LoggingOut] && !gameGui.GameUiHidden;
+            _saveNativeSize = SaveNativeSize;
             NativeTrains = new NativeTrainRuntime(pluginInterface, framework, pluginLog,
                 Configuration.NativeTrainWindowSize, Configuration.SRankTrain.NativeTrainWindowSize,
                 Configuration.NativeFinderWindowSize, Configuration.NativeMacroWindowSize,
@@ -373,16 +376,30 @@ namespace HuntHelper
         private void CounterWindowCommand(string _, string __) => CounterUI.WindowVisible = !CounterUI.WindowVisible;
         private void SpawnPointWindowCommand(string _, string __) => SpawnPointFinderUI.WindowVisible = !SpawnPointFinderUI.WindowVisible;
 
-        private void DrawUI()
+        private void SaveNativeSize(string rank, Vector2 size)
         {
-            NativeTrains.Drain(HuntTrainUI, SRankUI, HuntFinderUI, PointMacroUI, (rank, size) =>
+            if (rank == "Finder")
             {
-                if (rank == "Finder") { if (Configuration.NativeFinderWindowSize != size) { Configuration.NativeFinderWindowSize = size; Configuration.Save(); } return; }
-                if (rank == "Macro") { if (Configuration.NativeMacroWindowSize != size) { Configuration.NativeMacroWindowSize = size; Configuration.Save(); } return; }
+                if (Configuration.NativeFinderWindowSize == size) return;
+                Configuration.NativeFinderWindowSize = size;
+            }
+            else if (rank == "Macro")
+            {
+                if (Configuration.NativeMacroWindowSize == size) return;
+                Configuration.NativeMacroWindowSize = size;
+            }
+            else
+            {
                 var settings = rank == "S" ? Configuration.SRankTrain : Configuration;
                 if (settings.NativeTrainWindowSize == size) return;
-                settings.NativeTrainWindowSize = size; Configuration.Save();
-            });
+                settings.NativeTrainWindowSize = size;
+            }
+            Configuration.Save();
+        }
+
+        private void DrawUI()
+        {
+            NativeTrains.Drain(HuntTrainUI, SRankUI, HuntFinderUI, PointMacroUI, _saveNativeSize);
             var native = Configuration.UseNativeHuntWindows && !NativeTrains.Failed;
             HuntTrainUI.NativePresentation = SRankUI.NativePresentation = HuntFinderUI.NativePresentation = PointMacroUI.NativePresentation = native;
             // Recording runs even when the map is closed, collapsed, or fails to draw.

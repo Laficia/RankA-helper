@@ -41,6 +41,15 @@ internal sealed class HuntRiftStore
     }
 
     internal IReadOnlyList<HuntRiftStop> Stops => stops.Where(IsEligible).ToArray();
+
+    // Refresh eligibility every frame. Only the list storage is reused.
+    internal void CopyEligibleStops(List<HuntRiftStop> destination)
+    {
+        destination.Clear();
+        foreach (var stop in stops)
+            if (IsEligible(stop)) destination.Add(stop);
+    }
+
     internal IReadOnlyList<(uint WorldId, string WorldName, uint Instance)> PendingWorldLines =>
         WorldLinesNeedingPoints(TimeSpan.Zero);
 

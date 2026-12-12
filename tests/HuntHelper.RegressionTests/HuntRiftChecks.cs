@@ -17,6 +17,7 @@ internal static class HuntRiftChecks
         ("reordering visible rift stops preserves unverified rows", MovePastHidden),
         ("fresh timers keep same-cycle verified points until their own ten-minute deadline", SeparateLifetimes),
         ("timer-only changes clear old-cycle points but never verify a candidate", TimerChanges),
+        ("reused rift route reflects reordering, invalidation and expiry without mutating saved stops", RouteBuffer),
     ];
 
     private static readonly DateTimeOffset Time = new(2026, 12, 11, 1, 0, 0, TimeSpan.FromHours(8));
@@ -175,6 +176,29 @@ internal static class HuntRiftChecks
         Check(store.IsEligible(First) && store.WorldLinesNeedingPoints(TimeSpan.Zero).Count == 0);
         now = now.AddMinutes(2);
         Check(!store.IsEligible(First)); // recent coordinates cannot replace a stale timer.
+    }
+
+    private static void RouteBuffer()
+    {
+        var now = Time;
+        List<HuntRiftStop> saved = [First, Second];
+        var store = new HuntRiftStore(saved, () => {}, () => now);
+        List<HuntRiftStop> visible = [First];
+        store.CopyEligibleStops(visible);
+        Check(visible.Count == 0);
+        Verify(store, First); Verify(store, Second);
+        store.CopyEligibleStops(visible);
+        Check(visible.SequenceEqual(store.Stops));
+        visible.RemoveAt(0); // The UI filters a single data center.
+        Check(store.Move(Second, -1));
+        store.CopyEligibleStops(visible);
+        Check(visible.SequenceEqual([Second, First]));
+        store.Invalidate(Second.WorldId, Second.WorldName, Second.Instance);
+        store.CopyEligibleStops(visible);
+        Check(visible.SequenceEqual([First]));
+        now = Time.AddMinutes(2);
+        store.CopyEligibleStops(visible);
+        Check(visible.Count == 0 && saved.SequenceEqual([Second, First]));
     }
 
     private static void TimerChanges()

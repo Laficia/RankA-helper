@@ -26,7 +26,7 @@ internal sealed class CompactTrainToolbar
         var backupIndex = order.IndexOf((uint)NativeTrainAction.Backups);
         bool addMapToSavedOrder = backupIndex >= 0 && !order.Contains((uint)NativeTrainAction.ToggleHuntMap);
         if (addMapToSavedOrder) order.Insert(backupIndex + 1, (uint)NativeTrainAction.ToggleHuntMap);
-        WorldTabOrder.Synchronize(order, DefaultOrder);
+        WorldTabOrder.SynchronizeUnique(order, DefaultOrder);
         bounds.Clear();
         var size = new Vector2(34, ButtonHeight) * scale;
         var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;

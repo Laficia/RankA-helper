@@ -58,6 +58,7 @@ internal static unsafe class Program
             RowDragChecks.Run();
             CompactColumnChecks.Run();
             CompactToolbarChecks.Run();
+            CompactLeaderChecks.Run();
             TrainExportWindowChecks.Run();
             TrainThemeChecks.Run();
             TrainTabStripChecks.Run();

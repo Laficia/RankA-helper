@@ -38,6 +38,7 @@ public class HuntTrainSettings
 
         public bool HuntTrainShowMapName { get; set; } = false;
         public bool HuntTrainShowMissingRoster { get; set; } = false;
+        public bool STrainLeaderEnabled { get; set; } = false;
         public Dictionary<uint, List<uint>> HuntTrainVersionTabOrders { get; set; } = new();
         public List<uint> HuntTrainWorldTabOrder { get; set; } = new();
 

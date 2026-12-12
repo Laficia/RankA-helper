@@ -18,6 +18,10 @@ internal static class NativeTrainChecks
         ("native server deletion targets the right-clicked server", WorldMenu),
         ("native version clear retains the clicked version and server", VersionMenu),
         ("native toolbar has one function entry and wraps without overlap", ToolbarFunctions),
+        ("native S leader toggle stays on the right without displacing A actions", LeaderToolbar),
+        ("native S leader controls and footer fit narrow, short and full windows", LeaderBounds),
+        ("native S leader rows preserve distinct hit areas when text stacks", LeaderRows),
+        ("native leader clicks never act on a replacement station after a Sonar kill", LeaderPress),
         ("native left press selects exactly once on inside release", PressClick),
         ("native held movement becomes a drag and never clicks on release", PressDrag),
         ("native outside releases and cancelled gestures cannot select", PressCancel),
@@ -40,6 +44,80 @@ internal static class NativeTrainChecks
                 Require(slots[i].Position.Y != slots[j].Position.Y || slots[i].Position.X + slots[i].Width <= slots[j].Position.X);
         }
     }
+    private static void LeaderToolbar()
+    {
+        foreach (var moving in new[] { false, true })
+        for (int width = 310; width <= 900; width++)
+        {
+            var original = NativeTrainToolbar.Arrange(width, moving);
+            var s = NativeTrainToolbar.Arrange(width, moving, true);
+            Require(s.Count == original.Count + 1 && s.Take(original.Count).SequenceEqual(original));
+            var toggle = s[^1];
+            Require(toggle.Key == "leader" && toggle.Position.X + toggle.Width == width);
+            Require(original.All(slot => slot.Position.Y + 28 <= toggle.Position.Y ||
+                slot.Position.X + slot.Width + 4 <= toggle.Position.X));
+        }
+    }
+
+    private static void LeaderBounds()
+    {
+        for (int width = 294; width <= 734; width++)
+        foreach (var current in new[] { false, true })
+        foreach (var later in new[] { false, true })
+        foreach (var feedback in new[] { false, true })
+        {
+            var panel = new NativeLeaderLayout(width, current, later, feedback);
+            Require(panel.ActionX >= NativeLeaderLayout.Padding);
+            Require(panel.ActionX + NativeLeaderLayout.ActionsWidth <= width - NativeLeaderLayout.Padding);
+            if (current)
+            {
+                Require(panel.ClockY >= panel.TextHeight * 2);
+                Require(panel.ActionY >= panel.ClockY + 28 ||
+                    panel.ActionX >= NativeLeaderLayout.ClockWidth + NativeLeaderLayout.Padding + NativeLeaderLayout.Gap);
+            }
+            if (current || later) Require(panel.NoticeY >= panel.ActionY + 28);
+            Require(panel.NoticeY + (feedback ? 28 : 0) <= panel.Height);
+            // 300 px window, 48 px native frame, two toolbar rows and a long multi-world header.
+            const int available = 300 - 48 - 68;
+            var height = NativeLeaderLayout.Viewport(panel.Height + 480, available);
+            Require(height >= 32 && height + 60 + 52 <= available);
+            Require(NativeLeaderLayout.Viewport(panel.Height + 94, 540) == panel.Height + 94);
+        }
+    }
+
+    private static void LeaderRows()
+    {
+        for (int width = 294; width <= 900; width++)
+        {
+            var row = new NativeTrainRowLayout(width, true);
+            Require(row.MapOffset >= row.TextHeight || 4 + row.NameWidth <= row.MapX);
+            Require(row.MapOffset + row.TextHeight <= row.Height && row.MapX + row.MapWidth <= row.ActionX);
+            Require(row.ActionOffset + 28 <= row.Height && row.ActionWidth >= 50 && row.ActionWidth < row.ActionStep);
+            Require(row.ActionX + 2 * row.ActionStep + row.ActionWidth <= width - 28);
+            var regular = new NativeTrainRowLayout(width, false);
+            Require(!regular.Stacked && regular.Height == 34 && regular.ActionX == width - 212);
+        }
+    }
+
+    private static void LeaderPress()
+    {
+        var press = new NativeLeaderPress();
+        const NativeTrainAction advance = NativeTrainAction.LeaderAdvance;
+        press.Begin(advance, "world1/mob1");
+        Require(press.Take(advance, "world1/mob2") == null);
+        Require(press.Take(advance, "world1/mob1") == null);
+        press.Begin(advance, "world1/mob2");
+        Require(press.Take(advance, "world1/mob2") == "world1/mob2");
+        Require(press.Take(advance, "world1/mob2") == null);
+        press.Begin(advance, "world1/mob2");
+        Require(press.Take(NativeTrainAction.LeaderSkip, "world1/mob2") == null);
+        press.Begin(advance, "world1/mob2");
+        press.Cancel();
+        Require(press.Take(advance, "world1/mob2") == null);
+        press.Begin(NativeTrainAction.LeaderResume, "");
+        Require(press.Take(NativeTrainAction.LeaderResume, "") == "");
+    }
+
     private static void PressClick()
     {
         var gesture = new NativePressGesture(); gesture.Begin(new(100, 100));

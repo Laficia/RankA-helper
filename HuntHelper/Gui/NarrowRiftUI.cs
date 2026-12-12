@@ -2,7 +2,7 @@ using Dalamud.Bindings.ImGui;
 using HuntHelper.Managers;
 using HuntHelper.Utilities;
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace HuntHelper.Gui;
@@ -18,6 +18,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
     private bool showBatchProgress;
     private bool resetRouteScroll;
     private readonly HuntRowDragGesture<HuntRiftStop> routeDrag = new();
+    private readonly List<HuntRiftStop> visible = new();
     private HuntRiftStop? selected;
     private string status = "";
     private string? macroDraft;
@@ -110,9 +111,9 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
 
     private void DrawRoute()
     {
-        var visible = store.Stops;
+        store.CopyEligibleStops(visible);
         if (group.Length != 0)
-            visible = visible.Where(s => catalog.CurrentGroup(s.WorldId) == group).ToArray();
+            visible.RemoveAll(s => catalog.CurrentGroup(s.WorldId) != group);
         routeDrag.Begin(group, visible);
         ImGui.TextUnformatted($"可踩车序（{visible.Count}）");
         if (visible.Count == 0)
@@ -122,7 +123,8 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
         }
         ImGui.SameLine();
         ImGui.TextDisabled("长按行拖动排序");
-        var rowHeight = ImGui.GetTextLineHeight() + 2 * ImGui.GetStyle().CellPadding.Y;
+        var lineHeight = ImGui.GetTextLineHeight();
+        var rowHeight = lineHeight + 2 * ImGui.GetStyle().CellPadding.Y;
         var height = rowHeight * Math.Min(visible.Count, 6);
         if (ImGui.BeginTable("RiftRoute", 2, ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg, new Vector2(0, height)))
         {
@@ -139,7 +141,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
                 ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight);
                 ImGui.TableSetColumnIndex(0);
                 // Reserve the row for scrolling without formatting every off-screen server and point.
-                if (!ImGui.IsRectVisible(new Vector2(1, ImGui.GetTextLineHeight()))) continue;
+                if (!ImGui.IsRectVisible(new Vector2(1, lineHeight))) continue;
                 ImGui.PushID(stop.PointKey.ToString());
                 if (routeDrag.Selectable(stop, $"{i + 1}. {stop.WorldName} · {LineLabel(stop.Instance)}   ({stop.X:0.0}, {stop.Y:0.0})",
                     selected?.PointKey == stop.PointKey))
@@ -154,7 +156,7 @@ internal sealed class NarrowRiftUI(HuntRiftStore store, BearNarrowRiftClient cli
                 Change(() => store.MoveTo(drop.Source, drop.Target, drop.After, visible));
             ImGui.EndTable();
         }
-        var current = selected == null ? null : visible.FirstOrDefault(s => s.PointKey == selected.PointKey);
+        var current = selected == null ? null : visible.Find(s => s.PointKey == selected.PointKey);
         ImGui.BeginDisabled(current == null);
         if (ImGui.Button("移除") && current != null) Change(() => store.Remove(current), () => selected = null);
         ImGui.EndDisabled();

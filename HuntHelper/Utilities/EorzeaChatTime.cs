@@ -25,10 +25,15 @@ internal static partial class EorzeaChatTime
     internal static string FormatInput(string input, DateTimeOffset now, TimeZoneInfo zone)
     {
         if (string.IsNullOrWhiteSpace(input)) return "";
-        var match = SingleEtTimePattern().Match(input.Normalize(NormalizationForm.FormKC).Trim());
-        if (!match.Success) return "请输入有效时间（00:00～23:59）。";
-        var minute = ReadMinute(match);
+        if (!TryParseInput(input, out var minute)) return "请输入有效时间（00:00～23:59）。";
         return FormattableString.Invariant($"ET {minute / 60:00}:{minute % 60:00} → ") + Format([minute], now, zone);
+    }
+
+    internal static bool TryParseInput(string input, out int minute)
+    {
+        var match = SingleEtTimePattern().Match(input.Normalize(NormalizationForm.FormKC).Trim());
+        minute = match.Success ? ReadMinute(match) : 0;
+        return match.Success;
     }
 
     private static int ReadMinute(Match match) =>

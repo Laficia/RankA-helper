@@ -65,6 +65,7 @@ public sealed class HuntFinderPreviewUI
     private static readonly Vector4 Gold = new(1, .78f, .34f, 1);
     private readonly List<(Vector2 Start, Vector2 End)> _segments = new();
     private readonly List<(Vector2 Position, uint Color)> _points = new();
+    private readonly (Vector4 Color, string Text, float Width)[] _legends = new (Vector4, string, float)[4];
 
     internal bool Visible { get; private set; }
     internal Vector2 WindowPosition { get; private set; }
@@ -145,8 +146,7 @@ public sealed class HuntFinderPreviewUI
         ImGui.Dummy(new Vector2(0, 7 * scale));
 
         var available = ImGui.GetContentRegionAvail();
-        var legends = LegendItems(available.X, scale);
-        var legendRows = LegendRows(legends, available.X, scale);
+        var legendRows = MeasureLegends(available.X, scale);
         var footer = (legendRows + 1) * ImGui.GetTextLineHeightWithSpacing() + 7 * scale;
         var side = Math.Max(1, Math.Min(available.X, available.Y - footer));
         var minimum = ImGui.GetCursorScreenPos() + new Vector2(Math.Max(0, (available.X - side) / 2), 0);
@@ -159,13 +159,12 @@ public sealed class HuntFinderPreviewUI
         if (hovered) ImGui.SetTooltip("红色：尚未巡查的刷新点\n青绿：扫描圈内、实际经过范围或已完成覆盖的点\n经过状态仅为视觉巡查，不改变怪物记录，也不代替正式扫描确认\n青蓝：当前真实导航路径；圆圈为固定400米检测假设\n浅色圆环：当前目标 A 怪刷新点\n金色菱形：本图本线已发现的 A 怪");
         ImGui.Spacing();
         var used = 0f;
-        foreach (var legend in legends)
+        foreach (var legend in _legends)
         {
-            var width = LegendWidth(legend.Text, scale);
-            if (used > 0 && used + 8 * scale + width <= available.X) { ImGui.SameLine(0, 8 * scale); used += 8 * scale; }
+            if (used > 0 && used + 8 * scale + legend.Width <= available.X) { ImGui.SameLine(0, 8 * scale); used += 8 * scale; }
             else used = 0;
             Legend(legend.Color, legend.Text, scale);
-            used += width;
+            used += legend.Width;
         }
         var status = preview.State == PatrolState.Stopped ? preview.Status : StateLabel(preview.State);
         if (preview.PathStatus.Contains("终点距")) status += " · 路线未达目标";
@@ -199,30 +198,38 @@ public sealed class HuntFinderPreviewUI
                 draw.AddText(minimum + new Vector2(9 * scale), ImGui.GetColorU32(ImGuiCol.TextDisabled), "底图加载中");
             }
             bool Project(Vector3 point, out Vector2 projected) => HuntFinderPreviewProjection.TryProject(point, preview.MapScale, minimum, side, out projected);
-            if (Project(preview.Player, out var player))
+            var hasPlayer = Project(preview.Player, out var player);
+            if (hasPlayer && Project(preview.Player + new Vector3(400, 0, 0), out var edge))
             {
-                if (Project(preview.Player + new Vector3(400, 0, 0), out var edge))
+                var radius = Vector2.Distance(player, edge);
+                DetectionCircleColor = Color(new(.38f, .80f, .96f, .85f));
+                DetectionCircleFillColor = Color(new(.38f, .80f, .96f, .045f));
+                DetectionCircleThickness = 2 * scale;
+                draw.AddCircleFilled(player, radius, DetectionCircleFillColor, 72);
+                draw.AddCircle(player, radius, DetectionCircleColor, 72, DetectionCircleThickness);
+            }
+            var cyan = Color(Cyan);
+            var previous = default(Vector2);
+            var hasPrevious = false;
+            for (var index = 0; index < preview.Path.Count; index++)
+            {
+                var valid = Project(preview.Path[index], out var current);
+                if (hasPrevious && valid && HuntFinderPreviewProjection.TryClipLine(previous, current, minimum, maximum, out var start, out var end))
                 {
-                    var radius = Vector2.Distance(player, edge);
-                    DetectionCircleColor = Color(new(.38f, .80f, .96f, .85f));
-                    DetectionCircleFillColor = Color(new(.38f, .80f, .96f, .045f));
-                    DetectionCircleThickness = 2 * scale;
-                    draw.AddCircleFilled(player, radius, DetectionCircleFillColor, 72);
-                    draw.AddCircle(player, radius, DetectionCircleColor, 72, DetectionCircleThickness);
+                    _segments.Add((start, end));
+                    draw.AddLine(start, end, cyan, 2 * scale);
                 }
+                previous = current;
+                hasPrevious = valid;
             }
-            for (var index = 1; index < preview.Path.Count; index++)
+            var coveredColor = Color(Covered);
+            var pendingColor = Color(Pending);
+            for (var index = 0; index < preview.Points.Count; index++)
             {
-                if (!Project(preview.Path[index - 1], out var first) || !Project(preview.Path[index], out var second) ||
-                    !HuntFinderPreviewProjection.TryClipLine(first, second, minimum, maximum, out var start, out var end)) continue;
-                _segments.Add((start, end));
-                draw.AddLine(start, end, Color(Cyan), 2 * scale);
-            }
-            foreach (var point in preview.Points)
-            {
+                var point = preview.Points[index];
                 if (!Project(point.Position, out var position) || !HuntFinderPreviewProjection.Contains(position, minimum, maximum)) continue;
                 var patrolled = point.Covered || point.Passed;
-                var color = Color(patrolled ? Covered : Pending);
+                var color = patrolled ? coveredColor : pendingColor;
                 _points.Add((position, color));
                 draw.AddCircleFilled(position, (patrolled ? 2.7f : 3.4f) * scale, color, 12);
             }
@@ -235,17 +242,17 @@ public sealed class HuntFinderPreviewUI
             }
             if (preview.Target is { } target && Project(target, out var targetPosition))
             {
-                draw.AddCircle(targetPosition, 8 * scale, Color(Cyan), 24, 2 * scale);
-                draw.AddCircleFilled(targetPosition, 2 * scale, Color(Cyan), 12);
+                draw.AddCircle(targetPosition, 8 * scale, cyan, 24, 2 * scale);
+                draw.AddCircleFilled(targetPosition, 2 * scale, cyan, 12);
             }
             if (preview.SpawnTarget is { } spawn && Project(spawn, out var spawnPosition) &&
                 HuntFinderPreviewProjection.Contains(spawnPosition, minimum, maximum))
             {
                 draw.AddCircle(spawnPosition, 7 * scale, ImGui.GetColorU32(ImGuiCol.Text), 24, 2 * scale);
             }
-            if (Project(preview.Player, out player))
+            if (hasPlayer)
             {
-                draw.AddCircleFilled(player, 5 * scale, Color(Cyan), 20);
+                draw.AddCircleFilled(player, 5 * scale, cyan, 20);
                 draw.AddCircle(player, 6 * scale, Color(new(.94f, .98f, 1, 1)), 24, 1.5f * scale);
             }
         }
@@ -261,23 +268,26 @@ public sealed class HuntFinderPreviewUI
         ImGui.SameLine(0, 3 * scale); ImGui.TextDisabled(text);
     }
 
-    private static (Vector4 Color, string Text)[] LegendItems(float width, float scale)
+    private int MeasureLegends(float width, float scale)
     {
-        var full = LegendWidth("待巡查", scale) + LegendWidth("已巡查", scale) +
-            LegendWidth("路线", scale) + LegendWidth("A怪", scale) + 24 * scale <= width;
-        return [(Pending, full ? "待巡查" : "待查"), (Covered, full ? "已巡查" : "已查"), (Cyan, "路线"), (Gold, "A怪")];
-    }
+        (Vector4, string, float) Measure(Vector4 color, string text) =>
+            (color, text, 10 * scale + ImGui.CalcTextSize(text).X);
 
-    private static float LegendWidth(string text, float scale) => 10 * scale + ImGui.CalcTextSize(text).X;
-    private static int LegendRows((Vector4 Color, string Text)[] legends, float width, float scale)
-    {
-        var rows = 1; var used = 0f;
-        foreach (var legend in legends)
+        _legends[0] = Measure(Pending, "待巡查");
+        _legends[1] = Measure(Covered, "已巡查");
+        _legends[2] = Measure(Cyan, "路线");
+        _legends[3] = Measure(Gold, "A怪");
+        if (_legends[0].Width + _legends[1].Width + _legends[2].Width + _legends[3].Width + 24 * scale > width)
         {
-            var item = LegendWidth(legend.Text, scale);
-            if (used > 0 && used + 8 * scale + item > width) { rows++; used = 0; }
+            _legends[0] = Measure(Pending, "待查");
+            _legends[1] = Measure(Covered, "已查");
+        }
+        var rows = 1; var used = 0f;
+        foreach (var legend in _legends)
+        {
+            if (used > 0 && used + 8 * scale + legend.Width > width) { rows++; used = 0; }
             else if (used > 0) used += 8 * scale;
-            used += item;
+            used += legend.Width;
         }
         return rows;
     }

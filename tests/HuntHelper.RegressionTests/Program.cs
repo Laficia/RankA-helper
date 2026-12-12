@@ -10,7 +10,7 @@ using HuntHelper.Utilities;
 using Newtonsoft.Json;
 using HuntHelper;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly HuntTrainWorld WorldA = new(101, "A服", "测试大区", 0);
     private static readonly HuntTrainWorld WorldB = new(102, "B服", "测试大区", 0);
@@ -20,6 +20,7 @@ internal static class Program
     {
         (string Name, Func<Task> Run)[] tests =
         [
+            .. LeaderChecks.Select(t => (t.Name, Sync(t.Run))),
             .. PluginIdentityChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeTrainChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeWindowChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -569,6 +570,12 @@ internal static class Program
         True(WorldTabOrder.Synchronize(config.HuntTrainWorldTabOrder, new uint[] { 101, 103, 104 }));
         Sequence(new uint[] { 101, 103, 104 }, config.HuntTrainWorldTabOrder);
         True(!WorldTabOrder.Synchronize(config.HuntTrainWorldTabOrder, new uint[] { 104, 103, 101 }));
+        var mixed = new List<uint> { 8, 2, 2, uint.MaxValue, 9, 1 };
+        True(WorldTabOrder.Synchronize(mixed, new uint[] { 1, 2, 3, 2, uint.MaxValue, 4 }));
+        Sequence(new uint[] { 2, uint.MaxValue, 1, 3, 4 }, mixed);
+        True(!WorldTabOrder.Synchronize(mixed, mixed));
+        True(WorldTabOrder.Synchronize(mixed, Array.Empty<uint>()));
+        True(mixed.Count == 0);
     }
 
     private static void StationaryRecording()

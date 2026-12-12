@@ -12,8 +12,9 @@ public sealed partial class HuntPointMacroUI
     internal NativeFormSnapshot NativeSnapshot()
     {
         if (!_open || !NativePresentation) return NativeFormSnapshot.Hidden;
-        if (_library.Find(_selected) == null) _selected = "a";
-        var entry = _library.Find(_selected)!;
+        var entries = _library.Entries;
+        var entry = FindEntry(entries, _selected) ?? entries[0];
+        _selected = entry.Id;
         var draft = _drafts.GetValueOrDefault(_selected, (entry.Name, entry.Text));
         var rows = new List<NativeFormRow>();
         if (_delete != null)
@@ -28,12 +29,12 @@ public sealed partial class HuntPointMacroUI
         var sRecord = _selectedSMob?.Invoke();
         var currentWorld = _currentWorld?.Invoke() ?? 0;
         rows.Add(new("collection", "宏集合", NativeFormKind.Collection,
-            Choices: _library.Collection.Select(id => _library.Find(id)).OfType<Utilities.HuntMacroEntry>()
+            Choices: _library.Collection.Select(id => FindEntry(entries, id)).OfType<Utilities.HuntMacroEntry>()
                 .Select(e => new NativeFormChoice(e.Id, e.Name, Tooltip: e.Name + "\n" + EntryPreview(e, sRecord, currentWorld) +
                     (e.CopyOnly ? "\n点击复制；右键编辑或移出集合" : "\n点击发送；右键编辑或移出集合"),
                     Enabled: e.CopyOnly || !busy)).ToArray()));
         rows.Add(new("pages", "", NativeFormKind.Pages, _selected,
-            Choices: _library.Entries.Select(e => new NativeFormChoice(e.Id, e.Tab, e.Id == _selected, PageTooltip(e, sRecord, currentWorld))).ToArray()));
+            Choices: entries.Select(e => new NativeFormChoice(e.Id, e.Tab, e.Id == _selected, PageTooltip(e, sRecord, currentWorld))).ToArray()));
         rows.Add(new("name:" + _selected, "缩略名称", NativeFormKind.Input, draft.Item1));
         rows.Add(new("text:" + _selected, "宏正文", NativeFormKind.Multiline, draft.Item2,
             Tooltip: "支持中文输入与多行宏，Enter 换行；编辑不会自动发送。快捷按钮只发送已保存的正文。"));

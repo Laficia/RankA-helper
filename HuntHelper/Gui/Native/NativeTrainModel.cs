@@ -8,12 +8,15 @@ namespace HuntHelper.Gui.Native;
 internal sealed record NativeTrainTab(uint Id, string Text, bool Selected);
 internal sealed record NativeTrainRow(string Key, uint Territory, uint Instance, string Map, string Name,
     bool Missing, bool Dead, bool Selected, bool CanTeleport, bool CanMove, string MoveReason, string Tooltip,
-    string TeleportTooltip = "", uint WorldId = 0, string WorldName = "");
+    string TeleportTooltip = "", uint WorldId = 0, string WorldName = "",
+    bool IsLeaderCurrent = false, bool IsLeaderLater = false);
+internal sealed record TrainLeaderView(bool Enabled, string CurrentKey, string Current, string Next,
+    string Clock, string Countdown, string Progress, bool HasLater, bool CanUndo, string Feedback, bool CanReport);
 internal sealed record NativeTrainGroup(uint WorldId, string Title, IReadOnlyList<NativeTrainRow> Rows);
 internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World, string CurrentWorld, string NearbyPlayersText,
     bool Recording, bool Patrol, bool Moving, string Status,
     IReadOnlyList<NativeTrainTab> Worlds, IReadOnlyList<NativeTrainTab> Versions, IReadOnlyList<NativeTrainRow> Rows,
-    NativeClearSnapshot? Clear = null, bool AllWorlds = false)
+    NativeClearSnapshot? Clear = null, bool AllWorlds = false, TrainLeaderView? Leader = null)
 {
     internal uint? SelectedVersion => Versions.FirstOrDefault(tab => tab.Selected)?.Id;
     internal IReadOnlyList<NativeTrainGroup> DisplayGroups => AllWorlds
@@ -36,6 +39,7 @@ internal enum NativeTrainAction
     ClearDead, Revive, Clear, ReorderRow, ReorderWorld, ReorderVersion,
     SelectOnly, RowUp, RowDown, RemoveRow, ShiftWorld, DeleteWorld, ShiftVersion, ClearVersion,
     ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds, StopMovement, NarrowRift,
+    LeaderToggle, LeaderTime, LeaderCopy, LeaderReport, LeaderSkip, LeaderAdvance, LeaderResume, LeaderUndo,
 }
 
 internal sealed record NativeClearSnapshot(string Token, string Rank, string Scope, int Count, int WorldCount, bool AllWorlds);

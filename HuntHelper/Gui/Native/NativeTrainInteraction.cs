@@ -9,7 +9,7 @@ internal readonly record struct NativeToolbarSlot(string Key, Vector2 Position, 
 
 internal static class NativeTrainToolbar
 {
-    internal static IReadOnlyList<NativeToolbarSlot> Arrange(float width, bool finder)
+    internal static IReadOnlyList<NativeToolbarSlot> Arrange(float width, bool finder, bool sRank = false)
     {
         var result = new List<NativeToolbarSlot>();
         float x = 0, y = 0;
@@ -19,8 +19,76 @@ internal static class NativeTrainToolbar
             if (x > 0 && x + size > width) { x = 0; y += 34; }
             result.Add(new(key, new(x, y), size)); x += size + 4;
         }
+        if (sRank)
+        {
+            const float toggleWidth = 88;
+            if (x + toggleWidth > width) y += 34;
+            result.Add(new("leader", new(width - toggleWidth, y), toggleWidth));
+        }
         return result;
     }
+}
+
+// A Sonar update can replace the active station between mouse down and click.
+// Empty is a valid end-of-route key for resume/undo. Null means no pending press.
+internal sealed class NativeLeaderPress
+{
+    private NativeTrainAction action;
+    private string? key;
+
+    internal void Begin(NativeTrainAction button, string currentKey)
+    {
+        action = button;
+        key = currentKey;
+    }
+
+    internal void Cancel() => key = null;
+
+    internal string? Take(NativeTrainAction button, string? currentKey)
+    {
+        var pressed = key;
+        Cancel();
+        return action == button && pressed == currentKey ? pressed : null;
+    }
+}
+
+// Coordinates are relative to the S train panel. At minimum width the clock
+// takes its own line so the four actions retain full-size native hitboxes.
+internal readonly record struct NativeLeaderLayout(float Width, bool HasCurrent, bool HasLater, bool HasNotice)
+{
+    internal const float Padding = 6, Gap = 4, ClockWidth = 172;
+    internal const float CopyWidth = 74, ReportWidth = 50, SkipWidth = 50, AdvanceWidth = 92;
+    internal const float ActionsWidth = CopyWidth + ReportWidth + SkipWidth + AdvanceWidth + 3 * Gap;
+    internal float TextHeight => Width < 430 ? 36 : 24;
+    internal float ClockY => TextHeight * 2 + 10;
+    internal bool Wrapped => Width < Padding * 2 + ClockWidth + Gap + ActionsWidth;
+    internal float ActionX => Width - Padding - ActionsWidth;
+    internal float ActionY => ClockY + (Wrapped && HasCurrent ? 32 : 0);
+    internal float NoticeY => ActionY + (HasCurrent || HasLater ? 32 : 0);
+    internal float Height => NoticeY + (HasNotice ? 32 : 0) + 2;
+
+    // Keep room for at least one live record and the footer even on a short
+    // window with all servers and the tools drawer visible.
+    internal static float Viewport(float content, float available) =>
+        MathF.Min(content, MathF.Max(32, available - 60 - 52));
+}
+
+// Use two separate text lines in narrow leader windows. The name remains the
+// drag handle and the map keeps its independent click target.
+internal readonly record struct NativeTrainRowLayout(float Width, bool Leader)
+{
+    internal bool Stacked => Leader && Width < 400;
+    internal float Height => Stacked ? 46 : 34;
+    internal float TextHeight => Stacked ? 21 : 28;
+    internal float ActionWidth => Stacked ? 52 : 58;
+    internal float ActionStep => ActionWidth + 2;
+    internal float ActionX => Width - 3 * ActionStep - 32;
+    internal float ActionOffset => Stacked ? 7 : 0;
+    private float TextWidth => MathF.Max(72, ActionX - 8);
+    internal float MapWidth => Stacked ? TextWidth : Math.Clamp(TextWidth * .44f, 42, 148);
+    internal float NameWidth => Stacked ? TextWidth : MathF.Max(32, TextWidth - MapWidth - 8);
+    internal float MapX => Stacked ? 4 : NameWidth + 12;
+    internal float MapOffset => Stacked ? TextHeight : 0;
 }
 
 /// <summary>One left press becomes either a release click or a drag, never both.</summary>

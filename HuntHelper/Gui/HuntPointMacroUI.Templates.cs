@@ -14,6 +14,7 @@ public sealed partial class HuntPointMacroUI
     private readonly Dictionary<string, (string Name, string Text)> _templateDrafts = new();
     private readonly Dictionary<string, string> _templateLabelDrafts = new();
     private readonly HuntRowDragGesture<string> _templateDrag = new();
+    private readonly List<string> _templateIds = new();
     private float? _labelWidthPreview;
     private bool _editingTemplate;
 
@@ -96,11 +97,21 @@ public sealed partial class HuntPointMacroUI
         float preferred = setting is > 0 and < 1 ? setting.Value * usable : defaultLabelWidth;
         float labelWidth = Math.Clamp(preferred, minLabel, usable - minBody);
         float bodyWidth = MathF.Max(1, usable - labelWidth);
-        float headerHeight = ImGui.GetFrameHeight() + style.CellPadding.Y * 2;
-        float fullHeight = headerHeight + choices.Sum(t => MathF.Max(ImGui.GetFrameHeight(),
-            ImGui.CalcTextSize(t.Text, false, bodyWidth).Y) + style.CellPadding.Y * 2);
-        float maxHeight = ImGui.GetWindowViewport().WorkSize.Y * (_editingTemplate ? .40f : .56f);
-        float height = MathF.Min(fullHeight, MathF.Min(21 * font, maxHeight));
+        float frameHeight = ImGui.GetFrameHeight();
+        float rowPadding = style.CellPadding.Y * 2;
+        float headerHeight = frameHeight + rowPadding;
+        float maxHeight = MathF.Min(21 * font, ImGui.GetWindowViewport().WorkSize.Y * (_editingTemplate ? .40f : .56f));
+        _templateIds.Clear();
+        double rowsHeight = 0;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            var choice = choices[i];
+            _templateIds.Add(choice.Id);
+            // Once scrolling is required, later rows cannot increase the table height.
+            if (headerHeight + (float)rowsHeight < maxHeight)
+                rowsHeight += MathF.Max(frameHeight, ImGui.CalcTextSize(choice.Text, false, bodyWidth).Y) + rowPadding;
+        }
+        float height = MathF.Min(headerHeight + (float)rowsHeight, maxHeight);
         if (ImGui.BeginTable("##TemplateList", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.NoSavedSettings,
             new Vector2(0, height)))
         {
@@ -115,7 +126,7 @@ public sealed partial class HuntPointMacroUI
             DrawTemplateDivider(gutter, usable, labelWidth, minLabel, minBody);
             ImGui.TableSetColumnIndex(2);
             ImGui.TableHeader("宏正文");
-            _templateDrag.Begin("s-templates", choices.Select(t => t.Id).ToArray());
+            _templateDrag.Begin("s-templates", _templateIds);
             foreach (var choice in choices)
             {
                 ImGui.TableNextRow();
@@ -125,7 +136,8 @@ public sealed partial class HuntPointMacroUI
                 ImGui.TableSetColumnIndex(2);
                 var start = ImGui.GetCursorPos();
                 float width = MathF.Max(1, ImGui.GetContentRegionAvail().X);
-                float bodyHeight = MathF.Max(ImGui.GetFrameHeight(), ImGui.CalcTextSize(choice.Text, false, width).Y);
+                float textHeight = ImGui.CalcTextSize(choice.Text, false, width).Y;
+                float bodyHeight = MathF.Max(frameHeight, textHeight);
                 if (_templateDrag.Selectable(choice.Id, "##TemplateChoice", choice.Id == _templateId, size: new(width, bodyHeight)))
                 {
                     _templateId = choice.Id;
@@ -134,6 +146,8 @@ public sealed partial class HuntPointMacroUI
                 }
                 Remember("template-choice:" + choice.Id);
                 if (!_templateDrag.Dragging) ShowTemplateTooltip(choice);
+                if (textHeight <= ImGui.GetTextLineHeight())
+                    start.Y += MathF.Floor((bodyHeight - textHeight) * .5f);
                 ImGui.SetCursorPos(start);
                 ImGui.PushTextWrapPos(start.X + width);
                 ImGui.TextUnformatted(choice.Text);

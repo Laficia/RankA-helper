@@ -29,6 +29,7 @@ namespace HuntHelper.Gui
         private readonly IClientState _clientState;
         private readonly IPlayerState _playerState;
         private readonly IObjectTable _objectTable;
+        private readonly List<IBattleNpc> _nearbyMobs = new();
         private readonly HuntManager _huntManager;
         private readonly MapDataManager _mapDataManager;
         private readonly IGameGui _gameGui;
@@ -264,7 +265,7 @@ namespace HuntHelper.Gui
         private IDalamudTextureWrap? GetMapTexture()
         {
             // These names already match the resource filenames, including on the CN client.
-            var map = _mapDataManager.SpawnPointsList.FirstOrDefault(map => map.MapID == _territoryId);
+            var map = _mapDataManager.FindMap(_territoryId);
             return map == null ? null : _huntManager.GetMapImage(map.MapName);
         }
 
@@ -1443,36 +1444,28 @@ namespace HuntHelper.Gui
         #region DrawList Stuff - Mob Icon, Player Icon
         public void DrawSpawnPoints(uint mapID)
         {
-            var spawnPoints = _mapDataManager.GetSpawnPoints(mapID);
-            if (spawnPoints.Count == 0) return;
+            var map = _mapDataManager.FindMap(mapID);
+            if (map?.Positions is not { Count: > 0 } spawnPoints) return;
             var drawList = ImGui.GetWindowDrawList();
-            var recordingSpawnPos = _mapDataManager.IsRecording(mapID);
+            var origin = ImGui.GetWindowPos();
+            var scale = SingleCoordSize;
+            var normal = ImGui.ColorConvertFloat4ToU32(_spawnPointColour);
+            var dimmed = ImGui.ColorConvertFloat4ToU32(_hasMapImage
+                ? new Vector4(0.7843f, 0.7843f, 0.7843f, _mapImageOpacityAsPercentage / 100f)
+                : Vector4.Zero);
+            var taken = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 0f, 0f, 1f));
+            var canToggle = ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) &&
+                _mapDataManager.IsRecording(_clientState.TerritoryType);
+            var mouse = canToggle ? ImGui.GetMousePos() : default;
+
             foreach (var sp in spawnPoints)
             {
-                var col = _spawnPointColour;
-
-                if (!((_displayA && sp.A) || (_displayB && sp.B) || (_displayS && sp.S)))
-                {
-                    col = _hasMapImage ?
-                        new Vector4(0.7843f, 0.7843f, 0.7843f, _mapImageOpacityAsPercentage / 100f) :
-                        Vector4.Zero;
-                }
-
-                var drawPos = CoordinateToPositionInWindow(sp.Position);
-
-                drawList.AddCircleFilled(drawPos, _spawnPointIconRadius,
-                    sp.Taken && recordingSpawnPos
-                        ? ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 0f, 0f, 1f)) //red for taken spawn point
-                        : ImGui.ColorConvertFloat4ToU32(col));
-                DoubleClickToToggleSpawnPointTaken(drawPos, sp);
-            }
-        }
-
-        private void DoubleClickToToggleSpawnPointTaken(Vector2 spPos, SpawnPointPosition sp)
-        {
-            if (Vector2.Distance(ImGui.GetMousePos(), spPos) < _spawnPointIconRadius && _mapDataManager.IsRecording(_clientState.TerritoryType))
-            {
-                if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) sp.Taken = !sp.Taken;
+                var matches = (_displayA && sp.A) || (_displayB && sp.B) || (_displayS && sp.S);
+                var color = sp.Taken && map.Recording ? taken : matches ? normal : dimmed;
+                var drawPos = CoordinateToPositionInWindow(sp.Position, scale, origin);
+                drawList.AddCircleFilled(drawPos, _spawnPointIconRadius, color);
+                if (canToggle && Vector2.Distance(mouse, drawPos) < _spawnPointIconRadius)
+                    sp.Taken = !sp.Taken;
             }
         }
 
@@ -1481,28 +1474,29 @@ namespace HuntHelper.Gui
 
         private void UpdateMobInfo()
         {
-            var nearbyMobs = new List<IBattleNpc>();
-            //sift through and add any hunt mobs to new list
-            foreach (var obj in _objectTable)
+            try
             {
-                if (obj is not IBattleNpc mob) continue;
-                if (!_huntManager.IsHunt(mob.NameId)) continue;
-                nearbyMobs.Add(mob);
-            }
+                foreach (var obj in _objectTable)
+                    if (obj is IBattleNpc mob && _huntManager.IsHunt(mob.NameId))
+                        _nearbyMobs.Add(mob);
 
-            if (nearbyMobs.Count == 0)
+                if (_nearbyMobs.Count == 0)
+                {
+                    _huntManager.CurrentMobs.Clear();
+                    return;
+                }
+
+                _huntManager.AddNearbyMobs(_nearbyMobs, _mapZoneScale, _territoryId, MapHelpers.GetMapID(_territoryId),
+                    _ttsAEnabled, _ttsBEnabled, _ttsSEnabled, _ttsAMessage, _ttsBMessage, _ttsSMessage,
+                    _chatAEnabled, _chatBEnabled, _chatSEnabled, _chatAMessage, _chatBMessage, _chatSMessage,
+                    _flyTxtAEnabled, _flyTxtBEnabled, _flyTxtSEnabled, Instance);
+            }
+            finally
             {
-                _huntManager.CurrentMobs.Clear();
-                return;
+                // Reuse the buffer without retaining game object references between scans.
+                _nearbyMobs.Clear();
             }
-
-            _huntManager.AddNearbyMobs(nearbyMobs, _mapZoneScale, _territoryId, MapHelpers.GetMapID(_territoryId),
-                _ttsAEnabled, _ttsBEnabled, _ttsSEnabled, _ttsAMessage, _ttsBMessage, _ttsSMessage,
-                _chatAEnabled, _chatBEnabled, _chatSEnabled, _chatAMessage, _chatBMessage, _chatSMessage,
-                _flyTxtAEnabled, _flyTxtBEnabled, _flyTxtSEnabled, Instance);
             UpdateStats();
-
-
 
             #region NEW EXPANSION GATHING SPAWN POINTS STUFF 
             if (Constants.NEW_EXPANSION)
@@ -1777,12 +1771,11 @@ namespace HuntHelper.Gui
             return MapHelpers.ConvertToMapCoordinate(pos, _mapZoneScale);
         }
 
-        private Vector2 CoordinateToPositionInWindow(Vector2 pos)
-        {
-            var x = (pos.X - 1) * SingleCoordSize + ImGui.GetWindowPos().X;
-            var y = (pos.Y - 1) * SingleCoordSize + ImGui.GetWindowPos().Y;
-            return new Vector2(x, y);
-        }
+        private Vector2 CoordinateToPositionInWindow(Vector2 pos) =>
+            CoordinateToPositionInWindow(pos, SingleCoordSize, ImGui.GetWindowPos());
+
+        private static Vector2 CoordinateToPositionInWindow(Vector2 pos, float scale, Vector2 origin) =>
+            new((pos.X - 1) * scale + origin.X, (pos.Y - 1) * scale + origin.Y);
 
         private static void SetCursorPosByPercentage(float percentX, float percentY)
         {
@@ -1822,7 +1815,7 @@ namespace HuntHelper.Gui
                             ? MapImageText("仍有地图图片缺失。", "Some map images are missing.")
                             : MapImageText($"已缓存 {_huntManager.CachedMapImageCount} 张地图图片。", $"Cached {_huntManager.CachedMapImageCount} map images."));
                     }
-                    var currentMap = _mapDataManager.SpawnPointsList.FirstOrDefault(map => map.MapID == _territoryId);
+                    var currentMap = _mapDataManager.FindMap(_territoryId);
                     if (currentMap == null)
                         ImGui.TextWrapped(MapImageText($"当前地区「{_territoryName}」没有配套狩猎底图，请前往野外狩猎地区查看。", $"No hunt background is available for {_territoryName}. Visit a supported hunt zone."));
                     else if (_huntManager.MapTextureError is { } textureError)
