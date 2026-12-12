@@ -19,8 +19,7 @@ public sealed class MainWindow : Window, IDisposable
     private readonly HashSet<uint> bRankSelection = [];
     private string bRankKillInput;
     private static readonly int[] RowOrder = [1,2,3,0,4,5,6];
-    private static readonly string[] RowTitles = ["红玉海 - 巨大鳐", "萨维奈岛 - 颇胝迦", "叹息海 - 沉思之物", "拉凯提亚大森林 - 伊休妲", "基拉巴尼亚边区 - 优昙婆罗花", "魔大陆阿济兹拉 - 卢克洛塔", "北萨纳兰 - 蚓螈巨虫"];
-    public MainWindow() : base("LuckyStar###LuckyStarMOGAI", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
+    public MainWindow() : base("LuckyStar###LuckyStarMOGAI")
     {
         Size = new Vector2(600,460); SizeCondition=ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize=new(540,400), MaximumSize=new(float.MaxValue,float.MaxValue) };
@@ -41,9 +40,10 @@ public sealed class MainWindow : Window, IDisposable
     {
         var config=Plugin.Configuration;
         var profile=FarmProfiles.Profile(config.SelectedFarm,config.Selections[config.SelectedFarm]);
-        var points=config.SelectedFarm==0 ? controller.RubyPoints(profile.Names) : FarmProfiles.Preset(config.SelectedFarm,config.Selections[config.SelectedFarm]);
+        // RubyPatrol picks live points on arrival at each cave.
+        var points = config.SelectedFarm == 0 ? [] : FarmProfiles.Preset(config.SelectedFarm, config.Selections[config.SelectedFarm]);
         var started=controller.Start(profile,points,checkpoint);
-        if(config.SelectedFarm!=0)return started;
+        if (config.SelectedFarm != 0 && started) return true;
         var message=started ? "农怪已启动："+controller.State : "无法开始农怪："+controller.State;
         if(started){Svc.Chat.Print("[LuckyStarMOGAI] "+message);Svc.Toasts.ShowNormal(message);}
         else{Svc.Chat.PrintError("[LuckyStarMOGAI] "+message);Svc.Toasts.ShowError(message);Svc.Log.Warning(message);}
@@ -53,73 +53,141 @@ public sealed class MainWindow : Window, IDisposable
     {
         DrawTopBar();
         if(!ImGui.BeginTabBar("mainTab"))return;
-        if(ImGui.BeginTabItem("农怪")){DrawFarmTab();ImGui.EndTabItem();}
-        if(ImGui.BeginTabItem("B级狩猎")){DrawBRankTab();ImGui.EndTabItem();}
-        if(Plugin.Configuration.DevMode && ImGui.BeginTabItem("Debug")){DrawDebugTab();ImGui.EndTabItem();}
+        if (ImGui.BeginTabItem("农怪"))
+        {
+            if (ImGui.BeginChild("FarmContent", Vector2.Zero)) DrawFarmTab();
+            ImGui.EndChild();
+            ImGui.EndTabItem();
+        }
+        if (ImGui.BeginTabItem("B级狩猎"))
+        {
+            if (ImGui.BeginChild("HuntContent", Vector2.Zero)) DrawBRankTab();
+            ImGui.EndChild();
+            ImGui.EndTabItem();
+        }
+        if (Plugin.Configuration.DevMode && ImGui.BeginTabItem("Debug"))
+        {
+            DrawDebugTab();
+            ImGui.EndTabItem();
+        }
         ImGui.EndTabBar();
     }
     private void DrawTopBar()
     {
-        var config=Plugin.Configuration;
-        if(ImGui.Button("停止"))controller.Stop();
-        ImGui.SameLine();
-        if(controller.IsRunning)ImGui.TextColored(ImGuiColors.HealerGreen,$"状态：{controller.State}");
-        else ImGui.Text($"状态：{controller.State}");
-        if(!controller.ShowingBRank && !controller.ShowingRuby && controller.Legacy.DataIndex==0 && controller.Legacy.WaitingFirst)
+        var config = Plugin.Configuration;
+        var style = ImGui.GetStyle();
+        var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
+        var devWidth = CheckboxWidth("开发者模式");
+        if (ImGui.Button("停止")) controller.Stop();
+        if (!controller.ShowingBRank && !controller.ShowingRuby && controller.Legacy.DataIndex == 0 && controller.Legacy.WaitingFirst)
         {
             ImGui.SameLine();
-            if(ImGui.Button("强制跳过"))controller.Legacy.ForceSkipFirst();
+            if (ImGui.Button("强制跳过")) controller.Legacy.ForceSkipFirst();
         }
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.PushTextWrapPos(right - devWidth - style.ItemSpacing.X);
+        var running = controller.IsRunning;
+        if (running) ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.HealerGreen);
+        ImGui.TextUnformatted(controller.State);
+        if (running) ImGui.PopStyleColor();
+        ImGui.PopTextWrapPos();
+        ImGui.SameLine(right - devWidth);
+        if (ImGui.Checkbox("开发者模式", ref config.DevMode)) config.Save();
+
         ImGui.BeginDisabled(controller.IsRunning);
-        if(ImGui.Checkbox("##DelayEnable",ref config.DelayEnable))config.Save();
-        ImGui.SameLine();ImGui.Text("每轮第一只刷新时延迟下坐骑");
-        if(config.DelayEnable)
+        if (ImGui.Checkbox("首怪延迟下骑", ref config.DelayEnable)) config.Save();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("农怪时，每轮第一只刷新后延迟下坐骑。");
+        if (config.DelayEnable)
         {
-            ImGui.SameLine();ImGui.SetNextItemWidth(100);
-            if(ImGui.InputInt("延迟时间 (s)",ref config.DelayTime))
-            {config.DelayTime=Math.Max(config.DelayTime,0);config.Save();}
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(ImGui.GetFontSize() * 5.5f);
+            if (ImGui.InputInt("秒", ref config.DelayTime))
+            {
+                config.DelayTime = Math.Max(config.DelayTime, 0);
+                config.Save();
+            }
         }
-        ImGui.SameLine();ImGui.SetNextItemWidth(Math.Clamp(ImGui.GetContentRegionAvail().X,80,180));
-        var rotation=(int)config.Rotation;
-        if(ImGui.Combo("##循环插件",ref rotation,CombatRotationSession.Names,CombatRotationSession.Names.Length))
-        {config.Rotation=(RotationProvider)rotation;config.Save();}
-        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        var comboWidth = ImGui.CalcTextSize("RotationSolverReborn").X + ImGui.GetFrameHeight() + 2 * style.FramePadding.X + 6;
+        var comboStart = right - comboWidth - ImGui.CalcTextSize("循环").X - style.ItemSpacing.X;
+        if (ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + style.ItemSpacing.X <= comboStart)
+            ImGui.SameLine(comboStart);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("循环");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Math.Min(comboWidth, ImGui.GetContentRegionAvail().X));
+        var rotation = (int)config.Rotation;
+        if (ImGui.Combo("##循环插件", ref rotation, CombatRotationSession.Names, CombatRotationSession.Names.Length))
         {
-            ImGui.BeginTooltip();ImGui.TextUnformatted("选择使用的循环插件");
-            if(controller.CombatAvailability is {Length:>0} reason)ImGui.TextUnformatted(reason);
-            ImGui.EndTooltip();
+            config.Rotation = (RotationProvider)rotation;
+            config.Save();
         }
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && controller.CombatAvailability is { Length: > 0 } reason)
+            ImGui.SetTooltip(reason);
         ImGui.EndDisabled();
-        if(ImGui.Checkbox("##DevMode",ref config.DevMode))config.Save();
-        ImGui.SameLine();ImGui.Text("开发者模式");
+        ImGui.Spacing();
     }
+    private static float CheckboxWidth(string label) =>
+        ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+
     private void DrawFarmTab()
     {
-        for(var row=0;row<RowOrder.Length;row++)
-        {if(row>0)ImGui.Separator();DrawFarmRow(RowOrder[row]);}
+        var width = ImGui.GetContentRegionAvail().X;
+        var titleWidth = Math.Min(width * .39f, FarmProfiles.Titles.Max(title => ImGui.CalcTextSize(title).X) + 4);
+        var buttonWidth = ImGui.GetFontSize() * 2.6f;
+        var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.NoPadOuterX;
+        if (!ImGui.BeginTable("FarmList", 3, flags)) return;
+        ImGui.TableSetupColumn("项目", ImGuiTableColumnFlags.WidthFixed, titleWidth);
+        ImGui.TableSetupColumn("小怪", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("启动", ImGuiTableColumnFlags.WidthFixed, buttonWidth);
+        ImGui.BeginDisabled(controller.IsRunning);
+        foreach (var farm in RowOrder) DrawFarmRow(farm);
+        ImGui.EndDisabled();
+        ImGui.EndTable();
     }
     private void DrawFarmRow(int farm)
     {
-        var config=Plugin.Configuration;
+        var config = Plugin.Configuration;
+        var choices = config.Selections[farm];
         ImGui.PushID(farm);
-        ImGui.TextUnformatted(RowTitles[farm]);ImGui.SameLine();
-        ImGui.BeginDisabled(controller.IsRunning);
-        // The original worm row has only Go and no child checkbox.
-        if(farm!=6)
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextWrapped(FarmProfiles.Titles[farm]);
+        ImGui.TableNextColumn();
+        if (farm != 6)
         {
-            var choices=config.Selections[farm];
-            for(var i=0;i<choices.Length;i++)
-            {if(ImGui.Checkbox(FarmProfiles.Labels[farm][i],ref choices[i]))config.Save();ImGui.SameLine();}
+            for (var i = 0; i < choices.Length; i++)
+            {
+                var label = FarmProfiles.Labels[farm][i];
+                if (i > 0) SameLineIfFits(CheckboxWidth(label));
+                if (ImGui.Checkbox(label, ref choices[i])) config.Save();
+            }
         }
-        if(ImGui.Button("Go"))
+        ImGui.TableNextColumn();
+        var empty = farm != 6 && !choices.Contains(true);
+        ImGui.BeginDisabled(empty);
+        if (ImGui.Button("Go", new Vector2(-1, 0)))
         {
-            config.SelectedFarm=farm;
-            if(farm==6)config.Selections[farm][0]=true;
-            config.Save();StartSelected();
+            config.SelectedFarm = farm;
+            if (farm == 6) choices[0] = true;
+            config.Save();
+            StartSelected();
         }
-        if(farm==0 && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("红玉海三个洞穴循环；可从玉水村、农怪洞穴或海底开始。\n洞穴选择与骑乘设置保留在开发者模式的运行设置中。");
-        ImGui.EndDisabled();ImGui.PopID();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            if (empty) ImGui.SetTooltip("请至少勾选一种小怪");
+            else if (farm == 0) ImGui.SetTooltip("可从玉水村、农怪洞穴或海底开始。\n洞穴和骑乘选项位于开发者模式的运行设置中。");
+        }
+        ImGui.EndDisabled();
+        ImGui.PopID();
+    }
+    private static void SameLineIfFits(float width)
+    {
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= right)
+            ImGui.SameLine();
     }
     private void DrawBRankTab()
     {
@@ -147,24 +215,31 @@ public sealed class MainWindow : Window, IDisposable
             return;
         }
 
-        ImGui.TextUnformatted($"当前地图：{map.Label}");
+        var patrol = controller.BRank;
+        ImGui.Spacing();
+        ImGui.TextUnformatted($"当前地图　{map.Label}");
+        ImGui.Spacing();
         ImGui.BeginDisabled(controller.IsRunning);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("狩猎目标");
         for (var i = 0; i < map.Marks.Length; i++)
         {
-            if (i > 0) ImGui.SameLine();
             var mark = map.Marks[i];
+            SameLineIfFits(CheckboxWidth(mark.Label));
             var selected = bRankSelection.Contains(mark.NameId);
             if (!ImGui.Checkbox($"{mark.Label}##BRank{mark.NameId}", ref selected)) continue;
             if (selected) bRankSelection.Add(mark.NameId);
             else bRankSelection.Remove(mark.NameId);
         }
-        ImGui.TextUnformatted("击杀次数（每种）");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("每种击杀");
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(120);
+        ImGui.SetNextItemWidth(ImGui.GetFontSize() * 7);
         ImGui.InputTextWithHint("##BRankKillGoal", "输入正整数", ref bRankKillInput, 16, ImGuiInputTextFlags.CharsDecimal);
+        ImGui.SameLine();
+        ImGui.TextUnformatted("次");
         var validGoal = int.TryParse(bRankKillInput, NumberStyles.None, CultureInfo.InvariantCulture, out var killGoal) && killGoal > 0;
-        if (!validGoal && bRankKillInput.Length > 0)
-            ImGui.TextColored(ImGuiColors.DalamudYellow, "请输入大于 0 的整数");
+        SameLineIfFits(ImGui.CalcTextSize("开始巡航").X + 2 * ImGui.GetStyle().FramePadding.X);
         ImGui.BeginDisabled(bRankSelection.Count == 0 || !validGoal);
         if (ImGui.Button("开始巡航"))
         {
@@ -179,35 +254,47 @@ public sealed class MainWindow : Window, IDisposable
         }
         ImGui.EndDisabled();
         ImGui.EndDisabled();
-        ImGui.TextUnformatted("所选目标全部达标后自动停止并通知。");
-        var patrol = controller.BRank;
-        if (controller.ShowingBRank && patrol.Scope.Territory == map.Territory)
+        if (!validGoal && bRankKillInput.Length > 0)
+            ImGui.TextColored(ImGuiColors.DalamudYellow, "请输入大于 0 的整数");
+        else if (bRankSelection.Count == 0)
+            ImGui.TextColored(ImGuiColors.DalamudYellow, "请至少勾选一种 B 怪");
+        else if (!patrol.Running)
+            ImGui.TextDisabled("所选目标全部达标后自动停止并通知。");
+        if (controller.ShowingBRank && patrol.Scope.Territory == map.Territory && patrol.Selected.Count > 0)
+        {
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.TextDisabled(patrol.Running ? "本次进度" : "上次进度");
             foreach (var mark in patrol.Selected)
-                ImGui.TextUnformatted($"{mark.Label}　{patrol.Kills.GetValueOrDefault(mark.NameId)} / {patrol.KillGoal}");
+            {
+                var count = patrol.Kills.GetValueOrDefault(mark.NameId);
+                var text = $"{mark.Label}　{count} / {patrol.KillGoal}";
+                if (count >= patrol.KillGoal) ImGui.TextColored(ImGuiColors.HealerGreen, text);
+                else ImGui.TextUnformatted(text);
+            }
+        }
     }
     private void DrawDebugTab()
     {
         if(!ImGui.BeginChild("DebugContent",Vector2.Zero)){ImGui.EndChild();return;}
         var player=Svc.Objects.LocalPlayer;
-        ImGui.Text($"Position: {player?.Position}");
+        ImGui.TextUnformatted($"坐标　{player?.Position}");
         if(ImGui.Button("复制坐标"))ImGui.SetClipboardText($"({player?.Position.X}f,{player?.Position.Y}f,{player?.Position.Z}f),");
-        ImGui.Separator();ImGui.Text($"IsRunning: {controller.IsRunning}");ImGui.Text($"状态：{controller.State}");
+        ImGui.Separator();
         if(controller.ShowingBRank)
             ImGui.TextUnformatted($"B 怪巡查轮次：{controller.BRank.Laps}");
         else if(controller.ShowingRuby)
         {
             ImGui.Text($"洞穴: {RubyCaves.All[controller.Ruby.CaveIndex].Name}");
-            ImGui.Text($"Phase: {controller.Ruby.Phase}");ImGui.Text($"CompletedVisits: {controller.Ruby.CompletedVisits}");
+            ImGui.TextUnformatted($"当前阶段　{controller.Ruby.Phase}　已巡洞穴　{controller.Ruby.CompletedVisits}");
         }
         else
         {
-            ImGui.Text($"DataIndex: {controller.Legacy.DataIndex} / {controller.Legacy.CurrentList.Count}");
-            ImGui.Text($"WaitingFirst: {controller.Legacy.WaitingFirst}");
-            ImGui.Text($"NeedToTakeOff: {controller.Legacy.NeedToTakeOff}");
-            ImGui.Text($"ReadyToNextPos: {controller.Legacy.ReadyToTheNextPos}");
-            ImGui.Text($"PosDistance: {controller.Legacy.PosDistance:F2}");
+            var legacy = controller.Legacy;
+            ImGui.TextUnformatted($"点位索引　{legacy.DataIndex} / {legacy.CurrentList.Count}　水平距离　{legacy.PosDistance:F2}");
+            ImGui.TextWrapped($"等待首怪　{legacy.WaitingFirst}　待起飞　{legacy.NeedToTakeOff}　准备换点　{legacy.ReadyToTheNextPos}");
         }
-        if(controller.ActiveProfile is { } active)
+        if(!controller.ShowingBRank && controller.ActiveProfile is { } active)
         {
             ImGui.Separator();ImGui.TextUnformatted(active.Name);
             foreach(var name in active.Names)

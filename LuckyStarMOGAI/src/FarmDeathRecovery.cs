@@ -61,9 +61,10 @@ internal sealed class FarmDeathRecovery(FarmScope destination, long startedAt)
             return RecoveryAction.Waiting;
         }
 
-        if (context.Scope.Territory == destination.Territory && inFarmArea)
+        if (context.Scope.Territory == destination.Territory &&
+            (inFarmArea || context.Scope.Instance != destination.Instance))
         {
-            // Use the same settled-state check for a same-map revival or a teleport arrival.
+            // Let instance identity settle before resuming or spending gil on a same-map teleport.
             State = "等待原地图和导航就绪";
             readySince ??= now;
             if (now - readySince.Value < 750) return RecoveryAction.Waiting;

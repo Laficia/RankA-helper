@@ -21,10 +21,13 @@ public sealed class RubyPatrol(IFarmHost host)
     public bool Completed { get; private set; }
     private FarmSession? farm;
     private FarmSession _farm => farm ??= new(host,Progress);
-    public object NavigationDiagnostics=>_farm.NavigationDiagnostics;
+    public object NavigationDiagnostics => Phase == RubyPhase.Farm ? _farm.NavigationDiagnostics :
+        new { Moving = _moving || positioning.Moving, Recovery = navigation.Diagnostics, Positioning = positioning.State };
     public bool MountBetweenTargets { get => _farm.MountBetweenTargets; set => _farm.MountBetweenTargets=value; }
     public bool FlyBetweenTargets { get => _farm.FlyBetweenTargets; set => _farm.FlyBetweenTargets=value; }
     private readonly FarmTravel travel = new(host);
+    private readonly FarmNavigationRecovery navigation = new(host);
+    private readonly CombatPositioning positioning = new(host);
     public int DelaySeconds { get => _farm.DelaySeconds; set => _farm.DelaySeconds=value; }
     private FarmScope _scope;
     private FarmProfile _profile = null!;
@@ -72,7 +75,7 @@ public sealed class RubyPatrol(IFarmHost host)
         try { _farm.Stop(reason); }
         finally
         {
-            try { if(_moving)host.StopMovement(); }
+            try { ReleaseMovement(); positioning.Reset(); }
             finally { if(_defending)host.SetCombat(false); _defending=_moving=false; State=reason; }
         }
     }
@@ -89,6 +92,7 @@ public sealed class RubyPatrol(IFarmHost host)
         {Stop("服务器、地图或分线已变化，农怪已停止");return;}
         if (c.Loading || !c.Ready)
         {
+            navigation.Suspend(now);
             sceneReadySince=null;
             if (!_wasLoading) {_wasLoading=true;_loadAt=now;Progress.ForgetVisible();}
             if(now-_loadAt>120000) {Stop("洞穴加载超时，已停止");return;}
@@ -102,7 +106,7 @@ public sealed class RubyPatrol(IFarmHost host)
         }
         if(now<_resumeAt) {State="加载完成，等待场景稳定";return;}
         if(c.Dead){Stop("角色已死亡，农怪已停止");return;}
-        if(c.Busy){sceneReadySince=null;State="等待洞穴过渡动画";if(now-_phaseAt>180000)Stop("过渡动画超时，已停止");return;}
+        if(c.Busy){navigation.Suspend(now);sceneReadySince=null;State="等待洞穴过渡动画";if(now-_phaseAt>180000)Stop("过渡动画超时，已停止");return;}
         if(c.Scope!=_scope){sceneReadySince=null;State="等待场景身份恢复";if(now-_phaseAt>180000)Stop("场景身份未恢复，已停止");return;}
         if(!host.NavigationReady){sceneReadySince=null;State="等待洞穴导航网格就绪";if(now-_phaseAt>180000)Stop("网格加载超时，已停止");return;}
         if(!host.MovementAllowed){Stop("vnavmesh 移动已暂停，农怪已停止");return;}
@@ -123,7 +127,7 @@ public sealed class RubyPatrol(IFarmHost host)
         Progress.Observe(mobs);
         if(Progress.Completed){Completed=true;Stop("已勾选小怪的数量目标全部完成，农怪已停止");host.ClearTarget();return;}
         if(_defending && Progress.Done(defenseName))
-        {ReleaseMovement();host.SetCombat(false);host.ClearTarget();_defending=false;_phaseAt+=now-_defendAt;}
+        {positioning.Reset();ReleaseMovement();host.SetCombat(false);host.ClearTarget();_defending=false;_phaseAt+=now-_defendAt;}
         if(c.Combat && Phase!=RubyPhase.Farm)
         {
             var justDefending=!_defending;
@@ -144,13 +148,17 @@ public sealed class RubyPatrol(IFarmHost host)
             var engaged=mobs.Where(m=>_profile.Names.Contains(m.NameId) && !Progress.Done(m.NameId) && m.Hp>0 && FarmSession.Finite(m.Position) &&
                 Vector3.Distance(m.Position,c.Position)<=40).OrderBy(m=>Vector3.DistanceSquared(m.Position,c.Position)).FirstOrDefault();
             if(engaged.Id!=0 && !justDefending){host.Focus(engaged.Id);defenseName=engaged.NameId;}
-            if(engaged.Id!=0 && host.ManagesCombatMovement && Vector3.Distance(engaged.Position,c.Position)>host.AttackDistance(engaged))
-            {Navigate(engaged.Position,false,now,false,"靠近交战中的观梦螺");}
-            else ReleaseMovement();
             State="巡逻途中遭遇观梦螺，等待所选循环击杀后继续";
+            if (engaged.Id == 0) positioning.Reset();
+            else
+            {
+                var step = positioning.Tick(c, engaged, host.AttackDistance(engaged), now);
+                if (step == CombatStep.Failed) { Stop(positioning.State); return; }
+                if (step == CombatStep.Adjusting) State = positioning.State;
+            }
             if(now-_defendAt>180000)Stop("战斗持续过久，已停止");return;
         }
-        if(_defending){ReleaseMovement();host.SetCombat(false);_defending=false;_phaseAt+=now-_defendAt;_resumeAt=now;}
+        if(_defending){positioning.Reset();ReleaseMovement();host.SetCombat(false);_defending=false;_phaseAt+=now-_defendAt;_resumeAt=now;}
         var cave=RubyCaves.All[CaveIndex];
         switch(Phase)
         {
@@ -193,7 +201,7 @@ public sealed class RubyPatrol(IFarmHost host)
                     var routeProfile=_profile with{PointNames=candidates.GroupBy(m=>m.Position).ToDictionary(g=>g.Key,g=>g.First().NameId)};
                     if(!_farm.Start(routeProfile,points,now)){Stop(_farm.State);return;}
                 }
-                _farm.Tick(now);State=cave.Name+"："+_farm.State;
+                _farm.Tick(now, progressObserved: true);State=cave.Name+"："+_farm.State;
                 if(!_farm.Running){Stop(_farm.State);return;}
                 if(_farm.RoundsCompleted>0){_farm.Stop("该洞穴本轮完成");FinishVisit(now);}
                 break;
@@ -244,7 +252,12 @@ public sealed class RubyPatrol(IFarmHost host)
         if(travel.Prepare(now,fly))return true;
         State=travel.State;if(travel.Failed)Stop(State);return false;
     }
-    private void ReleaseMovement(){if(_moving)host.StopMovement();_moving=false;}
+    private void ReleaseMovement()
+    {
+        navigation.Reset();
+        if (_moving) host.StopMovement();
+        _moving = false;
+    }
     private void Navigate(Vector3 destination,bool fly,long now,bool transition,string status)
     {
         State=status;var c=host.Context;
@@ -254,13 +267,23 @@ public sealed class RubyPatrol(IFarmHost host)
             if(host.NavigationBusy){Stop("检测到其他导航任务，已停止");return;}
             if(!(transition ? host.MoveDirect(destination,fly) : host.Move(destination,fly)))
             {Stop("无法提交洞穴路线，请检查 vnavmesh");return;}
-            _moving=true;_moveAt=_progressAt=now;_progress=c.Position;return;
+            _moving=true;_moveAt=_progressAt=now;_progress=c.Position;
+            if (!transition) navigation.Begin(c.Position, destination, fly, now);
+            return;
         }
         if(Vector3.Distance(c.Position,_progress)>1){_progress=c.Position;_progressAt=now;}
-        if(now-_moveAt>1500 && !host.NavigationBusy)
+        // The short portal corridor has no lateral detours: sideways movement can miss its trigger.
+        if (!transition)
+        {
+            var step = navigation.Tick(c, now);
+            if (step == NavigationStep.Cancelled) _moving = false;
+            if (step is NavigationStep.Cancelled or NavigationStep.Failed) { Stop(navigation.State); return; }
+            if (navigation.Adjusting) State = navigation.State;
+        }
+        else if(now-_moveAt>1500 && !host.NavigationBusy)
         {
             // At a portal the executor may finish just before its fade. Wait, never repeatedly send the route.
-            if(transition && Vector3.Distance(c.Position,destination)<4)
+            if(Vector3.Distance(c.Position,destination)<4)
             {if(now-_progressAt>20000)Stop("已到洞口但未完成进出过渡，请检查位置");return;}
             Stop("寻路已被停止或无法到达洞口；不会自动重启");return;
         }

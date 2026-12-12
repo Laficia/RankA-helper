@@ -95,6 +95,8 @@ count+=LegacyChecks.Run();
 count+=SSpawnChecks.Run();
 count+=DeathRecoveryChecks.Run();
 count+=BRankChecks.Run();
+count+=RecoveryRouteChecks.Run();
+count+=PositionChecks.Run();
 FFXIVClientStructs.FFXIV.Client.Game.ActionManager.ReleaseTestMemory();
 Console.WriteLine($"ALL {count} CHECKS PASSED");
 
@@ -104,6 +106,10 @@ sealed class Fake:IFarmHost
  public FarmContext Context=>Ctx;
  public List<FarmMob> Seen=[];public IReadOnlyList<FarmMob> Mobs=>Seen;
  public bool NavReady=true,NavBusy,Allow=true;
+ public AttackReach Reach;
+ public AttackReach ProbeAttack(FarmMob mob)=>Reach;
+ public Func<Vector3,bool,Vector3?>? Projection;
+ public Vector3? NavigationPoint(Vector3 p,bool fly)=>Projection?.Invoke(p,fly);
  public float Engage=25;public float EngageDistance=>Engage;
  public bool? CombatMovement;public bool ManagesCombatMovement=>CombatMovement??Engage<25;
  public bool NavigationReady=>NavReady;public bool NavigationBusy=>NavBusy;public bool MovementAllowed=>Allow;

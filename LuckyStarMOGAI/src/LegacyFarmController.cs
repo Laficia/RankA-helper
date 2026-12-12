@@ -22,24 +22,44 @@ public unsafe class LegacyFarmController : IDisposable
     public bool ReadyToTheNextPos { get; private set; } = true;
     public List<(float X, float Y, float Z)> CurrentList { get; private set; } = [];
 
-    // Only the rotation calls are replaceable. Patrol, arrival, dismount and
-    // refresh handling below remain the upstream implementation.
     private Action<bool>? rotationSwitch;
     private Action? targetReady;
+    private readonly IFarmHost? host;
+    private readonly Func<ulong>? currentTarget;
+    private readonly FarmNavigationRecovery? navigation;
+    private readonly CombatPositioning? positioning;
+    private bool flyingToPoint, atCombatPoint;
+    private HashSet<uint> targetNames = MobsData.Nameid;
+    private long nextMountAt, nextTakeoffAt, nextDismountAt;
+    private long throttleTime;
+
     public void SetRotationCallbacks(Action<bool>? control, Action? focus)
     {
         rotationSwitch = control;
         targetReady = focus;
     }
 
-    private long throttleTime = 0;
+    internal object? NavigationDiagnostics => navigation?.Diagnostics;
 
-    public LegacyFarmController(bool automaticUpdate=true)
+    public LegacyFarmController(bool automaticUpdate = true, IFarmHost? host = null, Func<ulong>? currentTarget = null)
     {
-        if(automaticUpdate)Svc.Framework.Update += OnUpdate;
+        this.host = host;
+        this.currentTarget = currentTarget;
+        if (host != null)
+        {
+            navigation = new(host);
+            positioning = new(host);
+        }
+        if (automaticUpdate) Svc.Framework.Update += OnUpdate;
     }
 
-    // The outer owner may check the requested S-spawn stop before the unchanged frame loop.
+    internal void SuspendNavigation(long now)
+    {
+        navigation?.Suspend(now);
+        positioning?.Reset();
+    }
+
+    // The outer owner checks for an S spawn before each patrol update.
     public void Tick(IFramework framework)=>OnUpdate(framework);
 
     public void Dispose()
@@ -48,25 +68,43 @@ public unsafe class LegacyFarmController : IDisposable
         Svc.Framework.Update -= OnUpdate;
     }
 
-    public void Start(List<(float X, float Y, float Z)> points)
+    public void Start(List<(float X, float Y, float Z)> points, uint[]? selectedNames = null)
     {
+        if (points.Count == 0 || selectedNames is { Length: 0 })
+            throw new InvalidOperationException("请至少勾选一种有巡航点位的小怪");
+        if (Svc.Objects.LocalPlayer == null)
+            throw new InvalidOperationException("请等待角色和地图加载完成");
+
         Reset();
         CurrentList = GetShortestPath(points);
+        targetNames = selectedNames == null ? MobsData.Nameid : new HashSet<uint>(selectedNames);
         if (rotationSwitch != null) rotationSwitch(true); else TurnOnAE();
+        State = "准备农怪";
         IsRunning = true;
     }
 
     public void Stop()
     {
+        if (!IsRunning) return;
         IsRunning = false;
-        VnavmeshStop();
-        if (rotationSwitch != null) rotationSwitch(false); else TurnOffAE();
-        Reset();
+        try
+        {
+            if (host == null || flyingToPoint) VnavmeshStop();
+        }
+        finally
+        {
+            try { if (rotationSwitch != null) rotationSwitch(false); else TurnOffAE(); }
+            finally { Reset(); }
+        }
     }
 
     public void ForceSkipFirst()
     {
+        positioning?.Reset();
+        navigation?.Reset();
+        atCombatPoint = false;
         DataIndex++;
+        throttleTime = 0;
         WaitingFirst = false;
         NeedToTakeOff = true;
         ReadyToTheNextPos = true;
@@ -74,15 +112,22 @@ public unsafe class LegacyFarmController : IDisposable
 
     private void Reset()
     {
+        navigation?.Reset();
+        positioning?.Reset();
+        flyingToPoint = atCombatPoint = false;
         CurrentList.Clear();
         WaitingFirst = false;
         throttleTime = 0;
+        nextMountAt = nextTakeoffAt = nextDismountAt = 0;
+        PosDistance = 0;
         DataIndex = 0;
         NeedToTakeOff = true;
         ReadyToTheNextPos = true;
     }
 
-    private void OnUpdate(IFramework framework)
+    private void OnUpdate(IFramework framework) => Tick(Environment.TickCount64);
+
+    internal void Tick(long now)
     {
         if (!IsRunning)
         {
@@ -90,29 +135,51 @@ public unsafe class LegacyFarmController : IDisposable
             return;
         }
 
-        if (NeedToTakeOff)
+        if (Svc.Objects.LocalPlayer is not { } player)
         {
+            SuspendNavigation(now);
+            State = "等待角色和地图加载完成";
+            return;
+        }
+
+        if (NeedToTakeOff || ReadyToTheNextPos && !Svc.Condition[ConditionFlag.InFlight])
+        {
+            NeedToTakeOff = true;
+            nextDismountAt = 0;
             if (!Svc.Condition[ConditionFlag.Mounted])
             {
                 State = "上坐骑";
-                Mount();
+                nextTakeoffAt = 0;
+                if (now >= nextMountAt)
+                {
+                    nextMountAt = now + 1000;
+                    Mount();
+                }
+                return;
             }
-            else if (!Svc.Condition[ConditionFlag.InFlight])
+            nextMountAt = 0;
+            if (!Svc.Condition[ConditionFlag.InFlight])
             {
                 State = "起飞";
-                Takeoff();
+                // A jump can be accepted before the game switches to flight.
+                if (now >= nextTakeoffAt)
+                {
+                    nextTakeoffAt = now + 1500;
+                    Takeoff();
+                }
             }
             else
             {
                 NeedToTakeOff = false;
+                nextTakeoffAt = 0;
             }
             return; // 起飞流程未完成时不执行寻路
         }
 
-        Run();
+        Run(player.Position, now);
     }
 
-    private void Run()
+    private void Run(Vector3 playerPosition, long now)
     {
         if (DataIndex >= CurrentList.Count)
         {
@@ -125,72 +192,110 @@ public unsafe class LegacyFarmController : IDisposable
 
         if (Svc.Condition[ConditionFlag.InFlight] && ReadyToTheNextPos)
         {
+            if (host != null && !flyingToPoint && host.NavigationBusy)
+            {
+                StopWithReason("检测到其他导航任务，农怪已停止");
+                return;
+            }
             State = $"寻路至下一只小怪 ({DataIndex + 1}/{CurrentList.Count})";
             ReadyToTheNextPos = false;
             VnavmeshStop();
             Flyto(target.X, target.Y, target.Z);
+            flyingToPoint = true;
+            navigation?.Begin(playerPosition, new(target.X, target.Y, target.Z), true, now);
             return;
         }
 
         // XZ 平面距离（忽略 Y 轴高度差，用于判断水平接近程度）
         var xzDist = Math.Sqrt(
-            Math.Pow(target.X - Svc.Objects.LocalPlayer!.Position.X, 2) +
-            Math.Pow(target.Z - Svc.Objects.LocalPlayer!.Position.Z, 2));
+            Math.Pow(target.X - playerPosition.X, 2) +
+            Math.Pow(target.Z - playerPosition.Z, 2));
         PosDistance = xzDist;
 
-        if (!ReadyToTheNextPos && xzDist < 5)
+        if (ReadyToTheNextPos) return;
+        if (flyingToPoint && WaitingFirst && xzDist < 3 && host is { NavigationBusy: false })
         {
-            var hasMob = Svc.Objects.OfType<IBattleChara>()
-                .Any(b => MobsData.Nameid.Contains(b.NameId)
-                       && !b.IsDead
-                       && Vector3.Distance(Svc.Objects.LocalPlayer?.Position ?? Vector3.Zero, b.Position) <= 25);
-
-            if (hasMob)
-            {
-                HandleMobFound(xzDist);
-            }
-            else
-            {
-                HandleMobNotFound();
-            }
+            flyingToPoint = false;
+            navigation?.Reset();
         }
+        if (xzDist >= 5 && !atCombatPoint)
+        {
+            CheckFlight(now);
+            return;
+        }
+
+        if (!HasNearbyMob(playerPosition))
+        {
+            positioning?.Reset();
+            atCombatPoint = false;
+            navigation?.Suspend(now);
+            HandleMobNotFound();
+            return;
+        }
+        HandleMobFound(xzDist, now);
+        if (xzDist >= 3 && !atCombatPoint && !WaitingFirst) CheckFlight(now);
     }
 
-    private void HandleMobFound(double xzDist)
+    private bool HasNearbyMob(Vector3 playerPosition)
     {
-        if (WaitingFirst)
-        {
-            if (Plugin.Configuration.DelayEnable)
-            {
-                if (throttleTime == 0)
-                    throttleTime = Environment.TickCount64 + (Plugin.Configuration.DelayTime * 1000);
+        if (host == null)
+            return Svc.Objects.OfType<IBattleChara>().Any(b => targetNames.Contains(b.NameId)
+                && !b.IsDead && Vector3.Distance(playerPosition, b.Position) <= 25);
 
-                if (Environment.TickCount64 > throttleTime)
-                {
-                    TryDismountIfClose(xzDist);
-                    State = "等待击杀当前小怪";
-                    throttleTime = 0;
-                    WaitingFirst = false;
-                }
-                else
-                {
-                    State = $"第一只小怪已刷新，延迟剩余 {throttleTime - Environment.TickCount64}ms";
-                }
-            }
-            else
-            {
-                TryDismountIfClose(xzDist);
-                State = "等待击杀当前小怪";
-                throttleTime = 0;
-                WaitingFirst = false;
-            }
-        }
-        else
+        var mobs = host.Mobs;
+        for (var i = 0; i < mobs.Count; i++)
         {
-            TryDismountIfClose(xzDist);
-            State = "等待击杀当前小怪";
-            throttleTime = 0;
+            var mob = mobs[i];
+            if (mob.Hp > 0 && targetNames.Contains(mob.NameId) &&
+                Vector3.DistanceSquared(playerPosition, mob.Position) <= 25 * 25)
+                return true;
         }
+        return false;
+    }
+
+    private void CheckFlight(long now)
+    {
+        if (!flyingToPoint || navigation == null || host == null) return;
+        if (!Svc.Condition[ConditionFlag.InFlight])
+        {
+            navigation.Suspend(now);
+            return;
+        }
+        var adjusting = navigation.Adjusting;
+        var step = navigation.Tick(host.Context, now);
+        if (step is NavigationStep.Cancelled or NavigationStep.Failed)
+        {
+            if (step == NavigationStep.Cancelled) flyingToPoint = false;
+            StopWithReason(navigation.State);
+            return;
+        }
+        if (step == NavigationStep.Recovering) State = navigation.State;
+        else if (adjusting) State = $"寻路至下一只小怪 ({DataIndex + 1}/{CurrentList.Count})";
+    }
+
+    private void StopWithReason(string reason)
+    {
+        Stop();
+        State = reason;
+    }
+
+    private void HandleMobFound(double xzDist, long now)
+    {
+        if (WaitingFirst && Plugin.Configuration.DelayEnable)
+        {
+            if (throttleTime == 0)
+                throttleTime = now + Plugin.Configuration.DelayTime * 1000L;
+            if (now < throttleTime)
+            {
+                navigation?.Suspend(now);
+                State = $"第一只小怪已刷新，延迟剩余 {throttleTime - now}ms";
+                return;
+            }
+        }
+        State = "等待击杀当前小怪";
+        throttleTime = 0;
+        WaitingFirst = false;
+        TryDismountIfClose(xzDist, now);
     }
 
     private void HandleMobNotFound()
@@ -215,14 +320,51 @@ public unsafe class LegacyFarmController : IDisposable
         NeedToTakeOff = true;
     }
 
-    private void TryDismountIfClose(double xzDist)
+    private void TryDismountIfClose(double xzDist, long now)
     {
-        if (Svc.Condition[ConditionFlag.Mounted] && xzDist < 3)
+        if (Svc.Condition[ConditionFlag.Mounted] && xzDist < 3 && now >= nextDismountAt)
         {
-            VnavmeshStop();
+            nextDismountAt = now + 500;
+            if (host == null || flyingToPoint) VnavmeshStop();
+            flyingToPoint = false;
+            navigation?.Reset();
             Dismount();
         }
-        if (!Svc.Condition[ConditionFlag.Mounted]) targetReady?.Invoke();
+        if (Svc.Condition[ConditionFlag.Mounted])
+        {
+            positioning?.Reset();
+            return;
+        }
+        targetReady?.Invoke();
+        if (!Svc.Condition[ConditionFlag.InFlight]) AdjustCombatPosition(now);
+    }
+
+    private void AdjustCombatPosition(long now)
+    {
+        if (host == null || positioning == null || currentTarget == null) return;
+
+        if (flyingToPoint)
+        {
+            flyingToPoint = false;
+            navigation?.Reset();
+        }
+        var id = currentTarget();
+        var mobs = host.Mobs;
+        for (var i = 0; id != 0 && i < mobs.Count; i++)
+        {
+            var target = mobs[i];
+            if (target.Id != id || target.Hp == 0 || !targetNames.Contains(target.NameId)) continue;
+            var context = host.Context;
+            if (!(Vector3.DistanceSquared(context.Position, target.Position) <= 25 * 25)) break;
+            // A position adjustment may leave the arrival radius. Stay on this point
+            // until the nearby mobs are gone, then continue the original route.
+            atCombatPoint = true;
+            var step = positioning.Tick(context, target, host.AttackDistance(target), now);
+            if (step == CombatStep.Failed) StopWithReason(positioning.State);
+            else if (step == CombatStep.Adjusting) State = positioning.State;
+            return;
+        }
+        positioning.Reset();
     }
 
     // ---- 坐骑 / 寻路 / AE 控制 ----
@@ -240,7 +382,6 @@ public unsafe class LegacyFarmController : IDisposable
     private void Takeoff()
     {
         ActionManager.Instance()->UseAction(ActionType.GeneralAction, 2);
-        NeedToTakeOff = false;
     }
 
     private void Flyto(float x, float y, float z)

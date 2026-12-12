@@ -92,6 +92,20 @@ internal static class FlowChecks
             var s=new FarmSession(h){MountBetweenTargets=false,DelaySeconds=2};Assert(s.Start(profile,[Vector3.Zero],0));s.Tick(0);Assert(!h.Actions.Contains("combat:on"));
             s.Tick(2000);Assert(h.Actions.Contains("focus:1"));h.Seen[0]=h.Seen[0] with{Hp=0};s.Tick(2050);Assert(h.Actions.Contains("focus:2"));
         });
+        Check("maximum first-mob delay is excluded from the attack timeout", () =>
+        {
+            var host = new Fake();
+            host.Seen = [new(1, 5750, host.Ctx.Position, 100, 100)];
+            var session = new FarmSession(host) { MountBetweenTargets = false, DelaySeconds = 120 };
+            Assert(session.Start(profile, [host.Ctx.Position], 0));
+            session.Tick(0);
+            session.Tick(119999);
+            Assert(session.Running && host.Actions.Count == 0);
+            session.Tick(120050);
+            Assert(session.Running && host.Actions.Contains("combat:on"));
+            session.Tick(240100);
+            Assert(!session.Running);
+        });
         Check("mount-to-takeoff transition does not wait for the previous action retry throttle",()=>{
             var h=new Fake();var travel=new FarmTravel(h);Assert(!travel.Prepare(0,true));h.Ctx=h.Ctx with{Mounted=true};
             Assert(!travel.Prepare(50,true));Assert(h.Actions.SequenceEqual(["mount","takeoff"]));

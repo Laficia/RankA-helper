@@ -91,6 +91,15 @@ internal static class DeathRecoveryChecks
             Assert(flow.Step(2800) == RecoveryAction.Failed && flow.Teleports == 1);
         });
 
+        Check("same-map revival outside the farm area checks the instance before teleporting", () =>
+        {
+            var flow = new Scenario();
+            flow.Step(0);
+            flow.ReviveAt(Scenario.Destination.Territory, instance: 2);
+            Assert(flow.Step(1000, inFarmArea: false) == RecoveryAction.Waiting && flow.Teleports == 0);
+            Assert(flow.Step(1750, inFarmArea: false) == RecoveryAction.Failed && flow.Teleports == 0);
+        });
+
         Check("loading, busy and casting prevent requests and reset the readiness wait", () =>
         {
             var flow = new Scenario();
