@@ -74,7 +74,7 @@
     "Author": "PartyFinderScheduleCN",
     "Name": "Party Finder",
     "InternalName": "PartyFinderScheduleCN",
-    "AssemblyVersion": "0.0.23.0",
+    "AssemblyVersion": "0.0.24.0",
     "Description": "招募助手。输入 /zm 打开排班面板。",
     "ApplicableVersion": "any",
     "Tags": [
@@ -90,13 +90,13 @@
     "Punchline": "招募助手 · /zm 打开排班面板",
     "AcceptsFeedback": true,
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.23/latest.zip",
-    "LastUpdate": 1797078284,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.24/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.24/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/partyfinder-v0.0.24/latest.zip",
+    "LastUpdate": 1797114990,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "Changelog": "招募留言按国服字体预估换行，最多 2 行、192 个 UTF-8 字节。超出部分标红，保留原文供修改。排班、预设、预填、发布和续期统一检查，自动改写后再次核对。修复快速保存漏检、长预设列表滚动偏移，减少重复排版。"
+    "Changelog": "修复手动结束再重开招募后沿用旧计时的问题。独立续期按当前招募剩余 5 分钟触发，打开编辑窗与提交前均核对编号和余量。减少手动新开招募时的重复弹窗。留言和直发预设标红屏蔽词，自动加符号并复查两行、192 字节限制，保留原文。"
   },
   {
     "Author": "NiGuangOwO / Laficia",
