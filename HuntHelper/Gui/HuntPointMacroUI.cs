@@ -27,7 +27,8 @@ public sealed partial class HuntPointMacroUI
     private const string VariableHelpText = "<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）";
     private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
     private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
-    private readonly TrainToolWindow _templateWindow = new("宏暂存###HHTSTrainTemplates", 46);
+    private const string TemplateLabel = "开发中";
+    private readonly TrainToolWindow _templateWindow = new(TemplateLabel + "###HHTSTrainTemplates", 46);
     private string? _templateId;
     private string _templateStatus = "";
     private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
@@ -111,7 +112,7 @@ public sealed partial class HuntPointMacroUI
             if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
             if (HeaderButton("ET 换算")) ToggleEtWindow();
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (HeaderButton("宏暂存")) ToggleTemplates();
+            if (HeaderButton(TemplateLabel)) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (ImGui.IsItemHovered() && CurrentTemplate(_library.STrainTemplates) is { } current) ShowTemplateTooltip(current);
             if (HeaderButton("喊话模板")) ToggleShouts();
@@ -327,7 +328,7 @@ public sealed partial class HuntPointMacroUI
         ImGui.SameLine(); ImGui.SetNextItemWidth(Math.Min(180 * scale, Math.Max(80 * scale, available - 95 * scale)));
         var name = draft.Item1;
         ImGui.InputText("##MacroShortName", ref name, 180); Remember("name");
-        var binding = entry.CopyOnly ? "文本页 · 快捷按钮复制正文" : entry.STrainTemplateId is not null ? "宏暂存 · 来源 HHS" : "自定义宏";
+        var binding = entry.CopyOnly ? "文本页 · 快捷按钮复制正文" : entry.STrainTemplateId is not null ? "暂存宏 · 来源 S车" : "自定义宏";
         if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(binding).X <
             ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X) ImGui.SameLine();
         MutedWrapped(binding);

@@ -12,6 +12,7 @@ internal static partial class SonarEventChecks
     private static void NestSRecording()
     {
         using var f = new LiveFixture();
+        f.Config.HuntTrainCaptureNest = false;
         f.Config.SRankTrain.HuntTrainCaptureSonar = false;
         var row = NestSample();
         var reads = 0;
@@ -26,7 +27,7 @@ internal static partial class SonarEventChecks
         };
         f.A.RecordTrain = true;
         f.Recorder.TickSRecording(0);
-        if (reads != 0) throw new Exception("A recording triggered Nest");
+        if (reads != 0) throw new Exception("Disabled A source triggered Nest");
         f.S.RecordTrain = true;
         f.Recorder.TickSRecording(1);
         f.Recorder.TickSRecording(2);

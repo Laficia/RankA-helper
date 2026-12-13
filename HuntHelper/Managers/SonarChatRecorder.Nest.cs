@@ -12,88 +12,173 @@ public sealed partial class SonarChatRecorder
 {
     internal NestLiveReader? NestReader { get; set; }
     internal Func<CancellationToken, Task<IReadOnlyList<NestLiveEntry>>>? ReadNest { get; set; }
+    private sealed class NestCapture(uint world)
+    {
+        // Zero is the all-world S stream. A captures are tied to the visited world.
+        public uint World { get; } = world;
+        public string Status { get; set; } = string.Empty;
+        public bool Error { get; set; }
+        public HashSet<(uint World, uint Mob, uint Instance)> Seen { get; } = new();
+    }
+
     private CancellationTokenSource? _nestSession;
     private Task<IReadOnlyList<NestLiveEntry>>? _nestRequest;
-    private long _nextNest;
-    private bool _nestError;
-    private string _nestStatus = string.Empty;
-    internal string CombinedSStatus => string.IsNullOrEmpty(_nestStatus) ? SStatus :
-        string.IsNullOrEmpty(SStatus) ? _nestStatus : $"{SStatus} · {_nestStatus}";
-    private readonly HashSet<(uint World, uint Mob, uint Instance)> _nestSeen = new();
+    private IReadOnlyList<NestLiveEntry>? _latestNest;
+    private NestCapture? _nestA, _nestS, _requestA, _requestS;
+    private long _nextNest, _nextNestWorldCheck;
+    internal string CombinedAStatus => CombinedStatus(AStatus, _nestA?.Status);
+    internal string CombinedSStatus => CombinedStatus(SStatus, _nestS?.Status);
+    private static string CombinedStatus(string sonar, string? nest) => string.IsNullOrEmpty(nest) ? sonar :
+        string.IsNullOrEmpty(sonar) ? nest : $"{sonar} · {nest}";
 
     private void StopNest()
     {
-        if (_nestSession == null) return;
-        _nestSession.Cancel();
-        _nestSession.Dispose();
+        _nestSession?.Cancel();
+        _nestSession?.Dispose();
         _nestSession = null;
-        _nestRequest = null;
-        _nestSeen.Clear();
-        _nextNest = 0;
-        _nestStatus = string.Empty;
-        _nestError = false;
+        _nestA = _nestS = _requestA = _requestS = null;
+        _latestNest = null;
+        // A quick off/on must not start a second HTTP transfer while cancellation drains.
+        if (_nestRequest is { IsCompleted: true }) _nestRequest = null;
+        _nextNest = _nextNestWorldCheck = 0;
     }
 
-    // The HTTP task only returns data. Matching and persisting the current session happen on the UI thread.
+    private bool CaptureNestA => _a.CanRecord && _config.HuntTrainCaptureNest;
+    private bool CaptureNestS => _s.RecordTrain && _config.SRankTrain.HuntTrainCaptureNest;
+
+    private void JoinNest(NestCapture capture, ref NestCapture? subscriber, long now)
+    {
+        // The other rank may already have requested the all-world board this interval.
+        // Never reuse an earlier subscription after a stop or a world change.
+        if (subscriber == null && _nestSession != null && now < _nextNest &&
+            (_nestRequest != null || _latestNest != null))
+        {
+            subscriber = capture;
+            if (_nestRequest == null) ApplyNest(capture, _latestNest!);
+        }
+        else _nextNest = 0;
+    }
+
+    // Only the HTTP read runs in the background. Each subscriber is tied to a single
+    // recording session, so stopping A cannot cancel S or consume an old world's reply.
     private void TickNest(long now)
     {
-        if (!_s.RecordTrain || !_config.SRankTrain.HuntTrainCaptureNest || !_client.IsLoggedIn ||
-            ResolveMap == null || (NestReader == null && ReadNest == null))
+        var a = CaptureNestA;
+        var s = CaptureNestS;
+        if ((!a && !s) || !_client.IsLoggedIn || ResolveMap == null || (NestReader == null && ReadNest == null))
         {
-            StopNest();
+            if (_nestSession != null || _nestRequest != null || _nestA != null || _nestS != null) StopNest();
             return;
         }
-        if (_nestRequest is { IsCompleted: false } || _nestRequest == null && now < _nextNest) return;
+        if (!a) { _nestA = null; _nextNestWorldCheck = 0; }
+        if (!s) _nestS = null;
+        if (s && _nestS == null)
+        {
+            _nestS = new(0);
+            JoinNest(_nestS, ref _requestS, now);
+        }
+
         try
         {
-            if (_s.CurrentWorldId == 0) return;
-            _nestSession ??= new CancellationTokenSource();
+            // CurrentWorldId resolves game sheet strings. Check it at most once per second
+            // while idle, and always recheck before scheduling or applying a response.
+            if (a && (now >= _nextNestWorldCheck || _nestRequest is { IsCompleted: true } ||
+                _nestRequest == null && now >= _nextNest))
+            {
+                _nextNestWorldCheck = now + 1000;
+                var world = _a.CurrentWorldId;
+                if (world != (_nestA?.World ?? 0))
+                {
+                    _nestA = world == 0 ? null : new(world);
+                    if (_nestA != null) JoinNest(_nestA, ref _requestA, now);
+                }
+            }
+
+            if (_nestRequest is { IsCompleted: false }) return;
+            if (_nestSession == null) _nestRequest = null;
             if (_nestRequest == null)
             {
+                if (now < _nextNest) return;
+                if (_nestA == null && (_nestS == null || _s.CurrentWorldId == 0))
+                {
+                    _nextNest = now + 1000;
+                    return;
+                }
+                _nestSession ??= new CancellationTokenSource();
                 _nextNest = now + 30_000;
+                _requestA = _nestA;
+                _requestS = _nestS;
+                _latestNest = null;
                 _nestRequest = (ReadNest ?? NestReader!.ReadAsync)(_nestSession.Token);
                 // A stopped session may no longer be polled when an HTTP timeout arrives.
                 _ = _nestRequest.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 return;
             }
+
             var pending = _nestRequest;
             _nestRequest = null;
-            var entries = pending.GetAwaiter().GetResult();
-            var count = AddNestEntries(entries);
-            _nestStatus = entries.Count == 0 ? $"雀窝：暂无存活播报 · {DateTime.Now:HH:mm:ss}" :
-                $"雀窝：存活播报 {entries.Count}，新增 {count} · {DateTime.Now:HH:mm:ss}";
-            _nestError = false;
+            _latestNest = pending.GetAwaiter().GetResult();
+            if (_nestS != null && _nestS == _requestS) ApplyNest(_nestS, _latestNest);
+            if (_nestA != null && _nestA == _requestA) ApplyNest(_nestA, _latestNest);
         }
         catch (Exception ex)
         {
-            if (!_nestError)
-            {
-                _nestStatus = "雀窝暂时不可用，稍后自动重试";
-                PluginLog.Warning(ex, "Unable to add live S hunts from Nest");
-            }
-            _nestError = true;
+            if (_nestA != null) NestFailure(_nestA, ex);
+            if (_nestS != null) NestFailure(_nestS, ex);
             _nextNest = now + 30_000;
         }
     }
 
-    private int AddNestEntries(IReadOnlyList<NestLiveEntry> entries)
+    private static void NestFailure(NestCapture capture, Exception error)
     {
-        if (entries.Count == 0 || !_s.RecordTrain || ResolveMap == null) return 0;
-        var worlds = _worlds.Get(_s.CurrentWorldId, []).ToDictionary(w => w.WorldID);
+        if (capture.Error) return;
+        capture.Status = "雀窝暂时不可用，稍后自动重试";
+        capture.Error = true;
+        PluginLog.Warning(error, "Unable to add live hunts from Nest");
+    }
+
+    private void ApplyNest(NestCapture capture, IReadOnlyList<NestLiveEntry> entries)
+    {
+        try
+        {
+            var s = capture.World == 0;
+            var manager = s ? _s : _a;
+            var current = manager.CurrentWorldId;
+            if (current == 0 || !s && current != capture.World) return;
+            var relevant = entries.Where(e => s ? e.Rank == "S" : e.Rank == "A" && e.WorldId == current)
+                .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.MobId, e.TerritoryId, e.Instance))
+                .OrderBy(e => e.SeenUtc).ToList();
+            if (!s && relevant.Count > 0) RecoverNestAKills();
+            var added = AddNestEntries(capture, current, relevant);
+            capture.Status = relevant.Count == 0 ? $"雀窝：暂无存活播报 · {DateTime.Now:HH:mm:ss}" :
+                $"雀窝：存活播报 {relevant.Count}，新增 {added} · {DateTime.Now:HH:mm:ss}";
+            capture.Error = false;
+        }
+        catch (Exception ex) { NestFailure(capture, ex); }
+    }
+
+    private int AddNestEntries(NestCapture capture, uint current, IReadOnlyList<NestLiveEntry> entries)
+    {
+        if (entries.Count == 0 || ResolveMap == null) return 0;
+        var s = capture.World == 0;
+        var manager = s ? _s : _a;
+        var worlds = _worlds.Get(current, []).ToDictionary(w => w.WorldID);
         var now = DateTime.UtcNow;
         var candidates = new List<HuntTrainMob>();
-        foreach (var entry in entries.OrderBy(e => e.SeenUtc))
+        foreach (var entry in entries)
         {
             var key = (entry.WorldId, entry.MobId, entry.Instance);
-            if (StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)) continue;
-            if (_nestSeen.Contains(key) || !worlds.TryGetValue(entry.WorldId, out var world) ||
+            if (s ? StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)
+                : _nestAKills.TryGetValue(key, out var killed) && entry.SeenUtc - killed < TimeSpan.FromMinutes(30)) continue;
+            if (capture.Seen.Contains(key) || !worlds.TryGetValue(entry.WorldId, out var world) ||
                 world.WorldName != entry.WorldName || entry.Instance > 9 || entry.TerritoryId == 0 ||
                 entry.SeenUtc < now.AddMinutes(-2) || entry.SeenUtc > now.AddSeconds(10)) continue;
-            var species = _hunts.RelaySpecies.FirstOrDefault(h => h.NameId == entry.MobId && h.Rank == "S");
+            var species = _hunts.RelaySpecies.FirstOrDefault(h => h.NameId == entry.MobId && h.Rank == entry.Rank);
             if (species == null || species.TerritoryId != 0 && species.TerritoryId != entry.TerritoryId) continue;
             var map = ResolveMap(entry.TerritoryId);
             if (map.MapId == 0 || map.Expansion + 2 != species.Version || !float.IsFinite(map.Scale) || map.Scale <= 0) continue;
+            if (!s && AcceptPatrolA != null && !AcceptPatrolA(current, entry.TerritoryId, map.MapId, map.Expansion)) continue;
             var max = MapHelpers.MapScaleToMaxCoord((ushort)map.Scale) + 1;
             var pos = entry.Position;
             if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || pos.X < 1 || pos.Y < 1 || pos.X > max || pos.Y > max) continue;
@@ -102,12 +187,34 @@ public sealed partial class SonarChatRecorder
                 pos, entry.SeenUtc, false, entry.WorldId, world.WorldName, world.DataCenterName,
                 source: HuntRecordSource.Nest, recordedAtUtc: now));
         }
-        if (candidates.Count == 0) return 0;
-        var added = _s.AddLiveSnapshot(candidates);
-        if (added < 0) throw new InvalidOperationException(_s.ActionError);
+        if (candidates.Count == 0 || !_client.IsLoggedIn || manager.CurrentWorldId != current ||
+            !(s ? CaptureNestS : CaptureNestA)) return 0;
+        var added = manager.AddLiveSnapshot(candidates);
+        if (added < 0) throw new InvalidOperationException(manager.ActionError);
         // Repeated broadcasts do not bring back a row that was removed or marked dead by the conductor.
-        foreach (var row in candidates) _nestSeen.Add((row.WorldID, row.MobID, row.Instance));
-        if (added > 0) SynchronizeWorlds(candidates);
+        foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
+        if (s && added > 0) SynchronizeWorlds(candidates);
         return added;
+    }
+
+    private readonly Dictionary<(uint World, uint Mob, uint Instance), DateTime> _nestAKills = new();
+
+    private void RememberNestAKill(HuntTrainMob mob, DateTime time)
+    {
+        var key = (mob.WorldID, mob.MobID, mob.Instance);
+        if (!_nestAKills.TryGetValue(key, out var previous) || previous < time) _nestAKills[key] = time;
+    }
+
+    // Clearing dead rows must not allow an older public sighting to recreate the same A.
+    private void RecoverNestAKills()
+    {
+        var cutoff = DateTime.UtcNow.AddMinutes(-32);
+        foreach (var snapshot in _a.Snapshots.List())
+        {
+            if (snapshot.CreatedUtc < cutoff) continue;
+            foreach (var row in snapshot.Records)
+                if (row.HasConfirmedKill) RememberNestAKill(row, row.SonarKilledUtc!.Value);
+                else if (row.Dead && snapshot.Operation == "清理死亡") RememberNestAKill(row, snapshot.CreatedUtc);
+        }
     }
 }

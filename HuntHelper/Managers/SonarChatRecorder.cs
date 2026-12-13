@@ -106,6 +106,7 @@ public sealed partial class SonarChatRecorder : IDisposable
                 // A pending public snapshot can predate this kill even when the train has no row yet.
                 var received = DateTime.UtcNow;
                 if (rank == "S") RememberSKill(relay.Mob, received);
+                else RememberNestAKill(relay.Mob, received);
                 var marked = targetManager.MarkSonarKilled(relay.Mob, received, out var reason);
                 Report(rank, marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);
                 return;
@@ -135,6 +136,7 @@ public sealed partial class SonarChatRecorder : IDisposable
     private bool CanCapture(string rank)
     {
         var manager = rank == "A" ? _a : _s;
+        if (rank == "A" && _a.RecordingSuppressed) return false;
         if (!manager.RecordTrain) { Report(rank, "未录入：本模块未开启录制"); return false; }
         if (rank == "A" ? _config.HuntTrainCaptureSonar : _config.SRankTrain.HuntTrainCaptureSonar) return true;
         Report(rank, "未录入：本模块的 Sonar 聊天录制设置已关闭");

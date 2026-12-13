@@ -101,6 +101,9 @@ public class TrainManager : IDisposable
     public Func<HuntTrainMob, bool>? ImportOrderEligible { get; set; }
     public Func<HuntTrainMob, IReadOnlyList<System.Numerics.Vector2>>? ImportEntryPoints { get; set; }
     public bool RecordTrain = false;
+    // Pause automatic intake only while verifying the existing A train. Keep the user's toggle.
+    internal bool RecordingSuppressed { get; set; }
+    internal bool CanRecord => RecordTrain && !RecordingSuppressed;
     public bool ImportFromIPC = false;
     public string? PersistenceError { get; private set; }
     public event Action<HuntTrainMob>? ManualDeadStateChanged;
@@ -255,7 +258,7 @@ public class TrainManager : IDisposable
 
     public void RecordScannedLivingMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize)
     {
-        if (!RecordTrain) return;
+        if (!CanRecord) return;
         var world = GetCurrentWorld();
         var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
         if (existing == null)
@@ -281,15 +284,13 @@ public class TrainManager : IDisposable
         var record = GetTrainRecords(worldId).FirstOrDefault(m =>
             m.MobID == mobId && m.TerritoryID == territoryId && m.MapID == mapId && m.Instance == instance && !m.Dead);
         if (record == null) return null;
-        record.Dead = true;
-        SaveHuntTrainRecord();
-        return record;
+        return Change("巡逻标记死亡", new[] { worldId }, () => record.Dead = true) ? record : null;
     }
 
     public void ObserveMob(IBattleNpc mob, bool isARank, uint territoryId, uint mapId, uint instance,
         string mapName, float zoneMapCoordSize)
     {
-        if (!RecordTrain) return;
+        if (!CanRecord) return;
         if (UpdateLastSeen(mob, instance, zoneMapCoordSize)) return;
         if (isARank) AddMob(mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
     }
@@ -308,14 +309,13 @@ public class TrainManager : IDisposable
     // observation, or revive a kill from an older entry that is still visible in Sonar.
     internal int AddLiveSnapshot(IEnumerable<HuntTrainMob> records)
     {
-        if (!RecordTrain) return 0;
-        var additions = records.Where(m => (m.Source == HuntRecordSource.Sonar ||
-                !_defaultARankMapOrder && m.Source == HuntRecordSource.Nest) && !m.Dead &&
+        if (!CanRecord) return 0;
+        var additions = records.Where(m => (m.Source is HuntRecordSource.Sonar or HuntRecordSource.Nest) && !m.Dead &&
                 m.WorldID != 0 && m.TerritoryID != 0 && m.MapID != 0 && _acceptRecord(m) &&
                 float.IsFinite(m.Position.X) && float.IsFinite(m.Position.Y) &&
                 !GetTrainRecords(m.WorldID).Any(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID)))
             .DistinctBy(m => (m.WorldID, m.MobID, m.Instance)).ToList();
-        if (!RecordTrain || additions.Count == 0) return 0;
+        if (!CanRecord || additions.Count == 0) return 0;
         var existingOrder = !_defaultARankMapOrder && _trainsByWorld.Values.Any(t => t.Any(m => m.STrainOrder.HasValue))
             ? GetAllTrainRecords() : null;
         var worlds = additions.Select(m => m.WorldID).Distinct().ToList();
@@ -337,7 +337,7 @@ public class TrainManager : IDisposable
 
     public RelayRecordResult RecordRelay(HuntTrainMob mob)
     {
-        if (!RecordTrain || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
+        if (!CanRecord || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
             !float.IsFinite(mob.Position.X) || !float.IsFinite(mob.Position.Y)) return RelayRecordResult.Ignored;
         mob.Source = HuntRecordSource.Sonar;
         mob.SonarReceivedUtc ??= mob.LastSeenUTC;
@@ -407,7 +407,7 @@ public class TrainManager : IDisposable
 
     public bool UpdateLastSeen(IBattleNpc mob, uint instance, float? zoneMapCoordSize = null)
     {
-        if (!RecordTrain) return false;
+        if (!CanRecord) return false;
         var world = GetCurrentWorld();
         var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
         if (existing == null) return false;

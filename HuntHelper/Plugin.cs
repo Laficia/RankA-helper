@@ -218,7 +218,7 @@ namespace HuntHelper
             PointMacroUI.WriteRiftMacro = Configuration.SaveRiftMacro;
             HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.ToggleWindow, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
-                relayStatus: () => SonarRecorder.AStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
+                relayStatus: () => SonarRecorder.CombinedAStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
             SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
                 () => SonarRecorder.CombinedSStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
@@ -381,7 +381,7 @@ namespace HuntHelper
 
         private void ScanHuntTrain()
         {
-            if (!TrainManager.RecordTrain && !SRankManager.RecordTrain) return;
+            if (!TrainManager.CanRecord && !SRankManager.RecordTrain) return;
             var now = Environment.TickCount64;
             if (now < _nextTrainScan) return;
             _nextTrainScan = now + 250;
@@ -395,7 +395,7 @@ namespace HuntHelper
                 foreach (var obj in ObjectTable)
                     if (obj is IBattleNpc mob && HuntManager.IsHunt(mob.NameId))
                     {
-                        if (TrainManager.RecordTrain) HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
+                        if (TrainManager.CanRecord) HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
                         if (SRankManager.RecordTrain && !mob.IsDead && mob.CurrentHp > 0 && mob.MaxHp > 1 && HuntManager.GetSRankVersion(mob.NameId).HasValue)
                             SRankManager.ObserveMob(mob,true,territory,ClientState.MapId,instance,name,scale);
                     }

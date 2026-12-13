@@ -70,9 +70,17 @@ public sealed partial class SonarChatRecorder
     // Called by the finder only after it has confirmed arrival on this world, before checking map completion.
     internal void PreloadA(uint visitedWorld, IReadOnlyList<PatrolRoute> routes)
     {
-        if (!_a.RecordTrain || !_config.HuntTrainCaptureSonar || !_client.IsLoggedIn || routes.Count == 0 ||
+        if (!_a.CanRecord || !_client.IsLoggedIn || routes.Count == 0 ||
             visitedWorld == 0 || visitedWorld != _a.CurrentWorldId) return;
-        Snapshot(false, visitedWorld, routes);
+        if (_config.HuntTrainCaptureSonar) Snapshot(false, visitedWorld, routes);
+        if (_config.HuntTrainCaptureNest)
+        {
+            _nextNestWorldCheck = 0;
+            // A board may have arrived while the travel provider still reported busy.
+            // Re-apply its current visit now that the finder accepts this world's routes.
+            if (_nestA?.World == visitedWorld && _nestA == _requestA && _latestNest != null &&
+                Environment.TickCount64 < _nextNest) ApplyNest(_nestA, _latestNest);
+        }
     }
 
     // Keep manually arranged tabs. Append new servers in order of the first reported hunt.

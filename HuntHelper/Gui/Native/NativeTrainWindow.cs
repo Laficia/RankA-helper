@@ -149,7 +149,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
             ("备份撤销", NativeTrainAction.Backups), ("设置", NativeTrainAction.Settings),
             ("清理死亡", NativeTrainAction.ClearDead), ("恢复存活", NativeTrainAction.Revive),
             ("清空标签", NativeTrainAction.Clear), ("清除全部", NativeTrainAction.ClearAll),
-            (snapshot?.Rank == "S" ? "A怪记录" : "S怪记录", NativeTrainAction.OtherRank) })
+            (snapshot?.Rank == "S" ? "A车" : "S车", NativeTrainAction.OtherRank) })
         {
             var button = Button(header, label, () => Send(action));
             if (action == NativeTrainAction.ClearDead) button.TextTooltip = "只删除本车所有服务器中「死亡」已勾选的记录，可撤销。";
@@ -310,7 +310,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         body.Size = new(width, MathF.Max(180, Size.Y - ContentStartPosition.Y - 12));
         finder!.String = snapshot.Rank == "A" ? "找怪" : "停止移动";
         finder.IsVisible = snapshot.Rank == "A" || (snapshot.Moving && !snapshot.Patrol);
-        recording!.String = snapshot.Recording ? "停止录制" : "开始录制";
+        recording!.String = snapshot.Verifying ? "暂停录制" : snapshot.Recording ? "停止录制" : "开始录制";
+        recording.IsEnabled = !snapshot.Verifying;
         recording.IsChecked = snapshot.Recording;
         var leader = snapshot.Leader;
         var expanded = leader is { Enabled: true };
@@ -458,7 +459,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         }
         content.Size = new(listWidth, MathF.Max(rowY, height)); scroll.RecalculateSizes();
         Place(footer!, 2, y + height + 5, width - 10, 32);
-        var state = snapshot.Patrol ? "找怪中" : snapshot.Recording ? "录制中" : "录制关闭";
+        var state = snapshot.Verifying ? "巡逻中" : snapshot.Patrol ? "找怪中" : snapshot.Recording ? "录制中" : "录制关闭";
         var showError = snapshot.Status.Contains("无法") || snapshot.Status.Contains("失败") || snapshot.Status.Contains("错误");
         var summary = expanded ? (snapshot.Recording ? "正在录制" : state) : $"{state} · 已录入 {snapshot.Rows.Count(r => !r.Missing)} · v{BuildVersion}";
         footer!.String = showError ? $"{summary}\n{snapshot.Status}" : summary;

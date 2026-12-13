@@ -13,7 +13,15 @@ internal static partial class SonarEventChecks
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("S snapshot requires active S recording, groups worlds by first discovery and reads just once", SnapshotS),
-        ("Nest polling requires active S recording and preserves map links across sharing", NestSRecording),
+        ("Nest S capture requires S recording and preserves map links across sharing", NestSRecording),
+        ("Nest A capture requires recording and validates the visited world, rank, timestamp and position", NestARecording),
+        ("Nest A captures only selected finder routes without consuming out-of-scope reports", NestAFinder),
+        ("Nest A and S recorders share a single request and handle each rank independently", NestSharedRequest),
+        ("Staggered A and S starts share the in-flight or cached Nest snapshot in either order", NestSharedStaggered),
+        ("Stopping or suppressing A recording discards pending A data while S continues", NestAStop),
+        ("Recorded patrol blocks Nest, Sonar preload and Sonar chat without changing the recording preference", NestAPatrol),
+        ("Late Nest A data never follows a world visit or overwrites an existing death", NestAWorldChange),
+        ("A Sonar kill wins against a pending Nest result even after cleanup or before insertion", NestAKill),
         ("Nest never overwrites Sonar, restores a deleted row or ignores a matching death", NestDeduplication),
         ("Stopping S recording cancels and discards an in-flight Nest request", NestStop),
         ("Confirmed S kill wins over stale scans and both feeds while a fresh line or other server remains independent", OldSKill),

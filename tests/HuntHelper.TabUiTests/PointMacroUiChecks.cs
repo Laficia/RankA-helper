@@ -337,7 +337,7 @@ internal static class PointMacroUiChecks
         for (int i = 0; i < 7; i++) Click("template-delete");
         Check(library.STrainTemplates.Count == 0 && _saves == 9 && !Editor.ItemBounds.ContainsKey("template-add"));
         Editor.NativePresentation = true;
-        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates") is { Label: "宏暂存", Tooltip: "还没有暂存的宏" });
+        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates") is { Label: "开发中", Tooltip: "还没有暂存的宏" });
         Editor.NativeDispatch(new("templates")); Editor.NativeDispatch(new("templates"));
         Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Selected && _saves == 9);
         Editor.NativeDispatch(new("send", prior.Id));

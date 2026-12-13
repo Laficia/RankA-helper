@@ -8,6 +8,12 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormModel.cs" Link="Production\NativeFormModel.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormLayout.cs" Link="Production\NativeFormLayout.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.cs" Link="Production\HuntFinderUI.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.Native.cs" Link="Production\HuntFinderUI.Native.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.Compact.cs" Link="Production\HuntFinderUI.Compact.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolModels.cs" Link="Production\PatrolModels.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Templates.cs" Link="Production\HuntPointMacroUI.Templates.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Thanks.cs" Link="Production\HuntPointMacroUI.Thanks.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Shouts.cs" Link="Production\HuntPointMacroUI.Shouts.cs" />

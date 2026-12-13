@@ -23,14 +23,15 @@ public sealed partial class HuntFinderUI
             PatrolRouteMode.RecordedPatrol => "patrol",
             _ => "preset",
         };
-        var rows = new List<NativeFormRow> {
-            new("mode", "寻路模式", NativeFormKind.Choice, modeId, !active,
+        var quick = QuickPatrolActive;
+        var rows = new List<NativeFormRow>();
+        if (quick) rows.Add(new("quick-patrol-help", QuickPatrolHelp, NativeFormKind.Label, WrapLabel: true));
+        rows.Add(new("mode", "寻路模式", NativeFormKind.Choice, modeId, !active,
                 new[] {
                     new NativeFormChoice("dr", "DR 巡航"),
                     new NativeFormChoice("preset", "预设点位"),
                     new NativeFormChoice("patrol", "巡逻模式"),
-                }),
-        };
+                }));
         rows.Add(new("multi", "多服找怪（按勾选顺序）", NativeFormKind.Check, _config.HuntFinderMultiWorld.ToString(), !active));
         if (_config.HuntFinderMultiWorld)
         {
@@ -60,20 +61,14 @@ public sealed partial class HuntFinderUI
                     .Select(m => new NativeFormChoice(m.TerritoryId.ToString(), $"{m.Expansion + 2}.0 · {m.Name}", _selectedMaps.Contains(m.TerritoryId))).ToArray()));
         }
         if (_compactOptions) AddNativeOptions(rows, active, dr, patrol);
-        var status = _feedback.Length > 0 ? _feedback : _automation.CoverageDataError.Length > 0 && dr ? _automation.CoverageDataError : _automation.Session.Message;
-        if (active)
-        {
-            if (_automation.Session.RouteMode == PatrolRouteMode.RecordedPatrol)
-                status += $" · 已核对 {_automation.Session.PatrolChecked}/{_automation.Session.PatrolTotal}（存活 {_automation.Session.PatrolAlive} / 标死 {_automation.Session.PatrolMarkedDead}）";
-            else
-                status += $" · 已发现 A {_automation.Session.FoundA}" + (!dr ? $" / B {_automation.Session.FoundB}" : "") +
-                    (_automation.Session.IsReviewPass ? " · 复核中" : "");
-        }
-        var actionLabel = patrol
-            ? (active ? "停止巡逻" : "开始巡逻")
-            : (active ? "停止找怪" : "开始找怪");
-        return new(true, new[] { new NativeFormChoice("settings", "设置", _compactOptions) }, rows, status,
-            new NativeFormChoice("start", actionLabel));
+        if (!quick && dr && _automation.CoverageDataError.Length > 0)
+            rows.Add(new("coverage-error", _automation.CoverageDataError, NativeFormKind.Label, WrapLabel: true));
+        return new(true, new[] {
+            new NativeFormChoice(active && !quick ? "stop" : "start", FinderActionLabel, Enabled: !quick),
+            new NativeFormChoice(quick ? "stop-quick-patrol" : "quick-patrol", quick ? "停止巡逻" : "巡逻", quick,
+                quick ? "停止本次 A车巡逻" : QuickPatrolHelp, !active || quick),
+            new NativeFormChoice("settings", "设置", _compactOptions),
+        }, rows, FinderStatus());
     }
 
     private void AddNativeOptions(List<NativeFormRow> rows, bool active, bool dr, bool patrol)
@@ -115,7 +110,17 @@ public sealed partial class HuntFinderUI
     {
         if (request.Key == "close") { _open = false; return; }
         if (request.Key == "settings") { _compactOptions = !_compactOptions; return; }
-        if (request.Key == "start") { if (_automation.Session.Active) _automation.Session.Stop(); else { RefreshWorlds(); StartPatrol(); } return; }
+        // Do not turn a delayed Stop click into a fresh run after the session ends.
+        if (request.Key is "start" or "quick-patrol")
+        {
+            if (!_automation.Session.Active) ToggleFinderTask(request.Key == "quick-patrol");
+            return;
+        }
+        if (request.Key is "stop" or "stop-quick-patrol")
+        {
+            if (_automation.Session.Active) ToggleFinderTask(request.Key == "stop-quick-patrol");
+            return;
+        }
         if (request.Key == "monitor") { _config.HuntDeathMonitoring = request.Value == "True"; _config.Save(); return; }
         if (_automation.Session.Active) return;
         var value = request.Value == "True";

@@ -26,6 +26,13 @@ internal static class PatrolEnhancementChecks
         ("multi-world grants each world its own single review pass for missing A ranks", MultiWorldRecheckOnce),
         ("DR coverage mode also rechecks incomplete maps once and only once", DRCoverageRecheckOnce),
         ("recorded patrol checks all living points confirms alive marks missing dead and skips other instances", RecordedPatrolMarksMissingWithoutDeleting),
+        ("recorded patrol preserves recording on start, stop and completion and never imports Sonar", RecordedPatrolRecording),
+        ("recorded patrol visits only the starting list across expansions and worlds, even for identical A ranks", RecordedPatrolWorldSnapshot),
+        ("recorded patrol never treats an unnumbered instance as a wildcard", RecordedPatrolStrictInstances),
+        ("recorded patrol cannot mark missing after interruption, map, world or line changes", RecordedPatrolInterrupted),
+        ("recorded patrol waits a full interval again after loading and accepts a last-second live sighting", RecordedPatrolReadyWait),
+        ("recorded patrol skips deleted and relocated records during the observation wait", RecordedPatrolStaleRecord),
+        ("recorded patrol does not count a rejected death mark, even when a corpse is visible", RecordedPatrolRejectedMark),
         ("recorded patrol pauses on combat without falsely marking missing and resumes after leaving combat", RecordedPatrolCombatPause),
         ("preset patrol pauses on combat without timeout and resumes to completion after leaving combat", PresetCombatPauseResume),
         ("DR coverage pauses on combat keeps covered progress and resumes after leaving combat", DRCoverageCombatPauseResume),
@@ -412,11 +419,159 @@ internal static class PatrolEnhancementChecks
         }
         Check(session.State == PatrolState.Completed);
         Check(session.PatrolAlive == 1 && session.PatrolMarkedDead == 2 && session.PatrolChecked == 3);
-        Check(host.RecordingChanges.SequenceEqual([true, false]), "Recorded-point patrol must close recording after its final map");
+        Check(host.RecordingChanges.Count == 0 && !host.Recording, "Checking existing records must not start a new recording");
         Check(host.Preloaded.Count == 0, "Do not import new Sonar records during recorded patrol");
         Check(host.AliveConfirmed.SequenceEqual(new uint[] { 1001 }));
         Check(host.MarkedDead.Order().SequenceEqual(new uint[] { 1002, 1004 }));
         Check(!host.MarkedDead.Contains(1003), "Monster on a different instance must never be marked dead");
+    }
+
+    private static PatrolRecordedTarget RecordedA => new(101, 10, 110, 0, 1001, "待确认", "地图10", 5, new(10, 10), new(10, 0, 0));
+
+    private static PatrolOptions RecordedOptions() => new()
+    {
+        RouteMode = PatrolRouteMode.RecordedPatrol,
+        ExpansionFilter = -1,
+        WaitMs = 3000,
+    };
+
+    private static PatrolSession BeginRecordedScan(Host host)
+    {
+        host.PatrolTargets[101] = [RecordedA];
+        var session = new PatrolSession(host);
+        Check(session.Start([], RecordedOptions(), 0));
+        session.Tick(0);
+        session.Tick(100);
+        Check(session.State == PatrolState.Scanning && host.Results.Count == 0);
+        return session;
+    }
+
+    private static void RecordedPatrolRecording()
+    {
+        foreach (var recording in new[] { false, true })
+        {
+            var host = new Host { Recording = recording };
+            Check(!new PatrolSession(host).Start([], RecordedOptions(), 0));
+            var session = BeginRecordedScan(host);
+            Check(host.Suppressed && host.Recording == recording && !session.AcceptsSonarA(101, 10, 110, 5));
+            session.Stop();
+            session.Tick(5000);
+            Check(!host.Suppressed && host.Results.Count == 0 && host.Recording == recording);
+            Check(session.Start([], RecordedOptions(), 6000));
+            host.ScanByMap[10] = [new(1001, true, RecordedA.WorldPosition), new(9911, true)];
+            session.Tick(6000);
+            session.Tick(6100);
+            Check(session.State == PatrolState.Completed && host.AliveConfirmed.SequenceEqual([1001u]));
+            Check(!host.Suppressed && host.Recording == recording && host.RecordingChanges.Count == 0 && host.Preloaded.Count == 0);
+        }
+    }
+
+    private static void RecordedPatrolWorldSnapshot()
+    {
+        var host = new Host();
+        var otherMap = RecordedA with { MobId = 1002, TerritoryId = 11, MapId = 111, Expansion = 7, WorldPosition = new(250, 0, 0) };
+        var remote = RecordedA with { WorldId = 102 };
+        host.PatrolTargets[101] = [RecordedA, otherMap];
+        host.PatrolTargets[102] = [remote];
+        host.ScanByMap[10] = [new(1001, true, RecordedA.WorldPosition), new(9000, true)];
+        var options = RecordedOptions();
+        options.Worlds = [new(101, "甲", "", 2), new(102, "乙", "", 1)];
+        var session = new PatrolSession(host);
+        Check(session.Start([], options, 0) && session.PatrolTotal == 3);
+        host.PatrolTargets[102] = [remote, otherMap with { WorldId = 102 }];
+        for (var now = 0; now < 60000 && session.Active; now += 500)
+        {
+            session.Tick(now);
+            if (session.State == PatrolState.Moving) host.Context = host.Context with { Position = host.LastTarget };
+            if (session.State != PatrolState.ChangingWorld) continue;
+            Check(session.PatrolChecked == 2);
+            host.ArriveWorld(102);
+            host.ScanByMap[10] = [new(1001, false), new(9000, true)];
+        }
+        Check(session.State == PatrolState.Completed && session.PatrolChecked == 3 && session.PatrolTotal == 3);
+        Check(host.ChangedWorlds.SequenceEqual([102u]) && host.Preloaded.Count == 0);
+        Check(host.Results.SequenceEqual([(101u, 1001u, true), (101u, 1002u, false), (102u, 1001u, false)]));
+        Check(session.PatrolAlive == 1 && session.PatrolMarkedDead == 2 && host.RecordingChanges.Count == 0);
+    }
+
+    private static void RecordedPatrolStrictInstances()
+    {
+        foreach (var (record, current) in new[] { (0u, 1u), (1u, 0u), (1u, 2u) })
+        {
+            var host = new Host();
+            host.Context = host.Context with { Instance = current };
+            host.PatrolTargets[101] = [RecordedA with { Instance = record }];
+            host.CorpsesByMap[10] = [new(1001, true, RecordedA.WorldPosition)];
+            var session = new PatrolSession(host);
+            Check(session.Start([], RecordedOptions(), 0));
+            for (var now = 0; now < 10000 && session.Active; now += 500) session.Tick(now);
+            Check(!session.Active && session.PatrolChecked == 0 && host.Results.Count == 0 && host.MovedTerritories.Count == 0);
+        }
+    }
+
+    private static void RecordedPatrolInterrupted()
+    {
+        var far = new Host();
+        far.PatrolTargets[101] = [RecordedA with { WorldPosition = new(800, 0, 0) }];
+        var moving = new PatrolSession(far);
+        Check(moving.Start([], RecordedOptions(), 0));
+        moving.Tick(0);
+        moving.Tick(100);
+        Check(moving.State == PatrolState.Moving);
+        far.Navigating = false;
+        moving.Tick(5000);
+        Check(!moving.Active && far.MarkedDead.Count == 0 && moving.PatrolChecked == 0);
+
+        var origin = new Host().Context;
+        foreach (var switched in new[] { origin with { World = 102 }, origin with { Map = 111 },
+                     origin with { Territory = 11 }, origin with { Instance = 1 }, origin with { LoggedIn = false } })
+        {
+            var host = new Host();
+            var session = BeginRecordedScan(host);
+            host.Context = switched;
+            session.Tick(3100);
+            Check(!session.Active && host.Results.Count == 0 && session.PatrolChecked == 0);
+        }
+    }
+
+    private static void RecordedPatrolReadyWait()
+    {
+        var host = new Host();
+        var session = BeginRecordedScan(host);
+        host.Context = host.Context with { Ready = false };
+        session.Tick(2900);
+        session.Tick(6000);
+        host.Context = host.Context with { Ready = true };
+        session.Tick(6100);
+        session.Tick(9099);
+        Check(session.State == PatrolState.Scanning && host.Results.Count == 0);
+        host.ScanByMap[10] = [new(1001, true, RecordedA.WorldPosition)];
+        session.Tick(9100);
+        Check(session.State == PatrolState.Completed && session.PatrolAlive == 1 && host.MarkedDead.Count == 0);
+    }
+
+    private static void RecordedPatrolStaleRecord()
+    {
+        foreach (var deleted in new[] { false, true })
+        {
+            var host = new Host();
+            var session = BeginRecordedScan(host);
+            host.PatrolTargets[101] = deleted ? [] : [RecordedA with { MapPosition = new(20, 20), WorldPosition = new(800, 0, 0) }];
+            session.Tick(3100);
+            Check(!session.Active && host.Results.Count == 0 && session.PatrolChecked == 0);
+        }
+    }
+
+    private static void RecordedPatrolRejectedMark()
+    {
+        foreach (var corpse in new[] { false, true })
+        {
+            var host = new Host { RejectDeath = true };
+            var session = BeginRecordedScan(host);
+            if (corpse) host.CorpsesByMap[10] = [new(1001, true, RecordedA.WorldPosition)];
+            session.Tick(3100);
+            Check(!session.Active && session.PatrolMarkedDead == 0 && session.PatrolChecked == 0);
+        }
     }
 
     private static void RecordedPatrolCombatPause()
@@ -523,6 +678,13 @@ internal static class PatrolEnhancementChecks
         {
             var mob = new HuntTrainMob("荒野怪", 13400, 1190, 860, 0, "夏劳尼荒野", new(12.3f, 14.5f), DateTime.UtcNow, false, 101, "A服", "测试大区", new(-624, 30, -244));
             manager.AddMob(mob);
+            manager.RecordTrain = true;
+            manager.RecordingSuppressed = true;
+            manager.RecordScannedLivingMob(new FakeNpc(13401, new(-200, 10, 170)), 1190, 860, 0, "夏劳尼荒野", 100);
+            Check(manager.RecordTrain && !manager.CanRecord && manager.GetTrainRecords(101).Count == 1);
+            manager.RecordingSuppressed = false;
+            Check(manager.CanRecord);
+            manager.RecordTrain = false;
             var marked = manager.MarkPatrolMissingDead(101, 13400, 1190, 860, 0);
             Check(marked != null && marked.Dead);
             Check(manager.GetTrainRecords(101).Count == 1, "Marking missing patrol target dead must preserve the record without deleting");
@@ -606,6 +768,8 @@ internal static class PatrolEnhancementChecks
         public bool WorldTravelBusy { get; set; }
         public bool Recording;
         public bool PatrolRecording => Recording;
+        public bool Suppressed { get; private set; }
+        public void SuppressRecordingForVerification(bool active) => Suppressed = active;
         public List<(uint World, IReadOnlyList<PatrolRoute> Routes)> Preloaded { get; } = new();
         public Action<uint, IReadOnlyList<PatrolRoute>>? OnPreload;
         public List<HuntTrainMob> InstanceRecords { get; } = new();
@@ -633,6 +797,8 @@ internal static class PatrolEnhancementChecks
         public Dictionary<uint, IReadOnlyList<PatrolRecordedTarget>> PatrolTargets = new();
         public List<uint> AliveConfirmed = new();
         public List<uint> MarkedDead = new();
+        public bool RejectDeath;
+        public List<(uint World, uint Id, bool Alive)> Results = new();
 
         public string WorldVisitProblem(HuntTrainWorld world) => string.Empty;
         public bool ChangeWorld(HuntTrainWorld world, out string error)
@@ -676,8 +842,19 @@ internal static class PatrolEnhancementChecks
                 .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, worldId, route.TerritoryId, route.MapId, instance))
                 .Select(m => new PatrolDetection(m.MobID, true)).ToArray();
         public IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter) =>
-            PatrolTargets.GetValueOrDefault(worldId) ?? Array.Empty<PatrolRecordedTarget>();
-        public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) { AliveConfirmed.Add(target.MobId); return true; }
-        public bool MarkRecordedTargetDead(PatrolRecordedTarget target) { MarkedDead.Add(target.MobId); return true; }
+            (PatrolTargets.GetValueOrDefault(worldId) ?? Array.Empty<PatrolRecordedTarget>())
+            .Where(t => expansionFilter < 0 || t.Expansion == expansionFilter).ToArray();
+        public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => Resolve(target, true);
+        public bool MarkRecordedTargetDead(PatrolRecordedTarget target) => Resolve(target, false);
+        private bool Resolve(PatrolRecordedTarget target, bool alive)
+        {
+            Check(Context.Ready && Context.LoggedIn && !Context.InCombat && !Context.Dead);
+            Check((target.WorldId, target.TerritoryId, target.MapId, target.Instance) ==
+                (Context.World, Context.Territory, Context.Map, Context.Instance));
+            if (!alive && RejectDeath) return false;
+            (alive ? AliveConfirmed : MarkedDead).Add(target.MobId);
+            Results.Add((target.WorldId, target.MobId, alive));
+            return true;
+        }
     }
 }

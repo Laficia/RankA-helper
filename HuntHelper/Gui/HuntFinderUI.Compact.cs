@@ -24,26 +24,22 @@ public sealed partial class HuntFinderUI
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            var start = false;
-            var patrol = _options.RouteMode == PatrolRouteMode.RecordedPatrol;
-            var startLabel = patrol
-                ? (_automation.Session.Active ? "停止巡逻" : "开始巡逻")
-                : (_automation.Session.Active ? "停止找怪" : "开始找怪");
-            if (accent.Button(startLabel, new Vector2(96, 28) * scale))
-            { if (_automation.Session.Active) _automation.Session.Stop(); else start = true; }
+            var quick = QuickPatrolActive;
+            ImGui.BeginDisabled(quick);
+            var toggleFinder = accent.Button(FinderActionLabel, new Vector2(96, 28) * scale);
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+            ImGui.BeginDisabled(_automation.Session.Active && !quick);
+            var toggleQuick = (quick ? accent : neutral).Button(quick ? "停止巡逻" : "巡逻", new Vector2(80, 28) * scale);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(quick ? "停止本次 A车巡逻" : QuickPatrolHelp);
             ImGui.SameLine(); if (neutral.Button("设置", new Vector2(64, 28) * scale)) _compactOptions = !_compactOptions;
             ImGui.Separator();
+            if (toggleFinder || toggleQuick) ToggleFinderTask(toggleQuick);
+            if (QuickPatrolActive) ImGui.TextWrapped(QuickPatrolHelp);
             if (ImGui.BeginChild("FinderSettings", new Vector2(0, -30 * scale), false)) DrawCompactFinder(scale);
             ImGui.EndChild();
-            if (start) StartPatrol();
-            var status = _feedback.Length > 0 ? _feedback : _automation.Session.Message;
-            if (_automation.Session.Active)
-            {
-                if (_automation.Session.RouteMode == PatrolRouteMode.RecordedPatrol)
-                    status += $" · 已核对 {_automation.Session.PatrolChecked}/{_automation.Session.PatrolTotal}（存活 {_automation.Session.PatrolAlive} / 标死 {_automation.Session.PatrolMarkedDead}）";
-                else
-                    status += $" · 已发现 A {_automation.Session.FoundA}" + (_automation.Session.IsReviewPass ? " · 复核中" : "");
-            }
+            var status = FinderStatus();
             ImGui.Separator();
             ImGui.TextUnformatted(status);
             if (ImGui.IsItemHovered() && status.Length > 0)
@@ -115,7 +111,7 @@ public sealed partial class HuntFinderUI
             var monitor = _config.HuntDeathMonitoring;
             if (ImGui.Checkbox("自动监测怪物死亡", ref monitor)) { _config.HuntDeathMonitoring = monitor; _config.Save(); }
         }
-        if (dr && _automation.CoverageDataError.Length > 0) ImGui.TextWrapped(_automation.CoverageDataError);
+        if (!QuickPatrolActive && dr && _automation.CoverageDataError.Length > 0) ImGui.TextWrapped(_automation.CoverageDataError);
     }
 
     private void DrawCompactOptions(bool dr, bool patrol, float scale)

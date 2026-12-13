@@ -2,7 +2,7 @@
   "Author": "img02 / Laficia",
   "Name": "RankA helper",
   "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
-  "Changelog": "S 车支持从 Sonar、雀窝补录存活情报，手动编排车序、ET 和 LT 报时、多人触发感谢。可自定义喊话模板，击杀后由车头手动推进。",
+  "Changelog": "A 车新增一键巡逻，到点未发现时勾选死亡并保留记录。开启录制后可补录雀窝近 2 分钟的当前服存活 A 怪。更新 A车、S车和开发中按钮名称。",
   "Description": "跨服自动找A怪，S车一键报点",
   "Tags": [
     "hunt",

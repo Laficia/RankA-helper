@@ -13,9 +13,9 @@ namespace HuntHelper.Managers;
 
 // Nest reports map coordinates and the last observation, not world coordinates or first discovery.
 internal readonly record struct NestLiveEntry(uint MobId, uint WorldId, string WorldName, uint TerritoryId,
-    uint Instance, Vector2 Position, DateTime SeenUtc);
+    uint Instance, Vector2 Position, DateTime SeenUtc, string Rank = "S");
 
-/// <summary>Reads one anonymous snapshot of the public /hunt/live board when requested by the S recorder.</summary>
+/// <summary>One anonymous snapshot of the public /hunt/live board, shared by both recorders.</summary>
 internal sealed class NestLiveReader : IDisposable
 {
     private const string Endpoint = "https://nest.garlandtools.cn/api/hunts/snapshot?all_worlds=1&type=hunt";
@@ -73,10 +73,12 @@ internal sealed class NestLiveReader : IDisposable
             throw new InvalidDataException("雀窝实时数据已过期或系统时间不准确。");
 
         // A death report may have no coordinates. Compare identity and time before validating the live payload.
-        var newest = new Dictionary<(uint Mob, uint World, uint Zone, uint Instance), (long Seen, NestLiveEntry? Entry)>();
+        var newest = new Dictionary<(string Rank, uint Mob, uint World, uint Zone, uint Instance), (long Seen, NestLiveEntry? Entry)>();
         foreach (var row in rows.EnumerateArray())
         {
-            if (row.ValueKind != JsonValueKind.Object || Text(row, "type") != "hunt" || Text(row, "rank") != "S" ||
+            if (row.ValueKind != JsonValueKind.Object || Text(row, "type") != "hunt") continue;
+            var rank = Text(row, "rank");
+            if (rank is not ("A" or "S") ||
                 !Id(row, "rawId", out uint mob) || mob == 0 ||
                 !Id(row, "worldId", out uint server) || server is 0 or > ushort.MaxValue ||
                 !Id(row, "territoryId", out uint zone) || zone is 0 or > ushort.MaxValue ||
@@ -84,19 +86,24 @@ internal sealed class NestLiveReader : IDisposable
                 seen < local - MaxAgeMs || seen > local + ClockSkewMs) continue;
             uint instance = 0;
             if (Text(row, "instance") != "" && (!Id(row, "instance", out instance) || instance > 9)) continue;
-            var key = (mob, server, zone, instance);
+            var key = (rank, mob, server, zone, instance);
             if (newest.TryGetValue(key, out var old) &&
                 (old.Seen > seen || old.Seen == seen && old.Entry == null)) continue;
 
             NestLiveEntry? entry = null;
             if (row.TryGetProperty("isFinished", out var finished) && finished.ValueKind == JsonValueKind.False &&
-                string.IsNullOrEmpty(Text(row, "endedReason")) && !Timestamp(row, "endedAt", out _) &&
+                (!row.TryGetProperty("endedReason", out var reason) || reason.ValueKind == JsonValueKind.Null ||
+                    reason.ValueKind == JsonValueKind.String && reason.GetString() == "") &&
+                (!row.TryGetProperty("endedAt", out var ended) || ended.ValueKind == JsonValueKind.Null ||
+                    ended.ValueKind == JsonValueKind.Number && ended.TryGetInt64(out var end) && end == 0) &&
                 Number(row, "progress", out float hp) && hp is > 0 and <= 100 &&
                 Text(row, "worldName") is { Length: > 0 and <= 32 } name && !string.IsNullOrWhiteSpace(name) &&
                 Number(row, "x", out float x) && x is >= 1 and <= 100 &&
                 Number(row, "y", out float y) && y is >= 1 and <= 100)
                 entry = new(mob, server, name, zone, instance, new(x, y),
-                    DateTimeOffset.FromUnixTimeMilliseconds(seen).UtcDateTime);
+                    DateTimeOffset.FromUnixTimeMilliseconds(seen).UtcDateTime, rank);
+            // Equally recent contradictory reports have no safe winner.
+            if (old.Seen == seen && old.Entry != entry) entry = null;
             newest[key] = (seen, entry);
         }
 

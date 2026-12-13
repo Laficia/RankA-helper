@@ -96,6 +96,13 @@ public sealed class HuntDeathMonitor
             }
             if (match is { } observation)
             {
+                // During load the game can expose an actor before it supplies either HP value.
+                if (observation is { Hp: 0, MaxHp: 0 })
+                {
+                    track.Seen = track.Damaged = false;
+                    track.MissingSince = -1;
+                    continue;
+                }
                 track.Seen = true; track.MissingSince = -1;
                 if (observation.MaxHp > 0 && (double)observation.Hp / observation.MaxHp < .8) track.Damaged = true;
                 if (observation.Hp > 0)

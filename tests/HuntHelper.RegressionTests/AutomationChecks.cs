@@ -22,6 +22,7 @@ internal static class AutomationChecks
         ("idle Stop does not stop somebody else's navigation", Ownership),
         ("dead, busy and unknown-world characters cannot start", Preconditions),
         ("death observation stays world map and instance scoped", DeathScope),
+        ("zero of zero HP during loading cannot mark a living record dead", LoadingHp),
         ("automatic death revives only when a living monster is observed", Revival),
         ("manual death is preserved when living monsters are observed", ManualDeath),
         ("manual revival suppresses the old corpse until a living sighting", ManualRevival),
@@ -102,6 +103,18 @@ internal static class AutomationChecks
         false,world,"服务器","",new Vector3(100,0,100));
     private static HuntObservation Seen(uint hp=100) => new(5,new(100,0,100),hp,100);
     private static PatrolContext C => new(101,10,20,1,new(100,0,100),true,true,false,false);
+    private static void LoadingHp()
+    {
+        var mob = Mob();
+        var monitor = new HuntDeathMonitor();
+        monitor.Update(C, [mob], [Seen(40)], 0);
+        monitor.Update(C, [mob], [], 1000);
+        Check(!monitor.Update(C, [mob], [Seen(0) with { MaxHp = 0 }], 3500) && !mob.Dead);
+        Check(!monitor.Update(C, [mob], [], 6500) && !mob.Dead);
+        Check(!monitor.Update(C, [mob], [Seen()], 7000) && !mob.Dead);
+        Check(monitor.Update(C, [mob], [Seen(0)], 8000) && mob.Dead);
+    }
+
     private static void DeathScope()
     {
         var m = Mob(); var b = Mob(102); var line=Mob(instance:2); var monitor = new HuntDeathMonitor();

@@ -378,22 +378,21 @@ public partial class HuntTrainUI : IDisposable
             ImGuiUtil.ImGui_HoveredToolTip("仅处理车序和宏里的名称，原始记录与地图链接保持不变。");
         }
 
-        if (ImGui.CollapsingHeader(_isS ? "录制与情报" : "录制与 Sonar"))
+        if (ImGui.CollapsingHeader("录制与情报"))
         {
             var capture = _settings.HuntTrainCaptureSonar;
             if (ImGui.Checkbox($"录制 Sonar 的 {_rankLabel} 怪", ref capture))
             { _settings.HuntTrainCaptureSonar = capture; changed = true; }
             ImGuiUtil.ImGui_HoveredToolTip(_isS
                 ? "开启录制时补录 Sonar 列表中存活的 S 怪，同服按发现时间排列。录制中也会接收聊天播报。"
-                : "开始找怪时先查当前服所选地图的存活 A 怪。手动录制只接收现场和聊天播报。");
+                : "开始找怪时先查当前服所选地图的存活 A 怪。手动录制时接收 Sonar 聊天播报。");
 
-            if (_isS)
-            {
-                var nest = _settings.HuntTrainCaptureNest;
-                if (ImGui.Checkbox("录制雀窝的存活 S 怪", ref nest))
-                { _settings.HuntTrainCaptureNest = nest; changed = true; }
-                ImGuiUtil.ImGui_HoveredToolTip("开录时读取雀窝全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。");
-            }
+            var nest = _settings.HuntTrainCaptureNest;
+            if (ImGui.Checkbox($"录制雀窝的存活 {_rankLabel} 怪", ref nest))
+            { _settings.HuntTrainCaptureNest = nest; changed = true; }
+            ImGuiUtil.ImGui_HoveredToolTip(_isS
+                ? "开录时读取雀窝全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
+                : "每 30 秒读取当前服近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。");
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
             if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
             {

@@ -53,6 +53,7 @@ internal static unsafe class Program
             WindowResizeChecks.Run();
             VersionTabUiChecks.Run();
             FinderActionChecks.Run();
+            FinderPatrolChecks.Run();
             RosterPresentationChecks.Run();
             SnapshotPopupChecks.Run();
             RowDragChecks.Run();

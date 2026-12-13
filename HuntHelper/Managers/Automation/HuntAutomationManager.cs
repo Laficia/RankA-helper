@@ -422,14 +422,16 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             {
                 _nextDeath = now + 500;
                 var context = Context;
-                IReadOnlyList<HuntTrainMob> aRecords = _config.HuntDeathMonitoring ? _trains.GetAllTrainRecords() : Array.Empty<HuntTrainMob>();
+                // During verification only the patrol may decide the result for an A record.
+                var monitorA = _config.HuntDeathMonitoring && !_trains.RecordingSuppressed;
+                IReadOnlyList<HuntTrainMob> aRecords = monitorA ? _trains.GetAllTrainRecords() : Array.Empty<HuntTrainMob>();
                 IReadOnlyList<HuntTrainMob> sRecords = _config.HuntSDeathMonitoring && _sTrains != null ? _sTrains.GetAllTrainRecords() : Array.Empty<HuntTrainMob>();
                 var hasInZone = context.LoggedIn && context.Ready && context.World != 0 &&
                     (HasRecordInZone(aRecords, context) || HasRecordInZone(sRecords, context));
                 IReadOnlyList<HuntObservation> observations = hasInZone
                     ? _objects.OfType<IBattleNpc>().Select(n => new HuntObservation(n.NameId, n.Position, n.CurrentHp, n.MaxHp)).ToList()
                     : Array.Empty<HuntObservation>();
-                if (_config.HuntDeathMonitoring && _deaths.Update(context, aRecords, observations, now, _trains.RecordTrain))
+                if (monitorA && _deaths.Update(context, aRecords, observations, now, _trains.RecordTrain))
                     _trains.SaveHuntTrainRecord();
                 if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(context, sRecords, observations, now, _sTrains.RecordTrain))
                     _sTrains.SaveHuntTrainRecord();
@@ -596,6 +598,25 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             .Where(m => rankA && _hunts.GetHuntRank(m.MobID) == HuntRank.A || rankB && _hunts.GetHuntRank(m.MobID) == HuntRank.B)
             .Select(m => new PatrolDetection(m.MobID, _hunts.GetHuntRank(m.MobID) == HuntRank.A, m.WorldPosition)).ToList();
 
+    // Quick verification follows the A train, independently of the finder's saved filters.
+    internal void StartRecordedPatrol()
+    {
+        if (_disposed || Session.Active) return;
+        if (CrystalTravelPending) { Session.Stop(CrystalTravelStatus); return; }
+        var worlds = _trains.GetWorlds().Where(w => w.WorldID != 0).ToDictionary(w => w.WorldID);
+        var order = new List<uint>(_config.HuntTrainWorldTabOrder ?? new());
+        WorldTabOrder.Synchronize(order, worlds.Keys);
+        Session.Start(Array.Empty<PatrolRoute>(), new PatrolOptions
+        {
+            RouteMode = PatrolRouteMode.RecordedPatrol,
+            Worlds = order.Select(id => worlds[id]).ToList(),
+            ExpansionFilter = -1,
+            SmartTeleport = _config.HuntFinderSmartTeleport,
+            TeleportSeconds = _config.HuntFinderTeleportSeconds,
+            WaitMs = 5000
+        }, Environment.TickCount64);
+    }
+
     public IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter)
     {
         if (worldId == 0) return Array.Empty<PatrolRecordedTarget>();
@@ -725,12 +746,17 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public void StopNavigation() => _navigation.Stop();
 
     public void SetPatrolRecording(bool enabled) => _trains.RecordTrain = enabled;
+    void IPatrolHost.SuppressRecordingForVerification(bool active)
+    {
+        _trains.RecordingSuppressed = active;
+        _deaths.Reset();
+    }
     bool IPatrolHost.PatrolRecording => _trains.RecordTrain;
     internal Action<uint, IReadOnlyList<PatrolRoute>>? PreloadSonarA { get; set; }
 
     void IPatrolHost.PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes)
     {
-        if (_disposed || !_trains.RecordTrain || PreloadSonarA == null) return;
+        if (_disposed || !_trains.CanRecord || PreloadSonarA == null) return;
         try
         {
             if (_trains.CurrentWorldId == worldId) PreloadSonarA(worldId, routes);
@@ -751,7 +777,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             if (npc.CurrentHp == 0 || !_hunts.IsHunt(npc.NameId)) continue;
             var rank = _hunts.GetHuntRank(npc.NameId);
             if (!(rankA && rank == HuntRank.A) && !(rankB && rank == HuntRank.B)) continue;
-            if (_trains.RecordTrain)
+            if (_trains.CanRecord)
                 _trains.RecordScannedLivingMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
             result.Add(new PatrolDetection(npc.NameId, rank == HuntRank.A, npc.Position));
         }
@@ -764,7 +790,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         var result = new List<PatrolDetection>();
         foreach (var npc in _objects.OfType<IBattleNpc>())
         {
-            if (npc.CurrentHp != 0 || !_hunts.IsHunt(npc.NameId) || _hunts.GetHuntRank(npc.NameId) != HuntRank.A) continue;
+            if (npc.CurrentHp != 0 || npc.MaxHp == 0 || !_hunts.IsHunt(npc.NameId) || _hunts.GetHuntRank(npc.NameId) != HuntRank.A) continue;
             result.Add(new PatrolDetection(npc.NameId, true, npc.Position));
         }
         return result;

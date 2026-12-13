@@ -19,6 +19,7 @@ public sealed partial class HuntFinderUI
     private readonly HashSet<uint> _selectedMaps = new();
     private readonly PatrolOptions _options = new();
     private bool _open;
+    private bool _quickPatrol;
     private int _expansion = -1;
     private string _feedback = string.Empty;
     private HuntFinderWorldCatalog _worldCatalog = HuntFinderWorldCatalog.Empty;
@@ -51,6 +52,46 @@ public sealed partial class HuntFinderUI
     {
         if (_open) _open = false;
         else Open();
+    }
+
+    private const string QuickPatrolHelp = "巡查 A车各服未标死的记录，忽略下方筛选。\n到点等待后仍未发现的标记死亡，保留记录。";
+    private bool QuickPatrolActive => _quickPatrol && _automation.Session.Active && _automation.Session.RouteMode == PatrolRouteMode.RecordedPatrol;
+    private string FinderActionLabel => _options.RouteMode == PatrolRouteMode.RecordedPatrol
+        ? (_automation.Session.Active && !QuickPatrolActive ? "停止巡逻" : "按筛选巡逻")
+        : (_automation.Session.Active && !QuickPatrolActive ? "停止找怪" : "开始找怪");
+
+    private void ToggleFinderTask(bool quickPatrol)
+    {
+        var session = _automation.Session;
+        if (session.Active)
+        {
+            // Only the button that started this run can stop it.
+            if (quickPatrol != QuickPatrolActive) return;
+            _feedback = string.Empty;
+            session.Stop(session.RouteMode == PatrolRouteMode.RecordedPatrol ? "已停止巡逻" : "已停止找怪");
+            return;
+        }
+
+        _quickPatrol = quickPatrol;
+        _feedback = string.Empty;
+        if (quickPatrol)
+        {
+            _automation.StartRecordedPatrol();
+            return;
+        }
+        RefreshWorlds();
+        StartPatrol();
+    }
+
+    private string FinderStatus()
+    {
+        var session = _automation.Session;
+        if (_feedback.Length > 0) return _feedback;
+        if (!session.Active) return session.Message;
+        if (session.RouteMode == PatrolRouteMode.RecordedPatrol)
+            return $"已核对 {session.PatrolChecked}/{session.PatrolTotal} · 存活 {session.PatrolAlive} · 标死 {session.PatrolMarkedDead}　{session.Message}";
+        return session.Message + $" · 已发现 A {session.FoundA}" +
+            (_options.RankB ? $" / B {session.FoundB}" : "") + (session.IsReviewPass ? " · 复核中" : "");
     }
 
     private void StartPatrol()
@@ -123,7 +164,7 @@ public sealed partial class HuntFinderUI
         _automation.GetRecordedPatrolCounts(worlds, _expansion, out var worldHits, out var mapCount, out var total);
         return total == 0
             ? "当前范围内没有未击杀的已记录 A 怪点位。"
-            : $"将巡逻 {worldHits} 个服务器、{mapCount} 张地图上的 {total} 个存活 A 怪记录；确认丢失后标为已击杀（不删除）。";
+            : $"按筛选巡逻 {worldHits} 个服务器、{mapCount} 张地图上的 {total} 只 A 怪。到点等待后未发现的会标记死亡，保留记录。";
     }
 
     private void RefreshWorlds()

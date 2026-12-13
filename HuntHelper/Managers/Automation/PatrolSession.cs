@@ -26,6 +26,7 @@ public sealed class PatrolSession
     private PatrolRoute[] _sonarRoutes = Array.Empty<PatrolRoute>();
     private uint _sonarWorld;
     private List<PatrolRoute> _routes = new();
+    private readonly Dictionary<uint, PatrolRecordedTarget[]> _recordedPlan = new();
     private List<List<PatrolRecordedTarget>> _patrolTargetsByRoute = new();
     private PatrolOptions _options = new();
     private readonly HashSet<uint> _foundA = new(), _foundB = new();
@@ -60,7 +61,10 @@ public sealed class PatrolSession
         {
             var wasActive = Active;
             _state = value;
-            if (wasActive != Active) _host.SetPatrolRecording(Active);
+            // A verification run must never open or close the user's recorder.
+            if (wasActive == Active) return;
+            if (RouteMode == PatrolRouteMode.RecordedPatrol) _host.SuppressRecordingForVerification(Active);
+            else _host.SetPatrolRecording(Active);
         }
     }
     public string Message { get; private set; } = "未开始找怪";
@@ -133,6 +137,23 @@ public sealed class PatrolSession
         var worlds = options.Worlds.DistinctBy(w => w.WorldID).ToList();
         if (worlds.Count > 80 || worlds.Any(w => w.WorldID == 0 || string.IsNullOrWhiteSpace(w.WorldName)))
         { Message = "请选择有效服务器"; return false; }
+        _recordedPlan.Clear();
+        if (options.RouteMode == PatrolRouteMode.RecordedPatrol)
+        {
+            // Freeze the list before any travel, even for servers visited much later.
+            // Empty servers do not need a travel provider or a world visit.
+            foreach (var worldId in worlds.Select(w => w.WorldID).DefaultIfEmpty(context.World))
+            {
+                if (worldId == 0) continue;
+                var targets = _host.RecordedPatrolTargets(worldId, options.ExpansionFilter)
+                    .Where(t => t.WorldId == worldId && t.TerritoryId != 0 && t.MapId != 0 && t.MobId != 0 &&
+                        (options.ExpansionFilter < 0 || t.Expansion == options.ExpansionFilter))
+                    .DistinctBy(t => (t.TerritoryId, t.MapId, t.Instance, t.MobId))
+                    .ToArray();
+                if (targets.Length != 0) _recordedPlan.Add(worldId, targets);
+            }
+            worlds.RemoveAll(w => !_recordedPlan.ContainsKey(w.WorldID));
+        }
         if (worlds.Any(w => w.WorldID != context.World))
         {
             if (_host.WorldTravelError.Length != 0) { Message = _host.WorldTravelError; return false; }
@@ -196,11 +217,10 @@ public sealed class PatrolSession
 
     private bool StartRecordedPatrol(PatrolOptions options, List<HuntTrainWorld> worlds, PatrolContext context, long now)
     {
-        var targetWorldIds = worlds.Count == 0 ? new[] { context.World } : worlds.Select(w => w.WorldID).ToArray();
-        var total = targetWorldIds.Sum(id => _host.RecordedPatrolTargets(id, options.ExpansionFilter).Count);
+        var total = _recordedPlan.Values.Sum(targets => targets.Length);
         if (total == 0)
         {
-            Message = "当前所选服务器没有未击杀的已记录 A 怪点位";
+            Message = "没有可巡逻的存活 A 怪记录";
             return false;
         }
 
@@ -233,7 +253,7 @@ public sealed class PatrolSession
         ResetMap();
         if (worlds.Count == 0)
         {
-            BuildRecordedPatrolRoutes(_world, context);
+            BuildRecordedPatrolRoutes(_world);
             State = PatrolState.PreparingMap;
         }
         else State = PatrolState.PreparingWorld;
@@ -244,6 +264,7 @@ public sealed class PatrolSession
 
     public void Stop(string reason = "已停止找怪")
     {
+        if (RouteMode == PatrolRouteMode.RecordedPatrol && reason == "已停止找怪") reason = "已停止巡逻";
         State = PatrolState.Stopped;
         _coverage?.Stop(); _coverage = null;
         if (_ownsNavigation) _host.StopNavigation();
@@ -281,7 +302,7 @@ public sealed class PatrolSession
 
         if (_options.RouteMode == PatrolRouteMode.RecordedPatrol && _routes.Count == 0)
         {
-            BuildRecordedPatrolRoutes(_world, c);
+            BuildRecordedPatrolRoutes(_world);
             if (_routes.Count == 0) { AdvanceWorldOrComplete(now, "当前服务器没有待巡逻的已记录 A 怪"); return; }
         }
 
@@ -308,7 +329,16 @@ public sealed class PatrolSession
             return;
         }
         if (State == PatrolState.Teleporting) _teleportBusySeen |= !c.Ready || c.World == 0;
-        if (!c.Ready || c.World == 0) return;
+        if (!c.Ready || c.World == 0)
+        {
+            // Loading/casting is not observation time. Require a fresh wait after recovery.
+            if (RouteMode == PatrolRouteMode.RecordedPatrol && State == PatrolState.Scanning)
+            {
+                State = PatrolState.PreparingMove;
+                _deadline = now + 120000;
+            }
+            return;
+        }
         if (State is not (PatrolState.PreparingMap or PatrolState.Teleporting) &&
             (c.Territory != route.TerritoryId || c.Map != route.MapId || c.Instance != _instance))
         { Stop("地图或分线改变，已停止当前巡点"); return; }
@@ -475,6 +505,14 @@ public sealed class PatrolSession
         var targets = _patrolTargetsByRoute[_route];
         if (State == PatrolState.PreparingMap)
         {
+            var current = _host.RecordedPatrolTargets(_world, _options.ExpansionFilter);
+            for (var i = 0; i < targets.Count; i++)
+                if (!current.Contains(targets[i])) _visited.Add(i);
+            if (_visited.Count == targets.Count)
+            {
+                NextMap(now, $"{route.Name} 的记录已变化，跳过该图");
+                return;
+            }
             ChoosePoint(route);
             if (c.Territory == route.TerritoryId && c.Map == route.MapId) EnterMap(c, now);
             else BeginTeleport(route, _host.PlanTeleport(route, route.Points[PointIndex], _options), false, now);
@@ -491,6 +529,13 @@ public sealed class PatrolSession
             case PatrolState.PreparingMove:
                 if (!AdvanceValidRecordedPoint(c, route, targets, now)) return;
                 var target = targets[PointIndex];
+                if (TryGetRecordedAnchor(route, route.Points[PointIndex], target, out var anchor) &&
+                    NearRecordedTarget(c.Position, anchor, RecordedPatrolArrivalHorizontal, RecordedPatrolArrivalVertical))
+                {
+                    _patrolAnchor = _target = anchor;
+                    BeginRecordedPatrolScan(route, target, now);
+                    return;
+                }
                 if (!_travelConsidered)
                 {
                     _travelConsidered = true;
@@ -499,13 +544,6 @@ public sealed class PatrolSession
                     { BeginTeleport(route, plan, true, now); return; }
                 }
                 if (!_host.PrepareMount(_options.Mount, _options.Takeoff, out var prepare)) { Message = prepare; return; }
-                if (TryGetRecordedAnchor(route, route.Points[PointIndex], target, out var anchor) &&
-                    NearRecordedTarget(c.Position, anchor, RecordedPatrolArrivalHorizontal, RecordedPatrolArrivalVertical))
-                {
-                    _patrolAnchor = _target = anchor;
-                    BeginRecordedPatrolScan(route, target, now);
-                    return;
-                }
                 if (!_host.Move(route, route.Points[PointIndex], out _target, out var moveError))
                 { Stop($"巡逻点位（{target.MobName}）无法寻路：{moveError}"); return; }
                 _patrolAnchor = target.WorldPosition is { } wp && Utilities.NavigationRules.IsFinite(wp) ? wp : _target;
@@ -525,33 +563,47 @@ public sealed class PatrolSession
                 }
                 break;
             case PatrolState.Scanning:
-                if (now < _scanUntil) break;
                 var checking = targets[PointIndex];
-                if (c.LoggedIn && c.Ready && !c.Dead && !c.InCombat && c.World == _world &&
-                    c.Territory == route.TerritoryId && c.Map == route.MapId &&
-                    (checking.Instance == 0 || checking.Instance == c.Instance) &&
-                    NearRecordedTarget(c.Position, _patrolAnchor, RecordedPatrolVerifyHorizontal, RecordedPatrolVerifyVertical))
-                {
-                    _host.MarkRecordedTargetDead(checking);
-                    _visited.Add(PointIndex);
-                    PatrolMarkedDead++;
-                    PatrolChecked++;
-                    AdvanceAfterRecordedPoint(route, now, $"{route.Name}：{checking.MobName} 已丢失，已标为已击杀");
-                }
-                else
+                if (!NearRecordedTarget(c.Position, _patrolAnchor, RecordedPatrolVerifyHorizontal, RecordedPatrolVerifyVertical))
                 {
                     State = PatrolState.PreparingMove;
                     _deadline = now + 120000;
                     Message = $"距离 {checking.MobName} 较远，重新接近核对";
+                    return;
                 }
+                if (now < _scanUntil) break;
+                _visited.Add(PointIndex);
+                AdvanceAfterRecordedPoint(route, now, RecordPatrolResult(checking, alive: false));
                 break;
         }
+    }
+
+    // A train can be edited or updated by Sonar while we travel. A move, deletion or
+    // prior kill is not evidence about the replacement row and must not count as a hit.
+    private string RecordPatrolResult(PatrolRecordedTarget target, bool alive, Vector3? livePosition = null)
+    {
+        var c = _host.Context;
+        if (!Active || !c.LoggedIn || !c.Ready || c.InCombat || c.Dead || c.World != target.WorldId ||
+            c.Territory != target.TerritoryId || c.Map != target.MapId || c.Instance != target.Instance ||
+            !_host.RecordedPatrolTargets(_world, _options.ExpansionFilter).Contains(target) ||
+            !(alive ? _host.ConfirmRecordedTargetAlive(target, livePosition) : _host.MarkRecordedTargetDead(target)))
+            return $"{target.MobName} 的记录或状态已变化，已跳过";
+
+        PatrolChecked++;
+        if (alive)
+        {
+            PatrolAlive++;
+            return $"{target.MapName}：已确认 {target.MobName} 存活";
+        }
+        PatrolMarkedDead++;
+        return $"{target.MapName}：{target.MobName} 已标记死亡";
     }
 
     private bool ScanRecordedPatrol(PatrolContext c, PatrolRoute route, List<PatrolRecordedTarget> targets, long now)
     {
         var live = _host.Scan(true, false);
         var corpses = _host.ScanCorpses(true);
+        if (!Active) return true;
         var currentResolved = false;
         string? resolvedMessage = null;
 
@@ -559,28 +611,13 @@ public sealed class PatrolSession
         {
             if (_visited.Contains(i)) continue;
             var target = targets[i];
-            if (target.Instance != 0 && target.Instance != c.Instance) continue;
+            if (target.Instance != c.Instance) continue;
 
             var aliveMatch = live.FirstOrDefault(d => d.IsA && d.Id == target.MobId);
-            if (aliveMatch.Id != 0)
-            {
-                _host.ConfirmRecordedTargetAlive(target, aliveMatch.Position);
-                _visited.Add(i);
-                PatrolAlive++;
-                PatrolChecked++;
-                if (i == PointIndex) { currentResolved = true; resolvedMessage = $"{route.Name}：已确认 {target.MobName} 存活"; }
-                continue;
-            }
-
-            var corpseMatch = corpses.FirstOrDefault(d => d.IsA && d.Id == target.MobId);
-            if (corpseMatch.Id != 0)
-            {
-                _host.MarkRecordedTargetDead(target);
-                _visited.Add(i);
-                PatrolMarkedDead++;
-                PatrolChecked++;
-                if (i == PointIndex) { currentResolved = true; resolvedMessage = $"{route.Name}：{target.MobName} 已击杀（发现尸体）"; }
-            }
+            if (aliveMatch.Id == 0 && !corpses.Any(d => d.IsA && d.Id == target.MobId)) continue;
+            var message = RecordPatrolResult(target, aliveMatch.Id != 0, aliveMatch.Position);
+            _visited.Add(i);
+            if (i == PointIndex) { currentResolved = true; resolvedMessage = message; }
         }
 
         if (!currentResolved) return false;
@@ -600,9 +637,10 @@ public sealed class PatrolSession
             }
             if (_visited.Contains(PointIndex)) ChoosePoint(route);
             var target = targets[PointIndex];
-            if (target.Instance != 0 && target.Instance != c.Instance)
+            if (target.Instance != c.Instance ||
+                !_travelConsidered && !_host.RecordedPatrolTargets(_world, _options.ExpansionFilter).Contains(target))
             {
-                // Never mark a monster on another instance as dead.
+                // An unnumbered record is not a wildcard for all numbered instances.
                 _visited.Add(PointIndex);
                 continue;
             }
@@ -647,12 +685,11 @@ public sealed class PatrolSession
         Vector2.Distance(PatrolTravelPlanner.Horizontal(player), PatrolTravelPlanner.Horizontal(target)) <= maxHorizontal &&
         MathF.Abs(player.Y - target.Y) <= maxVertical;
 
-    private void BuildRecordedPatrolRoutes(uint worldId, PatrolContext context)
+    private void BuildRecordedPatrolRoutes(uint worldId)
     {
-        var targets = _host.RecordedPatrolTargets(worldId, _options.ExpansionFilter);
-        var grouped = targets
+        // Keep train order within each map and visit each map once, in first-seen order.
+        var grouped = _recordedPlan[worldId]
             .GroupBy(t => (t.TerritoryId, t.MapId))
-            .OrderByDescending(g => context.World == worldId && g.Key.TerritoryId == context.Territory && g.Key.MapId == context.Map)
             .ToList();
         _routes = new List<PatrolRoute>(grouped.Count);
         _patrolTargetsByRoute = new List<List<PatrolRecordedTarget>>(grouped.Count);
@@ -719,7 +756,10 @@ public sealed class PatrolSession
     private bool IsWorldAlreadyComplete(uint worldId, PatrolContext c)
     {
         if (_options.RouteMode == PatrolRouteMode.RecordedPatrol)
-            return _host.RecordedPatrolTargets(worldId, _options.ExpansionFilter).Count == 0;
+        {
+            var current = _host.RecordedPatrolTargets(worldId, _options.ExpansionFilter);
+            return !_recordedPlan[worldId].Any(current.Contains);
+        }
         if (!_options.UseRecordedHunts || _allRoutes.Count == 0) return false;
         return _allRoutes.All(r => IsMapRecordedComplete(worldId, r,
             c.World == worldId && c.Territory == r.TerritoryId && c.Map == r.MapId ? c.Instance : null));
@@ -847,7 +887,8 @@ public sealed class PatrolSession
         }
         State = PatrolState.Completed;
         Message = _options.RouteMode == PatrolRouteMode.RecordedPatrol
-            ? $"巡逻完成：已核对 {PatrolChecked} 个点位，存活 {PatrolAlive}，丢失标死 {PatrolMarkedDead}"
+            ? $"巡逻完成：已核对 {PatrolChecked}/{PatrolTotal}，存活 {PatrolAlive}，标死 {PatrolMarkedDead}" +
+                (PatrolChecked < PatrolTotal ? $"，跳过 {PatrolTotal - PatrolChecked}" : "")
             : reason ?? "所选地图巡点完成，结果已按实际所在服务器保存";
         ReleaseCoverageRange();
     }
@@ -877,7 +918,7 @@ public sealed class PatrolSession
             if (c.World == target.WorldID)
             {
                 _world = c.World;
-                if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world, c);
+                if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world);
                 State = PatrolState.PreparingMap; _deadline = now + 120000;
                 return;
             }
@@ -901,7 +942,7 @@ public sealed class PatrolSession
         {
             _host.ReleaseWorldTravel();
             _ownsWorldTravel = false; _world = c.World;
-            if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world, c);
+            if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world);
             State = PatrolState.PreparingMap; _deadline = now + 120000;
             PreloadCurrentWorld(c);
             Message = _options.RouteMode == PatrolRouteMode.RecordedPatrol

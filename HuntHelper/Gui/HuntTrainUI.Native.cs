@@ -90,12 +90,12 @@ public partial class HuntTrainUI
         }
         var status = new[] { _relayStatus?.Invoke(), _macros?.Status, _navigation.LastMessage, _automation.CrystalTravelStatus, _trainActionMessage, _trainManager.ActionError }
             .LastOrDefault(message => !string.IsNullOrWhiteSpace(message)) ?? "";
-        return new(nativeVisible, _rankLabel, world, current.WorldName, NearbyPlayersText, _trainManager.RecordTrain,
+        return new(nativeVisible, _rankLabel, world, current.WorldName, NearbyPlayersText, _trainManager.CanRecord,
             _patrolActive(), _navigation.OwnsMovement, status,
             worldOrder.Select(id => worlds.First(w => w.WorldID == id)).Select(w => new NativeTrainTab(w.WorldID, $"{w.WorldName} ({w.Count})", w.WorldID == world)).ToArray(),
             versionOrder.Select(id => groups.First(g => VersionKey(g.Version) == id)).Select(g => new NativeTrainTab(VersionKey(g.Version), g.DisplayLabel, g.Version == version)).ToArray(), rows,
             _nativeClearRecords == null ? null : new NativeClearSnapshot(_nativeClearToken, _rankLabel, _nativeClearLabel,
-                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader);
+                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader, _trainManager.RecordingSuppressed);
     }
 
     internal void NativeDispatch(NativeTrainRequest request)
@@ -138,7 +138,9 @@ public partial class HuntTrainUI
         if (mob != null && !VisibleIndices.Contains(index)) return;
         switch (request.Action)
         {
-            case NativeTrainAction.Recording: _trainManager.RecordTrain = !_trainManager.RecordTrain; break;
+            case NativeTrainAction.Recording:
+                if (!_trainManager.RecordingSuppressed) _trainManager.RecordTrain = !_trainManager.RecordTrain;
+                break;
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);
                 _trainActionMessage = ""; break;

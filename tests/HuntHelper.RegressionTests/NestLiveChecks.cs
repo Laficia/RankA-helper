@@ -43,15 +43,32 @@ internal static partial class Program
         Equal(1, Read(Row(("progress", 0)), latest).Count);
         Equal(2, Read(latest, dead, otherWorld, otherInstance).Count);
 
+        var a = Row(("rank", "A"), ("lastUpdated", now - 120_000));
+        var aDead = Row(("rank", "A"), ("lastUpdated", now), ("isFinished", true), ("x", null), ("y", null));
+        Equal("A", Read(a).Single().Rank);
+        Equal(0, Read(Row(("rank", "A"), ("lastUpdated", now - 120_001))).Count);
+        Equal(0, Read(a, aDead).Count);
+        Equal(0, Read(aDead, Row(("rank", "A"), ("lastUpdated", now))).Count);
+        Equal("S", Read(a, aDead, latest).Single().Rank);
+        Equal("A", Read(a, dead).Single().Rank);
+        var conflict = Row(("rank", "A"), ("lastUpdated", now - 120_000), ("x", "2.4"));
+        Equal(0, Read(a, conflict).Count);
+        Equal(0, Read(conflict, a).Count);
+        Equal(1, Read(a, a).Count);
         (string Key, object? Value)[] invalid =
         [
-            ("rank", "A"), ("rank", "SS"), ("type", "fate"), ("progress", 0), ("progress", null), ("progress", 101),
+            ("rank", "B"), ("rank", "SS"), ("type", "fate"), ("progress", 0), ("progress", null), ("progress", 101),
             ("progress", "NaN"), ("isFinished", null), ("isFinished", true), ("endedReason", "killed"), ("endedAt", now),
+            ("isFinished", "false"), ("endedReason", 1), ("endedAt", "unknown"),
             ("rawId", "hunt-8905"), ("worldId", 0), ("worldId", -1), ("worldName", " "), ("territoryId", "0"),
             ("instance", "10"), ("instance", -1), ("instance", null), ("x", "31,1"), ("x", "Infinity"), ("x", null),
             ("y", 0), ("y", 101), ("lastUpdated", now / 1000), ("lastUpdated", now - 121000), ("lastUpdated", now + 6000)
         ];
-        foreach (var field in invalid) Equal(0, Read(Row(field)).Count);
+        foreach (var field in invalid)
+        {
+            Equal(0, Read(Row(field)).Count);
+            Equal(0, Read(Row(("rank", "A"), field)).Count);
+        }
         Equal(1, Read("bad", Row(("x", false)), Row(("worldId", "1044"), ("worldName", "拉诺西亚"))).Count);
         foreach (var header in new[]
         {

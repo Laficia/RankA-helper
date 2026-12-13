@@ -63,6 +63,7 @@ public sealed record PatrolCoverageCrystal(PatrolCrystal Crystal, Vector2 Positi
 public interface IPatrolHost
 {
     void SetPatrolRecording(bool enabled) { }
+    void SuppressRecordingForVerification(bool active) { }
     bool PatrolRecording => false;
     void PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes) { }
     bool BeginCoverage(out string error) { error = string.Empty; return true; }

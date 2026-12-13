@@ -35,7 +35,7 @@ internal static partial class Program
             .. MacroAliasChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
-            ("Nest snapshot only accepts current, live, unambiguous S reports", Sync(NestLiveChecks)),
+            ("Nest snapshot accepts only fresh live A and S reports and separates kill evidence by rank", Sync(NestLiveChecks)),
             ("S public ET binds to the current station through chat, reporting and manual advancement", Sync(PublicEtIntegration)),
             .. EorzeaChatTimeChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. ChatCoordinateChecks.Tests.Select(t => (t.Name, Sync(t.Run))),

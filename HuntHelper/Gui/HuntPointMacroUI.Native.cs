@@ -22,7 +22,7 @@ public sealed partial class HuntPointMacroUI
         }
         var sRecord = _selectedSMob?.Invoke();
         var source = entry?.SendRank(_sourceRank) ?? _sourceRank;
-        rows.Add(new("source", "发送来源", NativeFormKind.Choice, source, Enabled: entry?.STrainTemplateId is null, Choices: new[] { new NativeFormChoice("A", "A 怪狩猎车"), new NativeFormChoice("S", "S 怪记录") }));
+        rows.Add(new("source", "发送来源", NativeFormKind.Choice, source, Enabled: entry?.STrainTemplateId is null, Choices: new[] { new NativeFormChoice("A", "A车"), new NativeFormChoice("S", "S车") }));
         var busy = _busy();
         var currentWorld = _currentWorld?.Invoke() ?? 0;
         rows.Add(new("collection", "宏集合", NativeFormKind.Collection,
@@ -51,7 +51,7 @@ public sealed partial class HuntPointMacroUI
         var shownTemplate = CurrentTemplate(_library.STrainTemplates);
         var templateTip = shownTemplate == null ? "还没有暂存的宏" :
             shownTemplate.TryRenderNativeText(sRecord, currentWorld, out var tip, FormatHuntName) ? tip : shownTemplate.Text;
-        var toolbar = new List<NativeFormChoice> { new("legacy", "原版窗口"), new("et", "ET 换算", _etWindow.IsOpen), new("templates", "宏暂存", _templateWindow.IsOpen, Tooltip: templateTip) };
+        var toolbar = new List<NativeFormChoice> { new("legacy", "原版窗口"), new("et", "ET 换算", _etWindow.IsOpen), new("templates", TemplateLabel, _templateWindow.IsOpen, Tooltip: templateTip) };
         toolbar.Add(new("shouts", "喊话模板", _shoutWindow.IsOpen));
         if (busy) toolbar.Insert(0, new("cancel", "取消发送"));
         return new(true, toolbar, rows, string.Join(" · ", new[] { _status, _sendStatus() }.Where(s => s.Length > 0)));
