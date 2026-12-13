@@ -5,7 +5,7 @@
     <Authors>https://github.com/img02</Authors>
     <Company></Company>
     <Version>1.0.0.72</Version>
-    <Description>跨服自动找A怪，S车一键报点</Description>
+    <Description>HuntHelper 跨服找A，S车报点</Description>
     <Copyright></Copyright>
     <PackageProjectUrl>https://github.com/Laficia/HuntHelperCN</PackageProjectUrl>
   </PropertyGroup>
