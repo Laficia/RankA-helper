@@ -135,7 +135,7 @@ finally {
 $tag = "v$version"
 $repositoryUrl = "https://github.com/$Repository"
 $downloadUrl = "$repositoryUrl/releases/download/$tag/latest.zip"
-$subscriptionUrl = "https://raw.githubusercontent.com/$Repository/main/pluginmaster.json"
+$subscriptionUrl = 'https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json'
 $releaseManifest = [ordered]@{}
 foreach ($property in $manifest.PSObject.Properties) {
     $releaseManifest[$property.Name] = $property.Value
@@ -153,34 +153,27 @@ $releaseManifest['IsTestingExclusive'] = $false
 $stagingDirectory = Join-Path $repositoryRoot "obj/release-staging/$tag"
 $null = New-Item -ItemType Directory -Path $stagingDirectory -Force
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
-$indexPath = Join-Path $repositoryRoot 'pluginmaster.json'
-$otherPlugins = @()
-if (Test-Path -LiteralPath $indexPath) {
-    # The legacy migration notice has an independent package and update identity.
-    $otherPlugins = @(([IO.File]::ReadAllText($indexPath) | ConvertFrom-Json) | Where-Object { $_.InternalName -ne $InternalName })
-}
-$indexJson = (ConvertTo-Json -InputObject @(@($releaseManifest) + $otherPlugins) -Depth 30) + "`n"
+$stagedManifest = Join-Path $stagingDirectory 'manifest.json'
+$manifestJson = (ConvertTo-Json -InputObject $releaseManifest -Depth 30) + "`n"
 $stagedArchivePath = Join-Path $stagingDirectory 'latest.zip'
 Copy-Item -LiteralPath $archivePath -Destination $stagedArchivePath -Force
 Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $stagingDirectory "$InternalName.json") -Force
-[IO.File]::WriteAllText((Join-Path $stagingDirectory 'pluginmaster.json'), $indexJson, $utf8NoBom)
+[IO.File]::WriteAllText($stagedManifest, $manifestJson, $utf8NoBom)
 $archiveHash = (Get-FileHash -LiteralPath $stagedArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $stagingDirectory 'SHA256SUMS.txt'), "$archiveHash  latest.zip`n", $utf8NoBom)
 $releaseNotes = @"
 适用于国服卫月。安装与使用请参阅[使用指南]($repositoryUrl/blob/HEAD/USER_GUIDE.zh-CN.md)。
 
-卫月第三方库 https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
+卫月第三方库 $subscriptionUrl
 "@
 [IO.File]::WriteAllText((Join-Path $stagingDirectory 'release-notes.zh-CN.md'), $releaseNotes + "`n", $utf8NoBom)
-# Write the root index only after all package validation and staging succeed.
-[IO.File]::WriteAllText($indexPath, $indexJson, $utf8NoBom)
 
 [pscustomobject]@{
     Repository = $repositoryUrl
     Version = $version.ToString()
     InternalName = $InternalName
     Tag = $tag
-    Index = $indexPath
+    Manifest = $stagedManifest
     Staging = $stagingDirectory
     Subscription = $subscriptionUrl
     Download = $downloadUrl

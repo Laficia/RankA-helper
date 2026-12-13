@@ -32,13 +32,13 @@
 
 打开指令与原版一致：`/luckystar`。原版与本插件共享此指令，请停用原版 LuckyStar 后使用本插件；旧指令 `/luckystarmogai` 保留为兼容入口。
 
-沿用原来的卫月第三方订阅地址：
+请在卫月第三方插件库中添加以下主库地址。
 
 ```
 https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
-此前使用 `RankA-helper` 或 `HuntHelperCN` 地址添加的订阅继续保持同步有效。
+旧订阅只保留迁移说明。已安装的插件可继续使用，后续更新请添加上面的主库并停用旧订阅。若卫月仍绑定旧来源，请先备份数据，卸载时保留配置，再从主库安装。
 
 在卫月插件安装器中刷新仓库并搜索 **LuckyStarMOGAI**。程序集与配置独立于 LuckyStar、HHT。请先停止原 LuckyStar 和 HHT 找怪，避免同时控制导航。
 
@@ -162,5 +162,3 @@ dotnet run --project tools/VerifyNav/VerifyNav.csproj -c Release -- "国服vnavm
 原作者：NiGuangOwO。基准源码提交：`51c2a355a44200eb59c374c8211001c80f4b9d30`，上游版本 1.2.0.0。本次定制：Laficia，2026-11-13 至 2026-12-13。
 
 本项目按 **AGPL-3.0-or-later** 发布，完整文本见 `LICENSE.md`。包含的 ECommons 3.2.0.15 采用 MIT 许可，见 `THIRD-PARTY-LICENSES/ECommons-MIT.txt`；B 级狩猎点位数据基于 img02/HuntHelper（MIT 许可），见 `THIRD-PARTY-LICENSES/HuntHelper-MIT.txt`。本库根目录中 RankA helper 的 MIT 许可不替代本项目的 AGPL 许可。
-
-

@@ -10,7 +10,7 @@
 https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
-已安装 **RankA helper** 的玩家可直接检查更新，原订阅、宏和车序继续使用。`RankA-helper` 和 `HuntHelperCN` 的订阅地址仍然有效。
+旧订阅仅保留迁移提示。已安装的插件、宏和车序可继续使用。后续更新请添加上面的主库并停用旧订阅，操作步骤见[安装与迁移](USER_GUIDE.zh-CN.md#install)。
 
 仍在使用 1.0.0.44 或更早版本的玩家，请按[使用指南](USER_GUIDE.zh-CN.md)迁移旧插件。
 

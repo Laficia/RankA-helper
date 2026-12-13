@@ -10,7 +10,7 @@ dotnet build (Join-Path $root 'src/LuckyStar.csproj') -c Release "-p:OutputPath=
 if($LASTEXITCODE){throw 'Build failed'}
 $zip=Join-Path $buildOutput 'LuckyStarMOGAI/latest.zip'
 Copy-Item -LiteralPath $zip -Destination (Join-Path $stage 'latest.zip') -Force
-$indexUrl='https://raw.githubusercontent.com/Laficia/RankA-helper/main/pluginmaster.json'
+$indexUrl='https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json'
 $raw=(Invoke-WebRequest $indexUrl).Content
 $index=@($raw | ConvertFrom-Json)
 $stamp=[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd-HHmmss')
@@ -21,10 +21,11 @@ $previous=$index | Where-Object InternalName -EQ 'LuckyStarMOGAI' | Select-Objec
 $rollbackName=if($previous){"rollback-luckystarmogai-$($previous.AssemblyVersion).json"}else{"rollback-before-luckystarmogai-$Version.json"}
 [IO.File]::WriteAllText((Join-Path $stage $rollbackName),$raw,[Text.UTF8Encoding]::new($false))
 $entry=Get-Content (Join-Path $buildOutput 'LuckyStarMOGAI/LuckyStarMOGAI.json') -Raw | ConvertFrom-Json
-if($entry.AssemblyVersion -ne $Version){throw 'Manifest version mismatch'}
+if($entry.InternalName -cne 'LuckyStarMOGAI' -or $entry.DalamudApiLevel -ne 15 -or $entry.AssemblyVersion -ne $Version){throw 'Manifest identity, API or version mismatch'}
 $link="https://github.com/Laficia/RankA-helper/releases/download/luckystarmogai-v$Version/latest.zip"
 $entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：修复北萨纳兰等原六项农怪在目标上方悬停的问题。接近巡航点后会检查高度差，下降时继续监测卡路。确认落地和下骑后再选怪，下骑超时会停止并提示。原点位和巡航顺序不变。"} -Force
-@($index | Where-Object InternalName -NE 'LuckyStarMOGAI') + @($entry) | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $stage 'pluginmaster.json') -Encoding utf8
+$stagedManifest=Join-Path $stage 'manifest.json'
+[IO.File]::WriteAllText($stagedManifest,(ConvertTo-Json -InputObject $entry -Depth 12) + "`n",[Text.UTF8Encoding]::new($false))
 Copy-Item (Join-Path $root 'README.md') (Join-Path $stage 'LuckyStarMOGAI-README.md') -Force
 Copy-Item (Join-Path $root 'LICENSE.md') (Join-Path $stage 'LICENSE-AGPL-3.0.md') -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
