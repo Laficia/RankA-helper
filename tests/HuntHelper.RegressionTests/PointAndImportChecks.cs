@@ -40,7 +40,7 @@ internal static class PointAndImportChecks
     private static void ServerMacro()
     {
         var settings = new HuntPointMacroSettings();
-        Check(Expand(settings.S, Mob(world: 102)) == "/sh 下一站【水晶塔】女王蜂[MAP]");
+        Check(Expand(settings.S, Mob(world: 102)) == "/sh 无下一站【水晶塔】女王蜂[MAP]，请等待触发倒计时/定，不要抢开！");
         Check(Expand(settings.S).Contains("【本地】"));
         Check(Expand(settings.S, Mob(world: 102), world: 102).Contains("【本地】"));
         Check(Expand(settings.S, Mob(), world: 102).Contains("【银泪湖】"));

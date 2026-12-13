@@ -24,6 +24,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             AtkStage.Instance()->AtkInputManager->SetFocus(FocusNode, addon, 0);
         }
     }
+    private static readonly NativeFormChoice AddPage = new("+", "+");
+
     private sealed class Field
     {
         internal required ResNode Root;
@@ -34,6 +36,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
         internal StringDropDownNode? Choice;
         internal FormInput? Input;
         internal string? InputKey;
+        internal string? PressedTrigger;
         internal string LastInput = "";
         internal NativeScrollViewport? List;
         internal NativeTrainText? DropZone;
@@ -61,8 +64,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     private long suppressClickUntil, menuOpenedAt, lastScroll;
     private float scrollRemainder;
 
-    internal NativeFormWindow(Action<NativeFormRequest> dispatch, Action<Vector2> saveSize, Func<bool> canInteract)
-        : base(() => dispatch(new("close")), canInteract)
+    internal NativeFormWindow(Action<NativeFormRequest> dispatch, Action<Vector2> saveSize, Func<uint> interactiveWorld)
+        : base(() => dispatch(new("close")), interactiveWorld)
     { this.dispatch = dispatch; this.saveSize = saveSize; }
     internal void Apply(NativeFormSnapshot value)
     { snapshot = value; if (setup && pointer == null) Layout(); }
@@ -140,6 +143,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     {
         var field = new Field { Root = new ResNode(), Label = null!, Row = row };
         field.Root.AttachNode(scroll!.ContentNode); field.Label = Text(field.Root);
+        if (row.WrapLabel)
+            field.Label.TextFlags = (field.Label.TextFlags & ~TextFlags.Ellipsis) | TextFlags.MultiLine | TextFlags.WordWrap;
         switch (row.Kind)
         {
             case NativeFormKind.Check:
@@ -185,16 +190,22 @@ internal sealed class NativeFormWindow : NativePersistentAddon
         var row = field.Row; var choices = row.Choices ?? Array.Empty<NativeFormChoice>();
         field.Binding = true; field.Used = true;
         field.Label.String = row.Label; field.Label.TextTooltip = row.Tooltip.Length > 0 ? row.Tooltip : row.Label;
+        Place(field.Label, 2, 0, width, 24);
         field.Label.IsVisible = row.Label.Length > 0 && row.Kind != NativeFormKind.Check;
-        Place(field.Label, 2, 0, width, 24); field.Label.IsVisible = row.Label.Length > 0 && row.Kind != NativeFormKind.Check;
         float height = 28;
         switch (row.Kind)
         {
             case NativeFormKind.Label: case NativeFormKind.Heading:
                 var lines = row.Label.Split('\n').Length;
                 height = Math.Clamp(lines * 18 + 6, 28, 70);
+                if (row.WrapLabel)
+                {
+                    // Reflow at the assigned width before measuring the number of rendered lines.
+                    field.Label.String = row.Label;
+                    height = MathF.Max(height, field.Label.GetTextDrawSize(considerScale: false).Y + 6);
+                }
+                else field.Label.AddTextFlags(TextFlags.MultiLine);
                 Place(field.Label, 2, 0, width, height);
-                field.Label.AddTextFlags(TextFlags.MultiLine);
                 if (row.Kind == NativeFormKind.Heading) field.Label.TextColor = Accent;
                 break;
             case NativeFormKind.Check:
@@ -207,9 +218,15 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 break;
             case NativeFormKind.Choice:
                 Place(field.Label, 2, 0, 104); Place(field.Choice!, 110, 0, width - 110);
-                var options = choices.Select(c => c.Label).ToList();
-                if (!field.Choice!.Options.SequenceEqual(options)) field.Choice.Options = options;
-                var selected = choices.ToList().FindIndex(c => c.Id == row.Value);
+                var options = field.Choice!.Options;
+                var labelsChanged = options.Count != choices.Count;
+                var selected = -1;
+                for (int i = 0; i < choices.Count; i++)
+                {
+                    if (!labelsChanged && options[i] != choices[i].Label) labelsChanged = true;
+                    if (selected < 0 && choices[i].Id == row.Value) selected = i;
+                }
+                if (labelsChanged) field.Choice.Options = choices.Select(c => c.Label).ToList();
                 if (selected >= 0 && field.Choice.SelectedIndex != selected) field.Choice.SelectedIndex = selected;
                 field.Choice.IsEnabled = row.Enabled; break;
             case NativeFormKind.Input: case NativeFormKind.Multiline:
@@ -247,18 +264,46 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 field.List!.ContentNode.Size = new(width - 12, MathF.Max(listHeight, ((choices.Count + columns - 1) / columns) * 30 + 8));
                 field.List.RecalculateSizes(); height = listHeight + 30; break;
             case NativeFormKind.Buttons: case NativeFormKind.Collection: case NativeFormKind.Pages:
-                var list = choices.ToList(); if (row.Kind == NativeFormKind.Pages) list.Add(new("+", "+"));
-                while (field.Buttons.Count < list.Count) field.Buttons.Add(Button(field.Root));
+                var buttonCount = choices.Count + (row.Kind == NativeFormKind.Pages ? 1 : 0);
+                while (field.Buttons.Count < buttonCount)
+                {
+                    var index = field.Buttons.Count;
+                    var action = Button(field.Root);
+                    field.Buttons.Add(action);
+                    if (row.Key == "trigger-actions")
+                    {
+                        // The selected S record can change while the mouse is down, before the next snapshot.
+                        unsafe
+                        {
+                            action.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) =>
+                            {
+                                var bound = field.Row.Choices;
+                                field.PressedTrigger = data != null && data->MouseData.ButtonId == 0 &&
+                                    bound != null && index < bound.Count && bound[index].Enabled ? bound[index].Id : null;
+                            });
+                        }
+                    }
+                }
                 float x = 0, y = row.Label.Length > 0 ? 24 : 0;
                 for (int i = 0; i < field.Buttons.Count; i++)
                 {
-                    var button = field.Buttons[i]; button.IsVisible = i < list.Count; if (i >= list.Count) continue;
-                    var choice = list[i]; var macro = row.Kind is NativeFormKind.Collection or NativeFormKind.Pages;
+                    var button = field.Buttons[i]; button.IsVisible = i < buttonCount; if (i >= buttonCount) continue;
+                    var choice = i < choices.Count ? choices[i] : AddPage;
+                    var macro = row.Kind is NativeFormKind.Collection or NativeFormKind.Pages;
                     var w = row.Kind == NativeFormKind.Collection ? Math.Min(176, (width - 8) / Math.Max(1, (int)(width / 176))) : Math.Min(ButtonWidth(choice.Label), width);
                     if (x > 0 && x + w > width) { x = 0; y += 32; }
                     Place(button, x, y, w); button.String = choice.Label; button.IsChecked = choice.Selected;
                     button.IsEnabled = row.Enabled && choice.Enabled; button.TextTooltip = choice.Tooltip;
-                    button.OnClick = () => Send(row.Kind == NativeFormKind.Collection ? "send" : row.Kind == NativeFormKind.Pages ? choice.Id == "+" ? "add" : "pages" : choice.Id, choice.Id);
+                    if (row.Key == "trigger-actions")
+                    {
+                        button.OnClick = () =>
+                        {
+                            var pressed = field.PressedTrigger;
+                            field.PressedTrigger = null;
+                            if (choice.Id == pressed && choice.Enabled) Send(choice.Id);
+                        };
+                    }
+                    else button.OnClick = () => Send(row.Kind == NativeFormKind.Collection ? "send" : row.Kind == NativeFormKind.Pages ? choice.Id == "+" ? "add" : "pages" : choice.Id, choice.Id);
                     if (macro && choice.Id != "+")
                     {
                         dragTargets.Add((button, choice.Id, row.Kind == NativeFormKind.Collection));
@@ -274,7 +319,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                     }
                     x += w + 4;
                 }
-                height = y + (list.Count > 0 ? 32 : 0);
+                height = y + (buttonCount > 0 ? 32 : 0);
                 if (field.DropZone != null)
                 {
                     Place(field.DropZone, MathF.Max(0, width - 160), 0, MathF.Min(160, width), 22);
@@ -300,6 +345,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             var button = toolbar[i]; button.IsVisible = i < snapshot.Toolbar.Count; if (i >= snapshot.Toolbar.Count) continue;
             var entry = snapshot.Toolbar[i]; var w = ButtonWidth(entry.Label);
             if (x > 0 && x + w > width) { x = 0; toolbarY += 32; }
+            button.TextTooltip = entry.Tooltip;
             Place(button, x, toolbarY, w); button.String = entry.Label; button.IsChecked = entry.Selected; button.IsEnabled = entry.Enabled; button.OnClick = () => Send(entry.Id); x += w + 4;
         }
         var bounds = NativeFormLayout.Arrange(Size, ContentStartPosition, snapshot.Toolbar.Count == 0 ? 0 : (int)toolbarY / 32 + 1);

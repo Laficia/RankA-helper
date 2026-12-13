@@ -28,7 +28,7 @@ internal static class DRPreviewChecks
         TerritoryId = 10, MapId = 20, Expansion = 1, Name = "预览测试地图",
         Points = x.Select(value => new PatrolPoint { Position = new(value, 0, 0), ForA = true, ForB = false }).ToList(),
     };
-    private static PatrolOptions Options() => new() { RouteMode = PatrolRouteMode.DRCoverage };
+    private static PatrolOptions Options() => new() { RouteMode = PatrolRouteMode.DRCoverage, RecheckMissingOnce = false };
     private static (Host Host, PatrolSession Session) Start(PatrolRoute? route = null, Host? host = null, PatrolOptions? options = null)
     {
         host ??= new(); var session = new PatrolSession(host);

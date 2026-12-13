@@ -2,12 +2,32 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using HuntHelper.Utilities;
 
 namespace HuntHelper.Gui;
 
-internal static class TrainTabStrip
+internal sealed class TrainTabStrip<T>(Func<T, uint> keyOf, Func<T, string> labelOf)
 {
-    public static bool Begin(string id, IEnumerable<string> labels, float scale, out float buttonHeight)
+    private readonly Dictionary<uint, T> byId = new();
+    private readonly List<uint> keys = new();
+    internal readonly List<(uint Id, T Item, string Label, float Width)> Tabs = new();
+
+    public bool Synchronize(IReadOnlyList<T> items, List<uint> order)
+    {
+        byId.Clear();
+        keys.Clear();
+        Tabs.Clear();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var key = keyOf(item);
+            byId.Add(key, item);
+            keys.Add(key);
+        }
+        return WorldTabOrder.SynchronizeUnique(order, keys);
+    }
+
+    public bool Begin(string id, List<uint> order, float scale, out float buttonHeight)
     {
         var scrollbar = 8 * scale;
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(9, 4) * scale);
@@ -17,7 +37,16 @@ internal static class TrainTabStrip
 
         var gap = ImGui.GetStyle().ItemSpacing.X;
         var totalWidth = -gap;
-        foreach (var label in labels) totalWidth += ButtonWidth(label) + gap;
+        // Snapshot the draw order before a context menu can move a tab. Measure once at the current scale.
+        var padding = 2 * ImGui.GetStyle().FramePadding.X;
+        foreach (var key in order)
+        {
+            var item = byId[key];
+            var label = labelOf(item);
+            var width = MathF.Ceiling(ImGui.CalcTextSize(label, hideTextAfterDoubleHash: true).X + padding);
+            totalWidth += width + gap;
+            Tabs.Add((key, item, label, width));
+        }
         var overflow = totalWidth > MathF.Floor(ImGui.GetContentRegionAvail().X);
         buttonHeight = MathF.Ceiling(Math.Max(27 * scale, ImGui.GetFrameHeight()));
         var height = buttonHeight + (overflow ? scrollbar + 3 * scale : 0);
@@ -27,10 +56,7 @@ internal static class TrainTabStrip
         return visible;
     }
 
-    public static float ButtonWidth(string label) =>
-        MathF.Ceiling(ImGui.CalcTextSize(label, hideTextAfterDoubleHash: true).X + 2 * ImGui.GetStyle().FramePadding.X);
-
-    public static void End()
+    public void End()
     {
         ImGui.EndChild();
         ImGui.PopStyleColor();

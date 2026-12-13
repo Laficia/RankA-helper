@@ -8,9 +8,9 @@ using System.Numerics;
 
 namespace HuntHelper.Managers.Hunts.Models;
 
-public enum HuntRecordSource { Unknown, Scan, Sonar, Import }
+public enum HuntRecordSource { Unknown, Scan, Sonar, Import, Nest }
 
-public class HuntTrainMob
+public partial class HuntTrainMob
 {
     public string Name { get; set; }
     public uint MobID { get; init; }
@@ -35,6 +35,32 @@ public class HuntTrainMob
     public DateTime? SonarReceivedUtc { get; set; }
     public DateTime? ImportedAtUtc { get; set; }
     public DateTime? SonarKilledUtc { get; set; }
+
+    // Keep an explicit conductor override separate from automatic life/death observations.
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    internal bool DismissedSonarKill { get; set; }
+
+    [JsonIgnore]
+    internal bool HasConfirmedKill => !DismissedSonarKill && SonarKilledUtc is { } killed &&
+        (LastObservedUtc ?? LastSeenUTC) <= killed;
+
+
+    // These annotations live in the local train and its snapshots, never in a public share code.
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public int? STrainOrder { get; set; }
+
+    internal HuntTrainMob ForSharing()
+    {
+        if (!DismissedSonarKill && Source != HuntRecordSource.Nest && !STrainOrder.HasValue && !ShouldSerializeTriggerName() && !ShouldSerializeTriggerWorldID() &&
+            !ShouldSerializeTriggerWorldName() && AdditionalTriggers == null) return this;
+        var copy = (HuntTrainMob)MemberwiseClone();
+        copy.ClearTrigger();
+        copy.STrainOrder = null;
+        copy.DismissedSonarKill = false;
+        // Old HHT versions cannot deserialize the new local source enum value.
+        if (copy.Source == HuntRecordSource.Nest) copy.Source = HuntRecordSource.Unknown;
+        return copy;
+    }
 
     // An explicitly exported world 0 must remain unknown; only old sharing codes
     // without a WorldID field should inherit their import destination.

@@ -115,6 +115,30 @@ public sealed class DRCoveragePatrol
         ResetPlanning();
     }
 
+    internal void PauseForCombat()
+    {
+        if (_ownsPath) _host.StopNavigation();
+        _ownsPath = false;
+        _pathPending = false;
+        ResetPlanning();
+        if (_ferry != FerryStage.None && _ferry != FerryStage.Arrival)
+            _ferry = FerryStage.None;
+        State = PatrolState.PausedCombat;
+        Message = "战斗中，已暂停找怪，脱战后自动继续";
+    }
+
+    internal void ResumeFromCombat(PatrolContext context, long now)
+    {
+        if (Finished || Failed) return;
+        ResetPlanning();
+        _started = now;
+        _lastProgress = now;
+        _stable = context.Position;
+        _previous = context.Position;
+        State = PatrolState.PreparingMove;
+        Message = $"已脱战，继续 DR 覆盖扫描（已覆盖 {CoveredCount}/{_points.Length}）";
+    }
+
     public void Tick(PatrolContext context, long now)
     {
         if (Finished || Failed) return;

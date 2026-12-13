@@ -1,11 +1,11 @@
-﻿using Dalamud.Plugin.Services;
+using Dalamud.Plugin.Services;
 using System;
 
 namespace HuntHelper
 {
     internal class PluginLog
     {
-        public static IPluginLog Logger { get; set; } = null;
+        public static IPluginLog Logger { get; set; } = null!;
 
         public static void Log(string message, params object[] args) { Logger.Info(message, args); }
         public static void Log(Exception? exception, string messageTemplate, params object[] values) { Logger.Info(messageTemplate, values); }

@@ -14,6 +14,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Speech.Synthesis;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,6 +34,9 @@ public class HuntManager : IDisposable
     private readonly Dictionary<HuntRank, List<Mob>> _sbDict;
     private readonly Dictionary<HuntRank, List<Mob>> _ewDict;
     private readonly Dictionary<HuntRank, List<Mob>> _dtDict;
+    private readonly Dictionary<uint, HuntRank> _rankByModelId = new();
+    private readonly Dictionary<uint, string> _englishNameByModelId = new();
+    private readonly HashSet<uint> _dawntrailModelIds = new();
     private readonly Dictionary<uint, int> _aRankVersions = new();
     private readonly List<HuntRosterEntry> _aRankRoster = new();
     private readonly List<HuntRosterEntry> _sRankRoster = new();
@@ -86,8 +90,8 @@ public class HuntManager : IDisposable
 
 
     public bool DontUseSynthesizer = false;
-    public SpeechSynthesizer TTS { get; init; } //aint really used anymore except for setting default voice on load
-    public string TTSName { get; set; }
+    public SpeechSynthesizer TTS { get; init; } = null!; //aint really used anymore except for setting default voice on load
+    public string TTSName { get; set; } = string.Empty;
     public int TTSVolume { get; set; }
 
     #region chat/flytext colours - make customizable later? prob not.
@@ -105,7 +109,16 @@ public class HuntManager : IDisposable
     public List<(HuntRank Rank, IBattleNpc Mob)> CurrentMobs => _currentMobs;
     public bool IsRecordingTrain => _trainManager.RecordTrain;
 
-    public event Action<HuntTrainMob> MarkSeen;
+    private static readonly Regex ChatPlaceholderRegex = new(
+        "(?i)(<flag>|<rank>|<name>|<hpp>" +
+        "|<goldstar>|<silverstar>|<warning>|<nocircle>" +
+        "|<controllerbutton0>|<controllerbutton1>" +
+        "|<priorityworld>|<elementallevel>" +
+        "|<exclamationrectangle>|<notoriousmonster>" +
+        "|<alarm>|<fanfestival>)",
+        RegexOptions.Compiled);
+
+    public event Action<HuntTrainMob>? MarkSeen;
 
 
     public HuntManager(IDalamudPluginInterface pluginInterface, TrainManager trainManager, IChatGui chatGui, IFlyTextGui flyTextGui, int ttsVolume,
@@ -209,17 +222,17 @@ public class HuntManager : IDisposable
 
         foreach (var mob in nearbyMobs)
         {   //add in new mobs to current list. 
-            _currentMobs.Add((GetHuntRank(mob.NameId), mob));
+            var rank = GetHuntRank(mob.NameId);
+            _currentMobs.Add((rank, mob));
 
-            PriorityCheck(mob);
+            PriorityCheck(mob, rank);
 
             //if exists in old mob set, skip tts + chat
-            if (_previousMobs.Any(hunt => hunt.Mob.NameId == mob.NameId)) continue;
+            if (ContainsMob(_previousMobs, mob.NameId)) continue;
 
             MarkSeen?.Invoke(mob.ToHuntTrainMob(territoryId, mapid, instance, MapHelpers.GetMapName(territoryId), zoneMapCoordSize));
 
             //Do tts and chat stuff
-            var rank = GetHuntRank(mob.NameId);
             switch (rank)
             {
                 case HuntRank.A:
@@ -281,15 +294,8 @@ public class HuntManager : IDisposable
         var rank = GetHuntRank(mob.NameId);
         var hpp = GetHPP(mob);
 
-        //pattern for matching, (?i) = case insensitive
-        string pattern = "(?i)(<flag>|<rank>|<name>|<hpp>" +
-                         "|<goldstar>|<silverstar>|<warning>|<nocircle>" +
-                         "|<controllerbutton0>|<controllerbutton1>" +
-                         "|<priorityworld>|<elementallevel>" +
-                         "|<exclamationrectangle>|<notoriousmonster>" +
-                         "|<alarm>|<fanfestival>)";
-        //splits the string based on above 
-        var splitMsg = Regex.Split(msg, pattern);
+        //splits the string based on compiled placeholder pattern
+        var splitMsg = ChatPlaceholderRegex.Split(msg);
 
         var sb = new SeStringBuilder();
         foreach (var s in splitMsg)
@@ -446,6 +452,17 @@ public class HuntManager : IDisposable
             (_ewDict, EWJsonFiles),
             (_dtDict, DTJsonFiles )
         });
+        _rankByModelId.Clear();
+        _englishNameByModelId.Clear();
+        _dawntrailModelIds.Clear();
+        foreach (var dictionary in new[] { _arrDict, _hwDict, _sbDict, _shbDict, _ewDict, _dtDict })
+            foreach (var (rank, monsters) in dictionary)
+                foreach (var monster in monsters)
+                {
+                    _rankByModelId.TryAdd(monster.ModelID, rank);
+                    _englishNameByModelId.TryAdd(monster.ModelID, monster.Name);
+                    if (ReferenceEquals(dictionary, _dtDict)) _dawntrailModelIds.Add(monster.ModelID);
+                }
         _aRankVersions.Clear();
         _aRankRoster.Clear();
         _sRankRoster.Clear(); _sRankVersions.Clear(); _relaySpecies.Clear();
@@ -489,16 +506,7 @@ public class HuntManager : IDisposable
         text += DictToString(_dtDict);
         return text;
     }
-    public bool IsHunt(uint modelID)
-    {
-        var exists = _dtDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        if (!exists) exists = _ewDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        if (!exists) exists = _shbDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        if (!exists) exists = _sbDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        if (!exists) exists = _hwDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        if (!exists) exists = _arrDict.Any(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-        return exists;
-    }
+    public bool IsHunt(uint modelID) => _rankByModelId.ContainsKey(modelID);
 
     public void Dispose()
     {
@@ -513,14 +521,22 @@ public class HuntManager : IDisposable
         return Math.Round(((1.0 * mob.CurrentHp) / mob.MaxHp) * 100, 2);
     }
 
-    private void PriorityCheck(IBattleNpc mob)
+    private void PriorityCheck(IBattleNpc mob) => PriorityCheck(mob, GetHuntRank(mob.NameId));
+
+    private void PriorityCheck(IBattleNpc mob, HuntRank rank)
     {
-        var rank = GetHuntRank(mob.NameId);
         if (rank >= _highestRank)
         {
             _highestRank = rank;
             _priorityMob = mob;
         }
+    }
+
+    private static bool ContainsMob(List<(HuntRank Rank, IBattleNpc Mob)> list, uint nameId)
+    {
+        for (var i = 0; i < list.Count; i++)
+            if (list[i].Mob.NameId == nameId) return true;
+        return false;
     }
 
     private void ResetPriorityMob()
@@ -529,49 +545,25 @@ public class HuntManager : IDisposable
         _priorityMob = null;
     }
 
-    public HuntRank GetHuntRank(uint modelID)
-    {
-        //just default to B if for some reason mob can't be found - shouldn't happen tho...
-        var rank = HuntRank.B;
-        var found = false;
-
-        var kvp = SearchDictionaryForModelID(_arrDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-        kvp = SearchDictionaryForModelID(_hwDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-        kvp = SearchDictionaryForModelID(_sbDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-        kvp = SearchDictionaryForModelID(_shbDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-        kvp = SearchDictionaryForModelID(_ewDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-        kvp = SearchDictionaryForModelID(_dtDict, modelID);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return kvp.Key;
-
-        return rank;
-    }
-
-    private KeyValuePair<HuntRank, List<Mob>> SearchDictionaryForModelID(Dictionary<HuntRank, List<Mob>> dict,
-        uint modelID)
-    {
-        return dict.FirstOrDefault(kvp => kvp.Value.Any(m => m.ModelID == modelID));
-    }
+    public HuntRank GetHuntRank(uint modelID) =>
+        _rankByModelId.TryGetValue(modelID, out var rank) ? rank : HuntRank.B;
 
     private string DictToString(Dictionary<HuntRank, List<Mob>> dic)
     {
-        var text = string.Empty;
+        var sb = new StringBuilder();
 
         foreach (var kvp in dic)
         {
             foreach (var mob in kvp.Value)
             {
-                text += string.Format($"{mob.Rank,-4} | {MapHelpers.GetMobName(mob.ModelID, mob.Name),-26} | {mob.ModelID,5} | {(mob.IsEnabled ? "是" : "否"),5}\n");
+                sb.Append($"{mob.Rank,-4} | {MapHelpers.GetMobName(mob.ModelID, mob.Name),-26} | {mob.ModelID,5} | {(mob.IsEnabled ? "是" : "否"),5}\n");
             }
 
-            text += "\n";
+            sb.Append('\n');
         }
 
-        return text += "\n--------------------------------------------------\n";
+        sb.Append("\n--------------------------------------------------\n");
+        return sb.ToString();
     }
 
     private void LoadFilesIntoDic((Dictionary<HuntRank, List<Mob>> dict, List<string> filePaths)[] toLoad)
@@ -705,34 +697,9 @@ public class HuntManager : IDisposable
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    public bool IsDawntrailHunt(uint mobId)
-    {
-        return _dtDict.Any(kvp => kvp.Value.Any(m => m.ModelID == mobId));
-    }
+    public bool IsDawntrailHunt(uint mobId) => _dawntrailModelIds.Contains(mobId);
 
-    public string GetMobNameInEnglish(uint mobId)
-    {
-        string searchList(List<Mob> list)
-        {
-            var m = list.FirstOrDefault(m => m.ModelID == mobId)!.Name;
-            //PluginLog.Error(m);
-            return m;
-        }
-
-        var kvp = SearchDictionaryForModelID(_arrDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-        kvp = SearchDictionaryForModelID(_hwDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-        kvp = SearchDictionaryForModelID(_sbDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-        kvp = SearchDictionaryForModelID(_shbDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-        kvp = SearchDictionaryForModelID(_ewDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-        kvp = SearchDictionaryForModelID(_dtDict, mobId);
-        if (!kvp.Equals(default(KeyValuePair<HuntRank, List<Mob>>))) return searchList(kvp.Value);
-
-        return "mob id not found";
-    }
+    public string GetMobNameInEnglish(uint mobId) =>
+        _englishNameByModelId.TryGetValue(mobId, out var name) ? name : "mob id not found";
 
 }

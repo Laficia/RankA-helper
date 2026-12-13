@@ -9,11 +9,18 @@ internal static class CompactTrainTable
     private const float PreferredActionWidth = 50;
     private const int ActionCount = 3;
     private const float DeathWidth = 34;
-    private const float ActionHeight = 28;
+    private const float ActionHeight = 24;
 
-    public static float RowHeight(float scale) => ActionHeight * scale + 2 * ImGui.GetStyle().CellPadding.Y;
+    private static float ButtonHeight(float scale) => Math.Max(ActionHeight * scale, ImGui.GetFrameHeight());
+    public static float RowHeight(float scale, bool stackedWorld = false) =>
+        Math.Max(ButtonHeight(scale), stackedWorld ? 2 * ImGui.GetTextLineHeight() + 2 * scale : 0) +
+        2 * ImGui.GetStyle().CellPadding.Y;
 
-    public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount)
+    public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount) =>
+        Begin(height, monsterWidth, locationWidth, scale, rowCount, 0, out _);
+
+    public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount,
+        float worldWidth, out bool stackedWorld)
     {
         var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY |
             ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoSavedSettings;
@@ -30,6 +37,32 @@ internal static class CompactTrainTable
         var preferredLocation = (locationWidth ?? 0) * scale;
         var minimumMonster = Math.Min(preferredMonster, MathF.Ceiling(ImGui.CalcTextSize("怪物").X));
         var minimumLocation = Math.Min(preferredLocation, MathF.Ceiling(ImGui.CalcTextSize("地点").X));
+        stackedWorld = false;
+        if (worldWidth > 0)
+        {
+            // In the merged S train a world belongs to a row, even on narrow windows.
+            worldWidth = MathF.Ceiling(Math.Max(worldWidth, ImGui.CalcTextSize("区服").X));
+            var worldColumn = worldWidth + 2 * style.CellPadding.X;
+            var readableMonster = Math.Min(preferredMonster, MathF.Ceiling(5 * ImGui.GetFontSize() + 12 * scale));
+            stackedWorld = fixedWidth + readableMonster + worldColumn + minimumLocation + ActionCount * minimumAction > availableWidth;
+            if (stackedWorld)
+            {
+                minimumMonster = Math.Max(minimumMonster, worldWidth);
+                preferredMonster = Math.Max(preferredMonster, minimumMonster);
+                contentHeight += rowCount * (RowHeight(scale, true) - RowHeight(scale));
+                availableWidth = ImGui.GetContentRegionAvail().X - (contentHeight > height ? style.ScrollbarSize : 0);
+            }
+            else
+            {
+                columns++;
+                minimumMonster = readableMonster;
+                fixedWidth += worldColumn;
+            }
+            // Use spare width for map names before stretching the three action buttons.
+            var mapRoom = availableWidth - fixedWidth - minimumMonster - ActionCount * minimumAction;
+            var readableMap = Math.Min(preferredLocation, 7 * ImGui.GetFontSize());
+            minimumLocation = Math.Max(minimumLocation, MathF.Floor(Math.Min(mapRoom, readableMap)));
+        }
         var minimumWidth = MathF.Ceiling(fixedWidth + minimumMonster + minimumLocation + ActionCount * minimumAction);
         var preferredWidth = fixedWidth + preferredMonster + preferredLocation +
             ActionCount * Math.Max(minimumAction, PreferredActionWidth * scale);
@@ -47,6 +80,7 @@ internal static class CompactTrainTable
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("怪物", ImGuiTableColumnFlags.WidthFixed, fittedMonster);
         ImGui.TableSetupColumn("##怪物列宽", ImGuiTableColumnFlags.WidthFixed, CompactTrainColumnResize.HandleWidth * scale);
+        if (worldWidth > 0 && !stackedWorld) ImGui.TableSetupColumn("区服", ImGuiTableColumnFlags.WidthFixed, worldWidth);
         if (locationWidth.HasValue)
         {
             ImGui.TableSetupColumn("地点", ImGuiTableColumnFlags.WidthFixed, fittedLocation);
@@ -57,10 +91,73 @@ internal static class CompactTrainTable
         return true;
     }
 
+    internal readonly record struct TriggerHit(Vector2? Position, bool Hovered, bool Clicked);
+
+    private static float GripWidth(float width, float line, float scale) => width >= 5 * line + 3 * scale ? 13 * scale : 0;
+
+    // Register the small button before the row so it owns the mouse press. Restore the cursor
+    // and draw the glyph after the selectable, keeping the name and stacked world in place.
+    public static TriggerHit TriggerButton(float scale, string name, string trigger)
+    {
+        if (trigger.Length == 0) return default;
+        var origin = ImGui.GetCursorScreenPos();
+        var width = ImGui.GetContentRegionAvail().X;
+        var line = ImGui.GetTextLineHeight();
+        var offset = GripWidth(width, line, scale) + ImGui.CalcTextSize(name).X + 3 * scale;
+        var position = origin + new Vector2(Math.Clamp(offset, 0, Math.Max(0, width - line)), 0);
+        ImGui.SetCursorScreenPos(position);
+        ImGui.PushID(trigger);
+        bool clicked = ImGui.InvisibleButton("##TriggerThanks", new Vector2(line));
+        bool hovered = ImGui.IsItemHovered();
+        if (hovered)
+        {
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            ImGui.SetTooltip($"触发人：{trigger}\n点击选择感谢方式");
+        }
+        ImGui.PopID();
+        ImGui.SetCursorScreenPos(origin);
+        return new(position, hovered, clicked);
+    }
+
+    public static void DrawSName(Vector2 origin, float width, float scale, string name, string? world,
+        TriggerHit trigger, uint text, uint muted, uint accent)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        var line = ImGui.GetTextLineHeight();
+        var iconWidth = trigger.Position.HasValue ? line + 3 * scale : 0;
+        if (world != null) draw.AddText(origin + new Vector2(0, line + 2 * scale), muted, world);
+        var grip = GripWidth(width, line, scale);
+        if (grip > 0)
+        {
+            for (int i = 0; i < 6; i++)
+                draw.AddCircleFilled(origin + new Vector2((3 + 4 * (i % 2)) * scale, line / 2 + (i / 2 - 1) * 4 * scale),
+                    1.3f * scale, muted);
+            origin.X += grip;
+            width -= grip;
+        }
+        var room = Math.Max(0, width - iconWidth);
+        draw.PushClipRect(origin, origin + new Vector2(room, line), true);
+        draw.AddText(origin, text, name);
+        draw.PopClipRect();
+        if (trigger.Position is { } icon)
+            TriggerIcon(icon, line, trigger.Hovered ? ImGui.GetColorU32(ImGuiCol.Text) : accent);
+    }
+
+    public static void TriggerIcon(Vector2 origin, float size, uint color)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        var stroke = Math.Max(1, size / 12);
+        Vector2 At(float x, float y) => origin + new Vector2(x, y) * size;
+        draw.AddCircle(At(.39f, .29f), .22f * size, color, 14, stroke);
+        draw.AddBezierCubic(At(.05f, .87f), At(.06f, .56f), At(.31f, .48f), At(.58f, .59f), color, stroke);
+        draw.AddLine(At(.51f, .76f), At(.66f, .91f), color, stroke);
+        draw.AddLine(At(.66f, .91f), At(.96f, .58f), color, stroke);
+    }
+
     public static Vector2 ActionButtonSize(float scale)
     {
         var width = (ImGui.GetContentRegionAvail().X - (ActionCount - 1) * ImGui.GetStyle().ItemSpacing.X) / ActionCount;
-        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ActionHeight * scale);
+        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ButtonHeight(scale));
     }
 
     private static float MinimumActionWidth()

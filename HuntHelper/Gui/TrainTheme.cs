@@ -24,6 +24,33 @@ internal readonly struct TrainTheme
     internal static unsafe Vector4 Color(ImGuiCol color) => *ImGui.GetStyleColorVec4(color);
     internal uint LabelColor => ImGui.GetColorU32(text);
 
+    // A train window and the small tools it opens use the same geometry. Resolve every
+    // color from the active Dalamud theme and leave other plugins' style stacks intact.
+    internal static WindowStyle Polish(float scale) => new(scale);
+
+    internal readonly ref struct WindowStyle
+    {
+        internal WindowStyle(float scale)
+        {
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 6 * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.ChildRounding, 4 * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.PopupRounding, 5 * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarRounding, 5 * scale);
+            var separator = Color(ImGuiCol.Separator);
+            separator.W *= .72f;
+            ImGui.PushStyleColor(ImGuiCol.Separator, separator);
+            var header = Color(ImGuiCol.TableHeaderBg);
+            ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, Vector4.Lerp(header, Color(ImGuiCol.FrameBg), .36f));
+        }
+
+        public void Dispose()
+        {
+            ImGui.PopStyleColor(2);
+            ImGui.PopStyleVar(5);
+        }
+    }
+
     internal static uint DragColor(float alpha)
     {
         var accent = Color(ImGuiCol.Button);

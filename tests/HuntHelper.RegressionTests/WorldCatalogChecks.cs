@@ -10,6 +10,9 @@ internal static class WorldCatalogChecks
         ("CN catalog works during partial current-world metadata without adding global servers", Partial),
         ("international catalogs retain the public-flag and region boundaries", Global),
         ("unknown international region and invalid world rows cannot widen a catalog", Invalid),
+        ("merged CN sheet retains every historical finder group and live travel destination", MergedFinder),
+        ("finder groups follow names through an ID change and keep new CN worlds in All", ChangedWorlds),
+        ("international finder uses the live data centers", InternationalFinder),
     ];
     private static List<HuntWorldCatalogEntry> Rows()=>JsonSerializer.Deserialize<List<HuntWorldCatalogEntry>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"CnWorldCatalog.json")))!;
     private static void Check(bool ok){if(!ok)throw new Exception("World catalog assertion failed");}
@@ -36,5 +39,54 @@ internal static class WorldCatalogChecks
     {
         HuntWorldCatalogEntry[] rows=[new(1,"EU",2,"Europe",2,true),new(0,"invalid",2,"Europe",2,true),new(3,"",2,"Europe",2,true),new(4,"MissingDC",0,"",2,true)];
         Check(HuntWorldCatalog.Select(rows,999,false).Count==0 && HuntWorldCatalog.Select(rows,1,false).Single().WorldID==1);
+    }
+
+    private static void MergedFinder()
+    {
+        var rows = Rows();
+        var original = HuntWorldCatalog.Select(rows, 1183, true);
+        var merged = rows.Select(w => w.Region == 5 ? w with { DataCenterId = 101, DataCenterName = "陆行鸟" } : w);
+        var live = HuntWorldCatalog.Select(merged, 1183, false, out var chineseRegion);
+        var finder = new HuntFinderWorldCatalog(live, chineseRegion);
+        Check(chineseRegion && live.All(w => w.DataCenterName == "陆行鸟"));
+        Check(finder.DataCenters.SequenceEqual(new[] { "陆行鸟", "莫古力", "猫小胖", "豆豆柴" }));
+        Check(finder.VisibleWorlds("").Select(w => w.WorldID).SequenceEqual(original.Select(w => w.WorldID)));
+        foreach (var group in finder.DataCenters)
+        {
+            var expected = original.Where(w => w.DataCenterName == group).Select(w => w.WorldID);
+            Check(finder.VisibleWorlds(group).Select(w => w.WorldID).SequenceEqual(expected));
+        }
+        foreach (var world in live)
+        {
+            Check(ReferenceEquals(finder.Find(world.WorldID), world));
+            Check(finder.CurrentGroup(world.WorldID) == original.Single(w => w.WorldID == world.WorldID).DataCenterName);
+        }
+    }
+
+    private static void ChangedWorlds()
+    {
+        HuntWorldCatalogEntry[] rows = [
+            new(1600, "银泪湖", 101, "陆行鸟", 5, false),
+            new(1183, "新服务器", 101, "陆行鸟", 5, false),
+            new(1050, "银泪湖", 0, "", 0, false),
+        ];
+        var worlds = HuntWorldCatalog.Select(rows, 0, true, out var chineseRegion);
+        var finder = new HuntFinderWorldCatalog(worlds, chineseRegion);
+        Check(finder.DataCenters.Count == 4 && finder.VisibleWorlds("陆行鸟").Count == 0);
+        Check(finder.VisibleWorlds("豆豆柴").Single().WorldID == 1600 && finder.Find(1050) == null);
+        Check(finder.CurrentGroup(1183) == "" && finder.CurrentGroup(1600) == "豆豆柴");
+        Check(finder.VisibleWorlds("").Count == 2 && finder.Find(1600)!.DataCenterName == "陆行鸟");
+    }
+
+    private static void InternationalFinder()
+    {
+        HuntWorldCatalogEntry[] rows = [
+            new(1, "EU World", 2, "Light", 2, true), new(2, "Other World", 3, "Chaos", 2, true),
+            new(3, "Other Region", 4, "Aether", 3, true),
+        ];
+        var worlds = HuntWorldCatalog.Select(rows, 1, false, out var chineseRegion);
+        var finder = new HuntFinderWorldCatalog(worlds, chineseRegion);
+        Check(!chineseRegion && finder.DataCenters.SequenceEqual(new[] { "Light", "Chaos" }));
+        Check(finder.CurrentGroup(2) == "Chaos" && finder.VisibleWorlds("Light").Single().WorldID == 1);
     }
 }

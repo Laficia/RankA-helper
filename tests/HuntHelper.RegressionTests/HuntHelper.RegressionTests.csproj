@@ -14,14 +14,32 @@
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeTrainInteraction.cs" Link="Production\NativeTrainInteraction.cs" />
     <Compile Include="..\..\HuntHelper\Managers\HuntPointMacroManager.cs" Link="Production\HuntPointMacroManager.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroLibrary.cs" Link="Production\HuntMacroLibrary.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntSTrainTemplates.cs" Link="Production\HuntSTrainTemplates.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntRiftStore.cs" Link="Production\HuntRiftStore.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BearNarrowRiftClient.cs" Link="Production\BearNarrowRiftClient.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BearRiftTimers.cs" Link="Production\BearRiftTimers.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\RiftQueueQueries.cs" Link="Production\RiftQueueQueries.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\PluginIdentityMigration.cs" Link="Production\PluginIdentityMigration.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointChatDelivery.cs" Link="Production\HuntPointChatDelivery.cs" />
     <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.cs" Link="Production\SonarChatRecorder.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.Live.cs" Link="Production\SonarChatRecorder.Live.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.Nest.cs" Link="Production\SonarChatRecorder.Nest.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\NestLiveReader.cs" Link="Production\NestLiveReader.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\SonarLiveEntry.cs" Link="Production\SonarLiveEntry.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\EorzeaChatTime.cs" Link="Production\EorzeaChatTime.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\STrainLeader.cs" Link="Production\STrainLeader.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\ChatCoordinateParser.cs" Link="Production\ChatCoordinateParser.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\TextCoordinateChat.cs" Link="Production\TextCoordinateChat.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\EorzeaChatClock.cs" Link="Production\EorzeaChatClock.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntTriggerThanks.cs" Link="Production\HuntTriggerThanks.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\SonarKillMessage.cs" Link="Production\SonarKillMessage.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntImportOrder.cs" Link="Production\HuntImportOrder.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntNameSpacing.cs" Link="Production\HuntNameSpacing.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntWorldCatalog.cs" Link="Production\HuntWorldCatalog.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntFinderWorldCatalog.cs" Link="Production\HuntFinderWorldCatalog.cs" />
     <None Include="..\Fixtures\CnWorldCatalog.json" Link="CnWorldCatalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolTravelPlanner.cs" Link="Production\PatrolTravelPlanner.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\DRPatrolRoutes.cs" Link="Production\DRPatrolRoutes.cs" />
@@ -50,6 +68,7 @@
     </Reference>
     <Compile Include="..\..\HuntHelper\Managers\Hunts\TrainManager.cs" Link="Production\TrainManager.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrainMob.cs" Link="Production\HuntTrainMob.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrigger.cs" Link="Production\HuntTrigger.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrainWorld.cs" Link="Production\HuntTrainWorld.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\ExportImport.cs" Link="Production\ExportImport.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />

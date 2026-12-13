@@ -94,12 +94,55 @@ public class TrainManager : IDisposable
     private DateTime _lastSaveUtc;
     public TrainSnapshotStore Snapshots { get; }
     public string? ActionError { get; private set; }
+    public long RecordsRevision { get; private set; }
 
     public TrainList<HuntTrainMob> HuntTrain => GetOrCreateTrain(SelectedWorldId);
     public IReadOnlyList<HuntTrainMob> ImportedTrain => _importedTrain;
     public Func<HuntTrainMob, bool>? ImportOrderEligible { get; set; }
     public Func<HuntTrainMob, IReadOnlyList<System.Numerics.Vector2>>? ImportEntryPoints { get; set; }
-    public bool RecordTrain = false;
+    private bool _recordTrain;
+    private Func<uint, uint, uint, bool>? _recordFilter;
+    internal long RecordingGeneration { get; private set; }
+    internal bool ManualARecording { get; private set; }
+    internal string RecordingSummary { get; private set; } = string.Empty;
+    public bool RecordTrain
+    {
+        get => _recordTrain;
+        set
+        {
+            if (_recordTrain == value) return;
+            SetRecording(value, null);
+        }
+    }
+
+    private void SetRecording(bool enabled, Func<uint, uint, uint, bool>? filter, bool manualA = false, string summary = "")
+    {
+        _recordTrain = enabled;
+        _recordFilter = filter;
+        RecordingSummary = summary;
+        ManualARecording = manualA;
+        RecordingGeneration++;
+    }
+
+    internal void StartManualARecording(IReadOnlyList<uint> worlds, int version, Func<uint, int?> resolveVersion)
+    {
+        if (RecordingSuppressed || worlds.Count == 0 || worlds.Contains(0u) || version is < 2 or > 7) return;
+        // Freeze the confirmed scope. Changing finder settings later cannot widen it.
+        var selected = worlds.ToHashSet();
+        var label = selected.Count == 1 && _worlds.TryGetValue(worlds[0], out var server)
+            ? server.WorldName : $"{selected.Count} 服";
+        SetRecording(true, (world, mob, _) => selected.Contains(world) && resolveVersion(mob) == version,
+            manualA: true, summary: $"{version}A · {label}");
+    }
+
+    internal void StartFinderRecording(Func<uint, uint, uint, bool> filter) => SetRecording(true, filter);
+
+    internal bool AllowsRecording(uint worldId, uint mobId, uint territoryId) =>
+        CanRecord && (_recordFilter == null || _recordFilter(worldId, mobId, territoryId));
+
+    // Pause automatic intake only while verifying the existing A train. Keep the user's toggle.
+    internal bool RecordingSuppressed { get; set; }
+    internal bool CanRecord => RecordTrain && !RecordingSuppressed;
     public bool ImportFromIPC = false;
     public string? PersistenceError { get; private set; }
     public event Action<HuntTrainMob>? ManualDeadStateChanged;
@@ -239,6 +282,7 @@ public class TrainManager : IDisposable
 
     private void OnTrainChanged()
     {
+        RecordsRevision++;
         if (!_suppressSave) SaveHuntTrainRecord();
     }
 
@@ -248,14 +292,54 @@ public class TrainManager : IDisposable
         foreach (var train in _trainsByWorld.Values) train.TrainChanged -= OnTrainChanged;
     }
 
-    public void AddMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize) =>
-        AddMob(mob.ToHuntTrainMob(territoryid, mapid, instance, mapName, zoneMapCoordSize));
+    private void AddObservedMob(HuntTrainWorld world, IBattleNpc mob, uint territoryId, uint mapId,
+        uint instance, string mapName, float zoneMapCoordSize)
+    {
+        var recorded = mob.ToHuntTrainMob(territoryId, mapId, instance, mapName, zoneMapCoordSize);
+        if (_acceptRecord(recorded)) InsertRecordedMob(GetOrCreateTrain(world.WorldID), recorded.WithWorld(world));
+    }
+
+    public void RecordScannedLivingMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize)
+    {
+        if (!CanRecord) return;
+        var world = GetCurrentWorld();
+        if (!AllowsRecording(world.WorldID, mob.NameId, territoryid)) return;
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        if (existing == null)
+        {
+            AddObservedMob(world, mob, territoryid, mapid, instance, mapName, zoneMapCoordSize);
+            return;
+        }
+        var revived = existing.Dead;
+        if (revived) existing.ClearTrigger();
+        existing.Dead = false;
+        existing.LastSeenUTC = DateTime.UtcNow;
+        existing.Source = HuntRecordSource.Scan;
+        existing.LastObservedUtc = existing.LastSeenUTC;
+        existing.RecordedAtUtc ??= existing.LastSeenUTC;
+        existing.WorldPosition = mob.Position;
+        existing.Position = MapHelpers.ConvertToMapCoordinate(mob.Position, zoneMapCoordSize);
+        if (revived || DateTime.UtcNow - _lastSaveUtc >= TimeSpan.FromSeconds(30)) SaveHuntTrainRecord();
+    }
+
+    public HuntTrainMob? MarkPatrolMissingDead(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
+    {
+        if (worldId == 0 || mobId == 0 || territoryId == 0 || mapId == 0) return null;
+        var record = GetTrainRecords(worldId).FirstOrDefault(m =>
+            m.MobID == mobId && m.TerritoryID == territoryId && m.MapID == mapId && m.Instance == instance && !m.Dead);
+        if (record == null) return null;
+        return Change("巡逻标记死亡", new[] { worldId }, () => record.Dead = true) ? record : null;
+    }
 
     public void ObserveMob(IBattleNpc mob, bool isARank, uint territoryId, uint mapId, uint instance,
         string mapName, float zoneMapCoordSize)
     {
-        if (UpdateLastSeen(mob, instance, zoneMapCoordSize)) return;
-        if (RecordTrain && isARank) AddMob(mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
+        if (!CanRecord) return;
+        var world = GetCurrentWorld();
+        if (!AllowsRecording(world.WorldID, mob.NameId, territoryId)) return;
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        if (existing != null) UpdateSeenRecord(existing, mob, zoneMapCoordSize);
+        else if (isARank) AddObservedMob(world, mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
     }
 
     // Recording always targets the character's visited world, independently of the UI tab.
@@ -263,14 +347,46 @@ public class TrainManager : IDisposable
     {
         if (!_acceptRecord(mob)) return;
         var world = GetCurrentWorld();
+        if (_recordFilter != null && !AllowsRecording(world.WorldID, mob.MobID, mob.TerritoryID)) return;
         var train = GetOrCreateTrain(world.WorldID);
         if (train.Any(m => m.IsSameAs(mob.MobID, mob.Instance, world.WorldID))) return;
         InsertRecordedMob(train, mob.WithWorld(world));
     }
 
+    // A snapshot only fills missing slots. Do not move a manually ordered stop, overwrite a local
+    // observation, or revive a kill from an older entry that is still visible in Sonar.
+    internal int AddLiveSnapshot(IEnumerable<HuntTrainMob> records)
+    {
+        if (!CanRecord) return 0;
+        var additions = records.Where(m => AllowsRecording(m.WorldID, m.MobID, m.TerritoryID) &&
+                (m.Source is HuntRecordSource.Sonar or HuntRecordSource.Nest) && !m.Dead &&
+                m.WorldID != 0 && m.TerritoryID != 0 && m.MapID != 0 && _acceptRecord(m) &&
+                float.IsFinite(m.Position.X) && float.IsFinite(m.Position.Y) &&
+                !GetTrainRecords(m.WorldID).Any(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID)))
+            .DistinctBy(m => (m.WorldID, m.MobID, m.Instance)).ToList();
+        if (!CanRecord || additions.Count == 0) return 0;
+        var existingOrder = !_defaultARankMapOrder && _trainsByWorld.Values.Any(t => t.Any(m => m.STrainOrder.HasValue))
+            ? GetAllTrainRecords() : null;
+        var worlds = additions.Select(m => m.WorldID).Distinct().ToList();
+        if (existingOrder != null) worlds.AddRange(existingOrder.Select(m => m.WorldID));
+        return Change(additions[0].Source == HuntRecordSource.Nest ? "补录雀窝存活点位" : "补录 Sonar 存活点位", worlds, () =>
+        {
+            foreach (var mob in additions)
+            {
+                RememberWorld(new(mob.WorldID, mob.WorldName, mob.DataCenterName, 0));
+                InsertRecordedMob(GetOrCreateTrain(mob.WorldID), mob);
+                if (existingOrder == null) continue;
+                var last = existingOrder.FindLastIndex(m => m.WorldID == mob.WorldID);
+                existingOrder.Insert(last < 0 ? existingOrder.Count : last + 1, mob);
+            }
+            if (existingOrder != null)
+                for (var i = 0; i < existingOrder.Count; i++) existingOrder[i].STrainOrder = i;
+        }) ? additions.Count : -1;
+    }
+
     public RelayRecordResult RecordRelay(HuntTrainMob mob)
     {
-        if (!RecordTrain || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
+        if (!AllowsRecording(mob.WorldID, mob.MobID, mob.TerritoryID) || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
             !float.IsFinite(mob.Position.X) || !float.IsFinite(mob.Position.Y)) return RelayRecordResult.Ignored;
         mob.Source = HuntRecordSource.Sonar;
         mob.SonarReceivedUtc ??= mob.LastSeenUTC;
@@ -279,13 +395,31 @@ public class TrainManager : IDisposable
         var train = GetOrCreateTrain(mob.WorldID);
         var existing = train.FirstOrDefault(m => m.IsSameAs(mob.MobID, mob.Instance, mob.WorldID) && m.TerritoryID == mob.TerritoryID);
         if (existing == null) { InsertRecordedMob(train, mob); return RelayRecordResult.Added; }
-        if (!existing.WorldPosition.HasValue || System.Numerics.Vector2.DistanceSquared(existing.Position, mob.Position) > .2f * .2f)
+        var revivedFromStaleDeath = false;
+        if (existing.Dead)
+        {
+            var lastKnown = existing.LastSeenUTC;
+            if (existing.LastObservedUtc is { } obs && obs > lastKnown) lastKnown = obs;
+            if (existing.SonarKilledUtc is { } killedAt && killedAt > lastKnown) lastKnown = killedAt;
+            var relayUtc = mob.SonarReceivedUtc ?? mob.LastSeenUTC;
+            if (relayUtc - lastKnown >= TimeSpan.FromMinutes(30))
+            {
+                existing.Dead = false;
+                existing.SonarKilledUtc = null;
+                existing.ClearTrigger();
+                existing.Position = mob.Position;
+                existing.WorldPosition = null;
+                existing.Source = HuntRecordSource.Sonar;
+                revivedFromStaleDeath = true;
+            }
+        }
+        if (!revivedFromStaleDeath && (!existing.WorldPosition.HasValue || System.Numerics.Vector2.DistanceSquared(existing.Position, mob.Position) > .2f * .2f))
         { existing.Position = mob.Position; existing.WorldPosition = null; existing.Source = HuntRecordSource.Sonar; }
         if (!existing.SonarReceivedUtc.HasValue || mob.SonarReceivedUtc > existing.SonarReceivedUtc)
             existing.SonarReceivedUtc = mob.SonarReceivedUtc;
         if (existing.Source == HuntRecordSource.Unknown) existing.Source = HuntRecordSource.Sonar;
         if (mob.LastSeenUTC > existing.LastSeenUTC) existing.LastSeenUTC = mob.LastSeenUTC;
-        // A map-only announcement cannot revive a dead record or fabricate a height.
+        // A recent map-only announcement cannot revive a dead record or fabricate a height.
         SaveHuntTrainRecord();
         return RelayRecordResult.Updated;
     }
@@ -306,6 +440,7 @@ public class TrainManager : IDisposable
         { failure = "击杀信息早于已有确认时间"; return false; }
         record.Dead = true;
         record.SonarKilledUtc = receivedUtc;
+        record.DismissedSonarKill = false;
         // Preserve location, source and observed time. This is not a new encounter.
         SaveHuntTrainRecord();
         return true;
@@ -321,9 +456,18 @@ public class TrainManager : IDisposable
 
     public bool UpdateLastSeen(IBattleNpc mob, uint instance, float? zoneMapCoordSize = null)
     {
+        if (!CanRecord) return false;
         var world = GetCurrentWorld();
         var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
-        if (existing == null) return false;
+        if (existing == null || !AllowsRecording(world.WorldID, mob.NameId, existing.TerritoryID)) return false;
+        UpdateSeenRecord(existing, mob, zoneMapCoordSize);
+        return true;
+    }
+
+    private void UpdateSeenRecord(HuntTrainMob existing, IBattleNpc mob, float? zoneMapCoordSize)
+    {
+        if (existing.Dead && existing.HasConfirmedKill && DateTime.UtcNow - existing.SonarKilledUtc!.Value < TimeSpan.FromMinutes(30))
+            return;
         existing.LastSeenUTC = DateTime.UtcNow;
         existing.Source = HuntRecordSource.Scan;
         existing.LastObservedUtc = existing.LastSeenUTC;
@@ -333,12 +477,14 @@ public class TrainManager : IDisposable
             existing.Position = MapHelpers.ConvertToMapCoordinate(mob.Position, zoneMapCoordSize.Value);
         // Scans run every frame; persist updates periodically instead of writing every frame.
         if (DateTime.UtcNow - _lastSaveUtc >= TimeSpan.FromSeconds(30)) SaveHuntTrainRecord();
-        return true;
     }
 
-    public void SendTrainFlag(int index, bool openMap, bool showInChat, ushort textColor = 24, ushort flagColour = 559, ushort countColour = 502)
+    public void SendTrainFlag(int index, bool openMap, bool showInChat, ushort textColor = 24, ushort flagColour = 559, ushort countColour = 502) =>
+        SendTrainFlag(HuntTrain, index, openMap, showInChat, textColor, flagColour, countColour);
+
+    public void SendTrainFlag(IReadOnlyList<HuntTrainMob> train, int index, bool openMap, bool showInChat,
+        ushort textColor = 24, ushort flagColour = 559, ushort countColour = 502)
     {
-        var train = HuntTrain;
         var valid = index >= 0 && index < train.Count;
         if (valid && openMap) OpenMap(train[index], true);
         if (!showInChat) return;
@@ -382,8 +528,13 @@ public class TrainManager : IDisposable
     {
         var orderedWorlds = (worldOrder ?? Enumerable.Empty<uint>())
             .Concat(_trainsByWorld.Keys.OrderBy(id => id)).Distinct();
-        return orderedWorlds.Where(_trainsByWorld.ContainsKey)
+        var records = orderedWorlds.Where(_trainsByWorld.ContainsKey)
             .SelectMany(id => _trainsByWorld[id]).ToList();
+        // Until the first manual S reorder, use the existing server tab order.
+        // New, unranked rows follow the saved route in stable tab/list order.
+        if (!_defaultARankMapOrder && records.Exists(row => row.STrainOrder.HasValue))
+            return records.OrderBy(row => row.STrainOrder ?? int.MaxValue).ToList();
+        return records;
     }
 
     public string ExportSelectedTrain() => ExportImport.Export(HuntTrain.ToList());
@@ -466,7 +617,21 @@ public class TrainManager : IDisposable
         ImportOrderEligible == null ? records : HuntImportOrder.Optimize(records, ImportOrderEligible,
             ImportEntryPoints ?? (_ => Array.Empty<System.Numerics.Vector2>()), affected);
 
-    public void TrainRemoveDead() => RemoveRecords(HuntTrain.Where(m => m.Dead));
+    public int TrainRemoveDead()
+    {
+        ActionError = null;
+        var affectedWorlds = _trainsByWorld.Where(pair => pair.Value.Any(m => m.Dead))
+            .Select(pair => pair.Key).ToArray();
+        if (affectedWorlds.Length == 0) return 0;
+
+        var removed = 0;
+        var saved = Change("清理死亡", affectedWorlds, () =>
+        {
+            foreach (var world in affectedWorlds)
+                removed += _trainsByWorld[world].RemoveAll(m => m.Dead);
+        });
+        return saved ? removed : 0;
+    }
 
     private static HuntTrainMob ImportCopy(HuntTrainMob mob, HuntTrainWorld world)
     {
@@ -506,11 +671,28 @@ public class TrainManager : IDisposable
         return selected.Count;
     }
 
-    public int RestoreRecords(IEnumerable<HuntTrainMob> records)
+    internal void ReconcileRecordedSKills()
     {
-        var restored = records.Where(HuntTrain.Contains).Where(m => m.Dead).Distinct().ToList();
+        var pending = GetAllTrainRecords().Where(m => !m.Dead && m.HasConfirmedKill &&
+            m.Source is HuntRecordSource.Scan or HuntRecordSource.Sonar or HuntRecordSource.Nest).ToList();
+        if (pending.Count == 0) return;
+        if (Change("核对 S 怪击杀", pending.Select(m => m.WorldID), () => pending.ForEach(m => m.Dead = true)))
+            foreach (var mob in pending) ManualDeadStateChanged?.Invoke(mob);
+    }
+
+    private static void RestoreLiving(HuntTrainMob mob)
+    {
+        mob.Dead = false;
+        if (mob.SonarKilledUtc.HasValue) mob.DismissedSonarKill = true;
+    }
+
+    public int RestoreRecords(IEnumerable<HuntTrainMob> records, bool allWorlds = false)
+    {
+        ActionError = null;
+        var restored = records.Where(m => m.Dead && (allWorlds || m.WorldID == SelectedWorldId) &&
+            _trainsByWorld.TryGetValue(m.WorldID, out var train) && train.Contains(m)).Distinct().ToList();
         if (restored.Count == 0) return 0;
-        if (!Change("恢复存活", new[] { SelectedWorldId }, () => restored.ForEach(m => m.Dead = false))) return 0;
+        if (!Change("恢复存活", restored.Select(m => m.WorldID), () => restored.ForEach(RestoreLiving))) return 0;
         foreach (var mob in restored) ManualDeadStateChanged?.Invoke(mob);
         return restored.Count;
     }
@@ -519,7 +701,8 @@ public class TrainManager : IDisposable
         train.Any(existing => existing.IsSameAs(mob.MobID, mob.Instance, mob.WorldID));
     public void TrainRemove(HuntTrainMob mob)
     {
-        if (mob != null) RemoveRecords(new[] { mob });
+        if (mob != null && _trainsByWorld.TryGetValue(mob.WorldID, out var train) && train.Contains(mob))
+            Change("删除记录", new[] { mob.WorldID }, () => train.Remove(mob));
     }
 
     public void TrainUnkillAll()
@@ -545,30 +728,117 @@ public class TrainManager : IDisposable
     {
         ActionError = null;
         var train = HuntTrain;
-        if (index < 0 || index >= train.Count || train[index].Dead == dead) return;
-        if (!Change(dead ? "标记死亡" : "恢复存活", new[] { SelectedWorldId }, () => train[index].Dead = dead)) return;
-        ManualDeadStateChanged?.Invoke(train[index]);
+        if (index >= 0 && index < train.Count) SetDead(train[index], dead);
+    }
+
+    public void SetDead(HuntTrainMob mob, bool dead)
+    {
+        ActionError = null;
+        if (mob.Dead == dead || !_trainsByWorld.TryGetValue(mob.WorldID, out var train) || !train.Contains(mob)) return;
+        if (Change(dead ? "标记死亡" : "恢复存活", new[] { mob.WorldID }, () => { if (dead) mob.Dead = true; else RestoreLiving(mob); }))
+            ManualDeadStateChanged?.Invoke(mob);
+    }
+
+    internal bool SaveTrigger(HuntTrainMob mob, string name, uint homeId, string homeName) =>
+        SaveTrigger(mob, string.IsNullOrWhiteSpace(name) && homeId == 0 ? [] : [new HuntTrigger(name, homeId, homeName)]);
+
+    internal bool SaveTrigger(HuntTrainMob mob, IReadOnlyList<HuntTrigger> people)
+    {
+        if (_defaultARankMapOrder || !GetTrainRecords(mob.WorldID).Contains(mob)) return false;
+        var validated = new List<HuntTrigger>(people.Count);
+        foreach (var person in people)
+        {
+            if (!HuntTrigger.IsValidName(person.Name) || !HuntMacroWorldName.IsValid(person.WorldId, person.WorldName)) return false;
+            var name = person.Name.Trim();
+            if (validated.Any(p => p.WorldId == person.WorldId && name.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) return false;
+            validated.Add(person with { Name = name });
+        }
+        if (mob.MatchesTriggers(validated)) return true;
+        return Change(validated.Count == 0 ? "清除触发人" : "填写触发人", [mob.WorldID], () =>
+        {
+            mob.SetTriggers(validated);
+            RecordsRevision++;
+        });
+    }
+
+    // Reorder positions, not world membership. Filtered-out versions keep their exact slots.
+    internal bool ReorderSAll(IEnumerable<uint> worldOrder, IReadOnlyList<HuntTrainMob> visible,
+        IReadOnlyList<HuntTrainMob> reordered)
+    {
+        if (_defaultARankMapOrder || visible.Count < 2 || visible.Count != reordered.Count || visible.SequenceEqual(reordered)) return false;
+        var selected = visible.ToHashSet();
+        if (selected.Count != visible.Count || !selected.SetEquals(reordered)) return false;
+        var route = GetAllTrainRecords(worldOrder);
+        if (!route.Where(selected.Contains).SequenceEqual(visible)) return false;
+        int cursor = 0;
+        for (var i = 0; i < route.Count; i++)
+            if (selected.Contains(route[i])) route[i] = reordered[cursor++];
+
+        var groups = route.GroupBy(m => m.WorldID).ToArray();
+        return Change("调整 S 车总车序", groups.Select(g => g.Key), () =>
+        {
+            for (var i = 0; i < route.Count; i++) route[i].STrainOrder = i;
+            foreach (var group in groups) _trainsByWorld[group.Key].ReplaceWith(group);
+        });
+    }
+
+    private static void SwapSlots(TrainList<HuntTrainMob> train, int first, int second)
+    {
+        (train[first].STrainOrder, train[second].STrainOrder) = (train[second].STrainOrder, train[first].STrainOrder);
+        train.Swap(first, second);
     }
 
     public void SwapTrainMobs(int first, int second)
     {
         var train = HuntTrain;
         if (first < 0 || second < 0 || first >= train.Count || second >= train.Count || first == second) return;
-        Change("调整车序", new[] { SelectedWorldId }, () => train.Swap(first, second));
+        Change("调整车序", new[] { SelectedWorldId }, () => SwapSlots(train, first, second));
     }
 
-    public bool ReorderTrainMobs(IReadOnlyList<HuntTrainMob> visible, IReadOnlyList<HuntTrainMob> reordered)
+    public void SwapTrainMobs(HuntTrainMob first, HuntTrainMob second)
     {
-        var train = HuntTrain;
+        if (first == second || first.WorldID != second.WorldID || !_trainsByWorld.TryGetValue(first.WorldID, out var train)) return;
+        var from = train.IndexOf(first);
+        var to = train.IndexOf(second);
+        if (from >= 0 && to >= 0) Change("调整车序", new[] { first.WorldID }, () => SwapSlots(train, from, to));
+    }
+
+    public bool ReorderTrainMobs(IReadOnlyList<HuntTrainMob> visible, IReadOnlyList<HuntTrainMob> reordered, bool allWorlds = false)
+    {
+        if (allWorlds)
+        {
+            if (visible.Count != reordered.Count) return false;
+            uint? changedWorld = null;
+            for (var i = 0; i < visible.Count; i++)
+            {
+                if (visible[i].WorldID != reordered[i].WorldID) return false;
+                if (visible[i] == reordered[i]) continue;
+                if (changedWorld.HasValue && changedWorld != visible[i].WorldID) return false;
+                changedWorld = visible[i].WorldID;
+            }
+            if (changedWorld == null) return false;
+            return ReorderWorld(changedWorld.Value, visible.Where(m => m.WorldID == changedWorld).ToList(),
+                reordered.Where(m => m.WorldID == changedWorld).ToList());
+        }
+        return ReorderWorld(SelectedWorldId, visible, reordered);
+    }
+
+    private bool ReorderWorld(uint world, IReadOnlyList<HuntTrainMob> visible, IReadOnlyList<HuntTrainMob> reordered)
+    {
         if (visible.Count < 2 || visible.Count != reordered.Count || visible.Distinct().Count() != visible.Count ||
             reordered.Distinct().Count() != visible.Count || reordered.Any(m => !visible.Contains(m)) ||
-            visible.Any(m => m.WorldID != SelectedWorldId)) return false;
+            visible.Any(m => m.WorldID != world) || !_trainsByWorld.TryGetValue(world, out var train)) return false;
         var slots = visible.Select(m => train.IndexOf(m)).ToArray();
         if (slots.Any(i => i < 0) || !slots.SequenceEqual(slots.OrderBy(i => i)) || visible.SequenceEqual(reordered)) return false;
         var replacement = train.ToList();
         for (var i = 0; i < slots.Length; i++) replacement[slots[i]] = reordered[i];
         // Replace only the visible slots, retaining every hidden version's position.
-        return Change("拖拽调整车序", new[] { SelectedWorldId }, () => train.ReplaceWith(replacement));
+        return Change("拖拽调整车序", new[] { world }, () =>
+        {
+            var ranks = visible.Select(row => row.STrainOrder).ToArray();
+            for (var i = 0; i < slots.Length; i++) reordered[i].STrainOrder = ranks[i];
+            train.ReplaceWith(replacement);
+        });
     }
 
     private static List<HuntTrainMob> Clone(IEnumerable<HuntTrainMob> records) =>
@@ -640,6 +910,7 @@ public class TrainManager : IDisposable
         {
             foreach (var train in _trainsByWorld.Values) train.TrainChanged -= OnTrainChanged;
             _trainsByWorld.Clear();
+            RecordsRevision++;
             _worlds.Clear();
             foreach (var mob in records)
             {

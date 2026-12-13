@@ -8,13 +8,31 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormModel.cs" Link="Production\NativeFormModel.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\Native\NativeFormLayout.cs" Link="Production\NativeFormLayout.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.cs" Link="Production\HuntFinderUI.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.Native.cs" Link="Production\HuntFinderUI.Native.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntFinderUI.Compact.cs" Link="Production\HuntFinderUI.Compact.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolModels.cs" Link="Production\PatrolModels.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Templates.cs" Link="Production\HuntPointMacroUI.Templates.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Thanks.cs" Link="Production\HuntPointMacroUI.Thanks.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Shouts.cs" Link="Production\HuntPointMacroUI.Shouts.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrigger.cs" Link="Production\HuntTrigger.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.ThankChoices.cs" Link="Production\HuntPointMacroUI.ThankChoices.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntTriggerThanks.cs" Link="Production\HuntTriggerThanks.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntPointChatDelivery.cs" Link="Production\HuntPointChatDelivery.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Native.cs" Link="Production\HuntPointMacroUI.Native.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath></Reference>
     <Compile Include="..\..\HuntHelper\Gui\MacroCollectionDrag.cs" Link="Production\MacroCollectionDrag.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntMacroLibrary.cs" Link="Production\HuntMacroLibrary.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntSTrainTemplates.cs" Link="Production\HuntSTrainTemplates.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\EorzeaChatTime.cs" Link="Production\EorzeaChatTime.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.cs" Link="Production\HuntPointMacroUI.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntWorldCatalog.cs" Link="Production\HuntWorldCatalog.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntFinderWorldCatalog.cs" Link="Production\HuntFinderWorldCatalog.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntWorldPicker.cs" Link="Production\HuntWorldPicker.cs" />
     <None Include="..\Fixtures\CnWorldCatalog.json" Link="CnWorldCatalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\HuntHelper\Gui\HuntRowDragGesture.cs" Link="Production\HuntRowDragGesture.cs" />
@@ -34,7 +52,9 @@
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainColumnResize.cs" Link="Production\CompactTrainColumnResize.cs" />
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainTable.cs" Link="Production\CompactTrainTable.cs" />
     <Compile Include="..\..\HuntHelper\Gui\CompactTrainToolbar.cs" Link="Production\CompactTrainToolbar.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\CompactTrainLeader.cs" Link="Production\CompactTrainLeader.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainExportWindow.cs" Link="Production\TrainExportWindow.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\TrainToolWindow.cs" Link="Production\TrainToolWindow.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainTheme.cs" Link="Production\TrainTheme.cs" />
     <Compile Include="..\..\HuntHelper\Gui\TrainTabStrip.cs" Link="Production\TrainTabStrip.cs" />
     <Compile Include="..\..\HuntHelper\Gui\Native\NativeTrainModel.cs" Link="Production\NativeTrainModel.cs" />

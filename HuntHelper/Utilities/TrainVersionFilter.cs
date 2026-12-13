@@ -9,43 +9,61 @@ namespace HuntHelper.Utilities;
 public sealed class TrainVersionFilter
 {
     private readonly Func<HuntTrainMob, int?> _aRankVersion;
-    private readonly HuntRoster? _roster;
+    private readonly Dictionary<int, HashSet<uint>> _rosterIds;
     private readonly string _rankLabel;
     private readonly Dictionary<uint, int?> _selectedByWorld = new();
     public bool ShowEmptyRosters { get; set; } = true;
     public TrainVersionFilter(Func<HuntTrainMob, int?> aRankVersion, HuntRoster? roster = null, string rankLabel = "A")
-    { _aRankVersion = aRankVersion; _roster = roster; _rankLabel = rankLabel; }
+    {
+        _aRankVersion = aRankVersion;
+        _rankLabel = rankLabel;
+        // Only species membership is fixed. Recount actual records (including world and instance copies) each draw.
+        _rosterIds = roster?.Entries.GroupBy(e => e.Version)
+            .ToDictionary(group => group.Key, group => group.Select(e => e.NameId).ToHashSet()) ?? new();
+    }
 
     private int Category(HuntTrainMob mob) => _aRankVersion(mob) is { } version && version >= 2 ? version : 0;
 
     public List<TrainVersionGroup> Groups(IReadOnlyList<HuntTrainMob> records)
     {
-        var result = records.GroupBy(Category).OrderByDescending(g => g.Key)
-            .Select(g => new TrainVersionGroup(g.Key, g.Key == 0 ? "其它" : $"{g.Key}{_rankLabel}", g.Count())).ToList();
-        if (_roster != null)
+        var counts = new Dictionary<int, int>();
+        for (int i = 0; i < records.Count; i++)
         {
-            foreach (var expected in _roster.Entries.GroupBy(e => e.Version))
-            {
-                if (!ShowEmptyRosters && !result.Any(g => g.Version == expected.Key)) continue;
-                var ids = expected.Select(e => e.NameId).ToHashSet();
-                var recorded = records.Count(m => ids.Contains(m.MobID));
-                result.RemoveAll(g => g.Version == expected.Key);
-                result.Add(new TrainVersionGroup(expected.Key, $"{expected.Key}{_rankLabel}", recorded, ids.Count));
-            }
-            result = result.OrderByDescending(g => g.Version).ToList();
+            var version = Category(records[i]);
+            counts[version] = counts.GetValueOrDefault(version) + 1;
         }
+        if (ShowEmptyRosters)
+            foreach (var version in _rosterIds.Keys) counts.TryAdd(version, 0);
+
+        var result = new List<TrainVersionGroup>(counts.Count + 1);
+        foreach (var (version, count) in counts)
+        {
+            var label = version == 0 ? "其它" : $"{version}{_rankLabel}";
+            if (!_rosterIds.TryGetValue(version, out var ids))
+            {
+                result.Add(new(version, label, count));
+                continue;
+            }
+            var recorded = 0;
+            for (int i = 0; i < records.Count; i++)
+                if (ids.Contains(records[i].MobID)) recorded++;
+            result.Add(new(version, label, recorded, ids.Count));
+        }
+        result.Sort(static (left, right) => Nullable.Compare(right.Version, left.Version));
         if (records.Count > 0 || result.Count > 0) result.Add(new TrainVersionGroup(null, "全部", records.Count));
         return result;
     }
 
-    public int? Selected(uint world, IReadOnlyList<HuntTrainMob> records)
+    public int? Selected(uint world, IReadOnlyList<HuntTrainMob> records) => SelectedGroup(world, Groups(records)).Version;
+
+    internal TrainVersionGroup SelectedGroup(uint world, List<TrainVersionGroup> groups)
     {
-        var groups = Groups(records);
-        if (groups.Count == 0) return null;
-        if (_selectedByWorld.TryGetValue(world, out var selected) && groups.Any(g => g.Version == selected)) return selected;
-        selected = groups[0].Version;
-        _selectedByWorld[world] = selected;
-        return selected;
+        if (groups.Count == 0) return default;
+        if (_selectedByWorld.TryGetValue(world, out var selected))
+            foreach (var group in groups)
+                if (group.Version == selected) return group;
+        _selectedByWorld[world] = groups[0].Version;
+        return groups[0];
     }
 
     public void Select(uint world, int? version) => _selectedByWorld[world] = version;
@@ -53,8 +71,13 @@ public sealed class TrainVersionFilter
 
     public List<int> VisibleIndices(uint world, IReadOnlyList<HuntTrainMob> records) => IndicesForVersion(Selected(world, records), records);
 
-    public List<int> IndicesForVersion(int? version, IReadOnlyList<HuntTrainMob> records) =>
-        Enumerable.Range(0, records.Count).Where(i => version == null || Category(records[i]) == version).ToList();
+    public List<int> IndicesForVersion(int? version, IReadOnlyList<HuntTrainMob> records)
+    {
+        var indices = new List<int>(version == null ? records.Count : 0);
+        for (int i = 0; i < records.Count; i++)
+            if (version == null || Category(records[i]) == version) indices.Add(i);
+        return indices;
+    }
 
     public static int Clamp(int selected, IReadOnlyList<int> visible) => visible.Contains(selected) ? selected : visible.FirstOrDefault(0);
 

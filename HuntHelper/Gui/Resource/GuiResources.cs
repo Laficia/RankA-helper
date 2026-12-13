@@ -1,4 +1,4 @@
-﻿using Dalamud.Game;
+using Dalamud.Game;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -104,7 +104,7 @@ public class GuiResources
         catch (Exception e)
         {
             PluginLog.Error(e.Message);
-            PluginLog.Error(e.StackTrace);
+            if (e.StackTrace != null) PluginLog.Error(e.StackTrace);
         }
         return false;
     }

@@ -16,6 +16,7 @@ internal static class CompactColumnChecks
         Vector2 handle = default;
         Vector2 locationHandle = default, locationHeader = default, monsterHeader = default;
         bool showLocation = false, columnMenuOpen = false;
+        bool mergedS = false, stackedWorld = false;
 
         void Frame()
         {
@@ -24,11 +25,13 @@ internal static class CompactColumnChecks
             ImGui.SetNextWindowSize(new(windowWidth, 300));
             ImGui.Begin("CompactWidth", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 8));
-            ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 3));
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 5));
-            if (CompactTrainTable.Begin(210, resize.Width(savedWidth), showLocation ? resizeLocation.Width(savedLocationWidth) : null, 1, rows))
+            ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 2));
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 2));
+            if (CompactTrainTable.Begin(210, resize.Width(savedWidth), showLocation ? resizeLocation.Width(savedLocationWidth) : null, 1, rows,
+                mergedS ? 70 : 0, out stackedWorld))
             {
-                int actionsColumn = showLocation ? 4 : 2;
+                int locationColumn = mergedS && !stackedWorld ? 3 : 2;
+                int actionsColumn = locationColumn + (showLocation ? 2 : 0);
                 tableRight = ImGui.GetWindowPos().X + ImGui.GetWindowSize().X;
                 scrollX = ImGui.GetScrollMaxX();
                 scrollY = ImGui.GetScrollMaxY();
@@ -39,32 +42,66 @@ internal static class CompactColumnChecks
                 ImGui.TableSetColumnIndex(1);
                 if (resize.Draw(1, ref savedWidth)) saves++;
                 handle = (ImGui.GetItemRectMin() + ImGui.GetItemRectMax()) / 2;
+                if (locationColumn == 3)
+                {
+                    ImGui.TableSetColumnIndex(2);
+                    Check(ImGui.GetContentRegionAvail().X >= 70, "the S world column clips the server name");
+                    ImGui.TableHeader("区服");
+                }
                 if (showLocation)
                 {
-                    ImGui.TableSetColumnIndex(2); ImGui.TableHeader("地点");
+                    ImGui.TableSetColumnIndex(locationColumn); ImGui.TableHeader("地点");
                     openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
                     locationHeader = (ImGui.GetItemRectMin() + ImGui.GetItemRectMax()) / 2;
-                    ImGui.TableSetColumnIndex(3);
+                    ImGui.TableSetColumnIndex(locationColumn + 1);
                     if (resizeLocation.Draw(1, ref savedLocationWidth, "地点")) saves++;
                     locationHandle = (ImGui.GetItemRectMin() + ImGui.GetItemRectMax()) / 2;
                 }
                 ImGui.TableSetColumnIndex(actionsColumn);
                 var buttonSize = CompactTrainTable.ActionButtonSize(1);
+                Check(buttonSize.Y == 24 && CompactTrainTable.RowHeight(1) == 28, "compact button/row height at normal font size");
                 actionWidth = buttonSize.X;
                 ImGui.TableHeader("操作");
                 actionsX = ImGui.GetItemRectMin().X;
                 ImGui.TableSetColumnIndex(actionsColumn + 1); ImGui.TableHeader("死亡");
                 deathRight = ImGui.GetItemRectMax().X;
+                float firstRowY = 0;
+                var height = CompactTrainTable.RowHeight(1, stackedWorld);
                 for (int row = 0; row < rows; row++)
                 {
                     ImGui.PushID(row);
-                    ImGui.TableNextRow(ImGuiTableRowFlags.None, CompactTrainTable.RowHeight(1));
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, height);
+                    ImGui.TableSetColumnIndex(0);
+                    var rowY = ImGui.GetCursorPosY();
+                    if (row == 0) firstRowY = rowY;
+                    if (row == 1) Check(Math.Abs(rowY - firstRowY - height) < .5f, $"rendered row spacing {rowY - firstRowY}");
+                    if (!stackedWorld) ImGui.SetCursorPosY(rowY + (buttonSize.Y - ImGui.GetTextLineHeight()) / 2);
+                    if (mergedS)
+                    {
+                        var origin = ImGui.GetCursorScreenPos();
+                        var nameWidth = ImGui.GetContentRegionAvail().X;
+                        Check(!stackedWorld || nameWidth >= 70, "the stacked world label was clipped");
+                        var icon = CompactTrainTable.TriggerButton(1, "伊努索奇", row % 2 == 0 ? "晚风@银泪湖" : "");
+                        Check(ImGui.GetCursorScreenPos() == origin && icon.Position.HasValue == (row % 2 == 0),
+                            "the trigger button changed layout or appeared on an unbound record");
+                        if (icon.Position is { } point)
+                            Check(point.X + ImGui.GetTextLineHeight() <= origin.X + nameWidth + .1f && point.Y == origin.Y,
+                                "the trigger button escaped the monster cell");
+                        ImGui.Selectable("##Name", false, ImGuiSelectableFlags.None, new(0, stackedWorld ? height - 4 : 0));
+                        CompactTrainTable.DrawSName(origin, nameWidth, 1, "伊努索奇", stackedWorld ? "水晶塔" : null,
+                            icon, 0xffeeeeee, 0xffaaaaaa, 0xff77aaff);
+                    }
+                    else ImGui.Selectable("怪物");
                     ImGui.TableSetColumnIndex(actionsColumn);
                     float right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
                     ImGui.Button("传送", buttonSize); ImGui.SameLine();
                     ImGui.Button("移动", buttonSize); ImGui.SameLine();
                     ImGui.Button("坐标", buttonSize);
                     lastButtonFits = ImGui.GetItemRectMax().X <= right + .5f;
+                    ImGui.TableSetColumnIndex(actionsColumn + 1);
+                    ImGui.SetCursorPosY(rowY + (buttonSize.Y - ImGui.GetFrameHeight()) / 2);
+                    var dead = false;
+                    ImGui.Checkbox("##dead", ref dead);
                     ImGui.PopID();
                 }
                 ImGui.EndTable();
@@ -155,5 +192,16 @@ internal static class CompactColumnChecks
         Check(columnMenuOpen && savedLocationWidth == 164, "right-clicking the monster header can restore the hidden location column");
         Point(new Vector2(tableRight - 12, 250)); Mouse(true); Mouse(false); Frame();
         Console.WriteLine("PASS Compact location column resizes independently and opens its visibility menu from both headers");
+        mergedS = showLocation = true;
+        Frame(); Frame();
+        Check(!stackedWorld && scrollX == 0 && lastButtonFits, "merged S train should display a separate world column");
+        windowWidth = 320;
+        Frame(); Frame();
+        Check(stackedWorld && scrollX == 0 && lastButtonFits, "narrow S rows must keep the world under each monster");
+        windowWidth = 510;
+        showLocation = false;
+        Frame(); Frame();
+        Check(!stackedWorld && scrollX == 0 && lastButtonFits, "hiding location must retain the world column and actions");
+        Console.WriteLine("PASS Merged S train keeps the world label and trigger icon in each row across layout changes");
     }
 }

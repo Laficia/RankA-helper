@@ -12,7 +12,7 @@ internal static class AutomationChecks
         ("failed crystal teleport never attempts coordinate movement", TeleportFailure),
         ("world change cancels only owned patrol navigation", WorldChange),
         ("instance or unexpected map change stops a patrol", LocationChange),
-        ("combat and death stop owned movement", Combat),
+        ("combat pauses owned movement and resumes after leaving combat while death stops", Combat),
         ("missing player and logout stop scanning", Logout),
         ("failed path stops without silently claiming an area was scanned", PathFailure),
         ("interrupted movement cannot silently advance a route", Interrupted),
@@ -22,6 +22,7 @@ internal static class AutomationChecks
         ("idle Stop does not stop somebody else's navigation", Ownership),
         ("dead, busy and unknown-world characters cannot start", Preconditions),
         ("death observation stays world map and instance scoped", DeathScope),
+        ("zero of zero HP during loading cannot mark a living record dead", LoadingHp),
         ("automatic death revives only when a living monster is observed", Revival),
         ("manual death is preserved when living monsters are observed", ManualDeath),
         ("manual revival suppresses the old corpse until a living sighting", ManualRevival),
@@ -33,7 +34,7 @@ internal static class AutomationChecks
     ];
     private static PatrolRoute Route(uint zone = 10) => new() { TerritoryId = zone, MapId = zone + 10, Expansion = 1,
         Name = "测试图", Points = new() { new() { Position = new Vector3(100, 0, 100) }, new() { Position = new Vector3(200, 0, 200) } } };
-    private static PatrolOptions Options() => new() { Mount = false, Takeoff = false, Radius = 10, WaitMs = 1000 };
+    private static PatrolOptions Options() => new() { Mount = false, Takeoff = false, Radius = 10, WaitMs = 1000, RecheckMissingOnce = false };
     private static (Host Host, PatrolSession Session) Start(params PatrolRoute[] routes)
     {
         var host = new Host(); var session = new PatrolSession(host);
@@ -65,8 +66,14 @@ internal static class AutomationChecks
     }
     private static void Combat()
     {
-        foreach (var dead in new[] { false,true })
-        { var (h,s) = Start(); s.Tick(0); s.Tick(1); h.Context = h.Context with { InCombat = !dead, Dead = dead }; s.Tick(2); Check(!s.Active && h.Stops == 1); }
+        var (h, s) = Start(); s.Tick(0); s.Tick(1);
+        h.Context = h.Context with { InCombat = true }; s.Tick(2);
+        Check(s.Active && s.State == PatrolState.PausedCombat && h.Stops == 1);
+        h.Context = h.Context with { InCombat = false }; s.Tick(3);
+        Check(s.Active && s.State == PatrolState.PreparingMove);
+        (h, s) = Start(); s.Tick(0); s.Tick(1);
+        h.Context = h.Context with { Dead = true }; s.Tick(2);
+        Check(!s.Active && h.Stops == 1);
     }
     private static void Logout()
     { var (h,s) = Start(); s.Tick(0); s.Tick(1); h.Context = h.Context with { LoggedIn = false }; s.Tick(2); Check(!s.Active && h.Stops == 1); }
@@ -96,13 +103,34 @@ internal static class AutomationChecks
         false,world,"服务器","",new Vector3(100,0,100));
     private static HuntObservation Seen(uint hp=100) => new(5,new(100,0,100),hp,100);
     private static PatrolContext C => new(101,10,20,1,new(100,0,100),true,true,false,false);
+    private static void LoadingHp()
+    {
+        var mob = Mob();
+        var monitor = new HuntDeathMonitor();
+        monitor.Update(C, [mob], [Seen(40)], 0);
+        monitor.Update(C, [mob], [], 1000);
+        Check(!monitor.Update(C, [mob], [Seen(0) with { MaxHp = 0 }], 3500) && !mob.Dead);
+        Check(!monitor.Update(C, [mob], [], 6500) && !mob.Dead);
+        Check(!monitor.Update(C, [mob], [Seen()], 7000) && !mob.Dead);
+        Check(monitor.Update(C, [mob], [Seen(0)], 8000) && mob.Dead);
+    }
+
     private static void DeathScope()
     {
         var m = Mob(); var b = Mob(102); var line=Mob(instance:2); var monitor = new HuntDeathMonitor();
         Check(monitor.Update(C,new[]{m,b,line},new[]{Seen(0)},0)); Check(m.Dead && !b.Dead && !line.Dead);
     }
     private static void Revival()
-    { var m=Mob(); var d=new HuntDeathMonitor(); d.Update(C,new[]{m},new[]{Seen(0)},0); Check(m.Dead); d.Update(C,new[]{m},new[]{Seen()},1); Check(!m.Dead); }
+    {
+        var m = Mob();
+        var d = new HuntDeathMonitor();
+        Check(d.Update(C, new[] { m }, new[] { Seen(0) }, 0, allowRevival: false) && m.Dead);
+        Check(!d.Update(C, new[] { m }, new[] { Seen() }, 1, allowRevival: false) && m.Dead);
+        Check(d.Update(C, new[] { m }, new[] { Seen() }, 2, allowRevival: true) && !m.Dead);
+        Check(d.Update(C, new[] { m }, new[] { Seen(0) }, 3) && m.Dead);
+        m.SonarKilledUtc = m.LastSeenUTC.AddSeconds(1);
+        Check(!d.Update(C, new[] { m }, new[] { Seen() }, 4) && m.Dead);
+    }
     private static void ManualDeath()
     { var m=Mob(); m.Dead=true; var d=new HuntDeathMonitor(); d.ManualChange(m); d.Update(C,new[]{m},new[]{Seen()},0); Check(m.Dead); }
     private static void ManualRevival()

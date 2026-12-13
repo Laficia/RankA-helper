@@ -49,22 +49,21 @@ public class MapDataManager
         File.WriteAllText(_filePath, data);
     }
 
-    //search for relevant map, and return list of spawn points, or if null return blank
-    public List<SpawnPointPosition> GetSpawnPoints(uint mapID)
+    // Imports can replace individual entries. Always look up the current map in list order.
+    internal MapSpawnPoints? FindMap(uint mapID)
     {
-        return SpawnPointsList.FirstOrDefault(spawnPoints => spawnPoints.MapID == mapID)?.Positions ?? new List<SpawnPointPosition>();
+        foreach (var map in SpawnPointsList)
+            if (map.MapID == mapID) return map;
+        return null;
     }
 
-    public bool IsRecording(uint mapID)
-    {
-        var msp = SpawnPointsList.FirstOrDefault(msp => msp.MapID == mapID);
-        if (msp == null) return false;
-        return msp.Recording;
-    }
+    public List<SpawnPointPosition> GetSpawnPoints(uint mapID) => FindMap(mapID)?.Positions ?? new();
+
+    public bool IsRecording(uint mapID) => FindMap(mapID)?.Recording == true;
 
     public void ClearTakenSpawnPoints(uint mapid)
     {
-        var map = SpawnPointsList.FirstOrDefault(msp => msp.MapID == mapid);
+        var map = FindMap(mapid);
         if (map == null) return;
         map.Positions.ForEach(sp => sp.Taken = false);
     }

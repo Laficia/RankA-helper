@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 namespace HuntHelper.Managers.Counters;
@@ -10,7 +10,7 @@ public abstract class CounterBase
 
     protected string[] NamesToMatch;
 
-    protected string RegexPattern;
+    protected string RegexPattern = string.Empty;
 
     protected CounterBase(string[] namesToMatch)
     {

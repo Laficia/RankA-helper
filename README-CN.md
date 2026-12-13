@@ -1,4 +1,4 @@
-# RankA helper 开发说明
+# RankA/S Helper 开发说明
 
 ## 编译
 

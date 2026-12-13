@@ -11,7 +11,7 @@ internal static class DRPathPatrolChecks
         ("DR retries after 15 seconds without progress", StalledRetry),
         ("HHT stop during DR calculation or movement prevents every later restart", FinalStop),
         ("DR pending calculations stop on world changes without recording another server", WorldGuard),
-        ("DR keeps the original combat behavior and stops on death", CombatAndDeath),
+        ("DR pauses on combat without losing lease and stops on death", CombatAndDeath),
         ("DR mount timeout is 20 seconds and unavailable flight fails immediately", MountRules),
         ("DR observation stability ignores vertical movement", HorizontalObservation),
         ("DR waits for the native navigation grid without marking points or dispatching a path", GridWait),
@@ -20,7 +20,7 @@ internal static class DRPathPatrolChecks
     private static void Check(bool value) { if (!value) throw new Exception("DR path patrol assertion failed"); }
     private static PatrolRoute Route(float x = 700) => new() { TerritoryId = 10, MapId = 20,
         Points = [new() { Position = new(x, 0, 0), ForA = true, ForB = false }] };
-    private static PatrolOptions Options() => new() { RouteMode = PatrolRouteMode.DRCoverage, UseRecordedHunts = false };
+    private static PatrolOptions Options() => new() { RouteMode = PatrolRouteMode.DRCoverage, UseRecordedHunts = false, RecheckMissingOnce = false };
     private static (Host Host, PatrolSession Session, long Now) Start()
     {
         var host = new Host(); var session = new PatrolSession(host);
@@ -93,7 +93,7 @@ internal static class DRPathPatrolChecks
     private static void CombatAndDeath()
     {
         var (h, s, t) = Start(); h.Context = h.Context with { InCombat = true };
-        s.Tick(t + 100); Check(s.Active && h.Requests == 1);
+        s.Tick(t + 100); Check(s.Active && s.State == PatrolState.PausedCombat && h.Requests == 1 && h.Ends == 0);
         h.Context = h.Context with { Dead = true }; s.Tick(t + 200);
         Check(!s.Active && h.Ends == 1);
     }

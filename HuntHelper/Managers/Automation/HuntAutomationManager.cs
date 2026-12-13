@@ -39,12 +39,18 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private DRPatrolPreview? _preview;
     private readonly IGameConfig _gameConfig;
     private readonly IFramework _framework;
+    private readonly HuntInstanceLayout _mapInstances = new();
+    private long _nextInstanceObservation;
     private readonly CoverageRangeLease _coverageRange;
     private System.Threading.Tasks.Task? _rangeRestoreTask;
     private readonly string _coverageDataPath;
     private IReadOnlyList<PatrolRoute>? _coverageMaps;
     public string CoverageDataError { get; private set; } = string.Empty;
-    private readonly DRWorldTravel _worldTravel;
+    private readonly DRWorldTravel _drTravel;
+    private readonly LifestreamWorldTravel _lifestreamTravel;
+    private IPatrolWorldTravel? _pendingTravel;
+    private IPatrolWorldTravel PatrolTravel => _pendingTravel ??
+        (_config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR ? (IPatrolWorldTravel)_drTravel : _lifestreamTravel);
     private readonly HuntCrystalTravel _crystalTravel;
     private IReadOnlyDictionary<uint, HuntTrainWorld> _teleportWorlds = new Dictionary<uint, HuntTrainWorld>();
     private uint _teleportCatalogWorld;
@@ -56,12 +62,32 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private long _nextHuntAvailabilityRefresh;
     public bool CrystalTravelPending => _crystalTravel.Busy;
     public string CrystalTravelStatus => _crystalTravel.Status;
-    public string WorldTravelError => _worldTravel.Error;
-    public bool WorldTravelBusy => _worldTravel.Busy;
-    public string WorldVisitProblem(HuntTrainWorld world) => _worldTravel.VisitProblem(world);
-    public bool ChangeWorld(HuntTrainWorld world, out string error) => _worldTravel.Change(world, out error);
-    public void AbortWorldTravel() => _worldTravel.ReleaseOwnedRequest();
-    public string WorldTravelStopHint => DRWorldTravel.StopHint;
+    public string WorldTravelName => PatrolTravel.Name;
+    public string WorldTravelError => PatrolTravel.Error;
+    public bool WorldTravelBusy => PatrolTravel.Busy;
+    public string WorldTravelStopHint => PatrolTravel.StopHint;
+    public string WorldVisitProblem(HuntTrainWorld world) => PatrolTravel.VisitProblem(world);
+
+    public bool ChangeWorld(HuntTrainWorld world, out string error)
+    {
+        var provider = PatrolTravel;
+        if (!provider.Change(world, out error)) return false;
+        _pendingTravel = provider;
+        return true;
+    }
+
+    public void ReleaseWorldTravel()
+    {
+        _pendingTravel?.ReleaseOwnedRequest();
+        _pendingTravel = null;
+    }
+
+    public void AbortWorldTravel()
+    {
+        _pendingTravel?.AbortOwnedRequest();
+        _pendingTravel = null;
+    }
+
     private readonly HuntDeathMonitor _deaths = new();
     private readonly HuntDeathMonitor _sDeaths = new();
     private readonly TrainManager? _sTrains;
@@ -89,6 +115,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         }
     }
     public List<PatrolRoute> Maps { get; } = new();
+    private readonly Dictionary<uint, PatrolRoute> _mapsByTerritory = new();
     public bool Navigating => _navigation.OwnsMovement;
     public bool NavigationInterrupted => _navigation.Interrupted;
     public string NavigationMessage => _navigation.LastMessage;
@@ -113,11 +140,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         _coverageRange = new(ReadCoverageRange, ApplyCoverageRange);
         _gameConfig.SystemChanged += OnSystemConfigChanged;
         _coverageDataPath = Path.Combine(pluginInterface.AssemblyLocation.Directory!.FullName, "Data", "DRSpawnPoints.json");
-        _worldTravel = new(pluginInterface, commands.ProcessCommand,
+        _lifestreamTravel = new(pluginInterface);
+        _drTravel = new(pluginInterface, commands.ProcessCommand,
             () => { var c = Context; return (c.World, c.LoggedIn && c.Ready); },
-            () => _condition[ConditionFlag.WaitingToVisitOtherWorld] || _condition[ConditionFlag.ReadyingVisitOtherWorld],
-            () => _trains.GetCurrentWorld().DataCenterName);
-        _crystalTravel = new(_worldTravel, SendHuntCrystal);
+            () => _condition[ConditionFlag.WaitingToVisitOtherWorld] || _condition[ConditionFlag.ReadyingVisitOtherWorld]);
+        _crystalTravel = new(_drTravel, SendHuntCrystal);
         _sTrains = sTrains;
         if (_sTrains != null) _sTrains.ManualDeadStateChanged += _sDeaths.ManualChange;
         Session = new(this);
@@ -127,13 +154,35 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         {
             var zone = data.GetExcelSheet<TerritoryType>().GetRowOrDefault(map.MapID);
             if (zone == null || zone.Value.Map.RowId == 0) continue;
-            Maps.Add(new PatrolRoute { TerritoryId = map.MapID, MapId = zone.Value.Map.RowId,
+            var route = new PatrolRoute { TerritoryId = map.MapID, MapId = zone.Value.Map.RowId,
                 Name = zone.Value.PlaceName.ValueNullable?.Name.ToString() ?? map.MapName,
                 Expansion = (int)zone.Value.ExVersion.RowId,
                 MapScale = _hunts.GetMapZoneScale(map.MapID),
                 Points = map.Positions.Where(p => p.A || p.B).GroupBy(p => p.Position)
-                    .Select(g => new PatrolPoint { MapPosition = g.Key, ForA = g.Any(p => p.A), ForB = g.Any(p => p.B) }).ToList() });
+                    .Select(g => new PatrolPoint { MapPosition = g.Key, ForA = g.Any(p => p.A), ForB = g.Any(p => p.B) }).ToList() };
+            Maps.Add(route);
+            _mapsByTerritory[route.TerritoryId] = route;
         }
+        _framework.Update += ObserveCurrentInstance;
+    }
+
+    private void ObserveCurrentInstance(IFramework framework)
+    {
+        var now = Environment.TickCount64;
+        if (now < _nextInstanceObservation) return;
+        _nextInstanceObservation = now + 500;
+        if (!_client.IsLoggedIn || !_player.IsLoaded || _objects.LocalPlayer == null ||
+            _client.TerritoryType == 0 || _client.MapId == 0 || _condition[ConditionFlag.BetweenAreas] ||
+            _condition[ConditionFlag.BetweenAreas51] || _condition[ConditionFlag.LoggingOut] ||
+            _condition[ConditionFlag.ReadyingVisitOtherWorld] || _condition[ConditionFlag.WaitingToVisitOtherWorld]) return;
+        _mapInstances.Observe(_player.CurrentWorld.RowId, _client.TerritoryType, MapHelpers.CurrentInstance);
+    }
+
+    internal IReadOnlyList<uint> GetMapInstances(uint world, uint territory)
+    {
+        var records = _trains.GetTrainRecords(world);
+        return _mapInstances.Instances(world, territory,
+            _sTrains == null ? records : records.Concat(_sTrains.GetTrainRecords(world)));
     }
 
     private void OnWorldDeleted(uint id) { if (id == Context.World && Session.Active) Session.Stop("已删除当前服记录，停止找怪"); }
@@ -232,10 +281,18 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         return new("找怪扫描点", 0, route.TerritoryId, route.MapId, Context.Instance, route.Name, Vector2.Zero,
             DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, destination);
     }
-    public bool BeginCoveragePath(PatrolRoute route, Vector3 destination) => _navigation.BeginCoveragePath(CoverageTarget(route, destination));
+    public bool BeginCoveragePath(PatrolRoute route, Vector3 destination)
+    {
+        var safeDestination = _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId));
+        return _navigation.BeginCoveragePath(CoverageTarget(route, safeDestination));
+    }
     public List<Vector3>? TakeCoveragePath() => _navigation.TakeCoveragePath();
-    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path) =>
-        path.Count > 0 && _navigation.FollowCoveragePath(CoverageTarget(route, path[^1]), path);
+    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path)
+    {
+        if (path.Count == 0) return false;
+        var lifted = _navigation.LiftFlightPath(path, PatrolTravelPlanner.FlightClearance(route.TerritoryId));
+        return _navigation.FollowCoveragePath(CoverageTarget(route, lifted[^1]), lifted);
+    }
 
     private IGameObject? GetRubySeaFerry() => _objects.FirstOrDefault(o => o.ObjectKind == ObjectKind.EventNpc &&
         o.BaseId == DRScanRules.RubySeaFerryNpc &&
@@ -364,11 +421,19 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             if ((_config.HuntDeathMonitoring || _config.HuntSDeathMonitoring) && now >= _nextDeath)
             {
                 _nextDeath = now + 500;
-                var observations = _objects.OfType<IBattleNpc>()
-                    .Select(n => new HuntObservation(n.NameId, n.Position, n.CurrentHp, n.MaxHp)).ToList();
-                if (_config.HuntDeathMonitoring && _deaths.Update(Context, _trains.GetAllTrainRecords(), observations, now))
+                var context = Context;
+                // During verification only the patrol may decide the result for an A record.
+                var monitorA = _config.HuntDeathMonitoring && !_trains.RecordingSuppressed;
+                IReadOnlyList<HuntTrainMob> aRecords = monitorA ? _trains.GetAllTrainRecords() : Array.Empty<HuntTrainMob>();
+                IReadOnlyList<HuntTrainMob> sRecords = _config.HuntSDeathMonitoring && _sTrains != null ? _sTrains.GetAllTrainRecords() : Array.Empty<HuntTrainMob>();
+                var hasInZone = context.LoggedIn && context.Ready && context.World != 0 &&
+                    (HasRecordInZone(aRecords, context) || HasRecordInZone(sRecords, context));
+                IReadOnlyList<HuntObservation> observations = hasInZone
+                    ? _objects.OfType<IBattleNpc>().Select(n => new HuntObservation(n.NameId, n.Position, n.CurrentHp, n.MaxHp)).ToList()
+                    : Array.Empty<HuntObservation>();
+                if (monitorA && _deaths.Update(context, aRecords, observations, now, _trains.CanRecord, _trains.AllowsRecording))
                     _trains.SaveHuntTrainRecord();
-                if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(Context,_sTrains.GetAllTrainRecords(),observations,now))
+                if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(context, sRecords, observations, now, _sTrains.RecordTrain))
                     _sTrains.SaveHuntTrainRecord();
             }
             if (!_config.HuntDeathMonitoring) _deaths.Reset();
@@ -380,6 +445,17 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             Session.Stop($"找怪暂停：{ex.Message}");
             PluginLog.Warning(ex, "Hunt automation stopped");
         }
+    }
+
+    private static bool HasRecordInZone(IReadOnlyList<HuntTrainMob> records, PatrolContext context)
+    {
+        for (var i = 0; i < records.Count; i++)
+        {
+            var m = records[i];
+            if (m.WorldID == context.World && m.TerritoryID == context.Territory && m.MapID == context.Map && m.Instance == context.Instance)
+                return true;
+        }
+        return false;
     }
 
     private IReadOnlyList<PatrolCrystal> AvailableCrystals(uint territory, HashSet<uint>? unlocked = null)
@@ -438,7 +514,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         if (_navigation.OwnsMovement) return "请先停止移动";
 
         var context = Context;
-        if (!context.LoggedIn || !context.Ready || context.InCombat || context.Dead || context.World == 0 || _worldTravel.Busy)
+        if (!context.LoggedIn || !context.Ready || context.InCombat || context.Dead || context.World == 0 || _drTravel.Busy)
             return "角色当前无法传送，请等待加载或当前操作完成";
         currentWorld = context.World;
         return string.Empty;
@@ -457,7 +533,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             _retryTeleportCatalogAt = Environment.TickCount64 + 2000;
         }
         if (!_teleportWorlds.TryGetValue(targetWorld, out destinationWorld)) return "该记录的服务器无法访问";
-        return _worldTravel.VisitProblem(destinationWorld);
+        return _drTravel.VisitProblem(destinationWorld);
     }
 
     public bool TryHuntTeleport(HuntTrainMob mob, out string error)
@@ -500,17 +576,104 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         destination = point.Position ?? default;
         if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out _)) return false;
-        destination = PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, _condition[ConditionFlag.InFlight]);
+        if (_condition[ConditionFlag.InFlight])
+            destination = _navigation.CoverageNavigationReady
+                ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
+                : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
         return true;
     }
 
     public IReadOnlyList<PatrolDetection> KnownDetections(bool rankA, bool rankB)
     {
-        var c = Context; var now = DateTime.UtcNow;
-        return _trains.GetTrainRecords(c.World).Where(m => PatrolTravelPlanner.RecentLivingScan(m, c, now) && _hunts.IsHunt(m.MobID))
+        var c = Context;
+        return _trains.GetTrainRecords(c.World)
+            .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, c.World, c.Territory, c.Map, c.Instance) && _hunts.IsHunt(m.MobID))
             .Where(m => rankA && _hunts.GetHuntRank(m.MobID) == HuntRank.A || rankB && _hunts.GetHuntRank(m.MobID) == HuntRank.B)
             .Select(m => new PatrolDetection(m.MobID, _hunts.GetHuntRank(m.MobID) == HuntRank.A, m.WorldPosition)).ToList();
     }
+
+    public IReadOnlyList<PatrolDetection> RecordedDetections(uint worldId, PatrolRoute route, uint? instance, bool rankA, bool rankB) =>
+        _trains.GetTrainRecords(worldId)
+            .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, worldId, route.TerritoryId, route.MapId, instance) && _hunts.IsHunt(m.MobID))
+            .Where(m => rankA && _hunts.GetHuntRank(m.MobID) == HuntRank.A || rankB && _hunts.GetHuntRank(m.MobID) == HuntRank.B)
+            .Select(m => new PatrolDetection(m.MobID, _hunts.GetHuntRank(m.MobID) == HuntRank.A, m.WorldPosition)).ToList();
+
+    // Quick verification follows the A train, independently of the finder's saved filters.
+    internal void StartRecordedPatrol()
+    {
+        if (_disposed || Session.Active) return;
+        if (CrystalTravelPending) { Session.Stop(CrystalTravelStatus); return; }
+        var worlds = _trains.GetWorlds().Where(w => w.WorldID != 0).ToDictionary(w => w.WorldID);
+        var order = new List<uint>(_config.HuntTrainWorldTabOrder ?? new());
+        WorldTabOrder.Synchronize(order, worlds.Keys);
+        Session.Start(Array.Empty<PatrolRoute>(), new PatrolOptions
+        {
+            RouteMode = PatrolRouteMode.RecordedPatrol,
+            Worlds = order.Select(id => worlds[id]).ToList(),
+            ExpansionFilter = -1,
+            SmartTeleport = _config.HuntFinderSmartTeleport,
+            TeleportSeconds = _config.HuntFinderTeleportSeconds,
+            WaitMs = 5000
+        }, Environment.TickCount64);
+    }
+
+    public IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter)
+    {
+        if (worldId == 0) return Array.Empty<PatrolRecordedTarget>();
+        var targets = new List<PatrolRecordedTarget>();
+        foreach (var mob in _trains.GetTrainRecords(worldId))
+        {
+            if (mob.Dead || mob.TerritoryID == 0 || mob.MapID == 0 || !_hunts.IsHunt(mob.MobID) || _hunts.GetHuntRank(mob.MobID) != HuntRank.A)
+                continue;
+            var expansion = _mapsByTerritory.TryGetValue(mob.TerritoryID, out var route) ? route.Expansion : 0;
+            if (expansionFilter >= 0 && expansion != expansionFilter) continue;
+            var mapName = route?.Name ?? (!string.IsNullOrWhiteSpace(mob.MapName) ? mob.MapName : MapHelpers.GetMapName(mob.TerritoryID));
+            targets.Add(new PatrolRecordedTarget(
+                mob.WorldID, mob.TerritoryID, mob.MapID, mob.Instance,
+                mob.MobID, mob.Name, mapName, expansion, mob.Position, mob.WorldPosition));
+        }
+        return targets;
+    }
+
+    public void GetRecordedPatrolCounts(IReadOnlyList<uint> worldIds, int expansionFilter,
+        out int worldHits, out int mapCount, out int targetCount)
+    {
+        worldHits = 0; mapCount = 0; targetCount = 0;
+        if (worldIds.Count == 0) return;
+        HashSet<uint>? worldMaps = null;
+        for (var i = 0; i < worldIds.Count; i++)
+        {
+            var worldId = worldIds[i];
+            if (worldId == 0) continue;
+            var duplicate = false;
+            for (var prev = 0; prev < i; prev++)
+                if (worldIds[prev] == worldId) { duplicate = true; break; }
+            if (duplicate) continue;
+            var records = _trains.GetTrainRecords(worldId);
+            if (records.Count == 0) continue;
+            worldMaps?.Clear();
+            var hitsInWorld = 0;
+            for (var j = 0; j < records.Count; j++)
+            {
+                var mob = records[j];
+                if (mob.Dead || mob.TerritoryID == 0 || mob.MapID == 0 || !_hunts.IsHunt(mob.MobID) || _hunts.GetHuntRank(mob.MobID) != HuntRank.A)
+                    continue;
+                var expansion = _mapsByTerritory.TryGetValue(mob.TerritoryID, out var route) ? route.Expansion : 0;
+                if (expansionFilter >= 0 && expansion != expansionFilter) continue;
+                hitsInWorld++;
+                (worldMaps ??= new HashSet<uint>()).Add(mob.TerritoryID);
+            }
+            if (hitsInWorld == 0) continue;
+            worldHits++;
+            targetCount += hitsInWorld;
+            mapCount += worldMaps!.Count;
+        }
+    }
+
+    public bool MarkRecordedTargetDead(PatrolRecordedTarget target) =>
+        _trains.MarkPatrolMissingDead(target.WorldId, target.MobId, target.TerritoryId, target.MapId, target.Instance) != null;
+
+    public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => true;
 
     public bool Teleport(PatrolRoute route, out string error) => Teleport(route,
         PlanTeleport(route, route.Points[0], new PatrolOptions()), out error);
@@ -568,8 +731,10 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         destination = point.Position ?? default; error = string.Empty;
         if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out error)) return false;
-        if (!point.IsObservationPoint)
-            destination = PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, _condition[ConditionFlag.InFlight]);
+        if (!point.IsObservationPoint && _condition[ConditionFlag.InFlight])
+            destination = _navigation.CoverageNavigationReady
+                ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
+                : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
         var world = _trains.GetCurrentWorld();
         var target = new HuntTrainMob("找怪扫描点", 0, route.TerritoryId, route.MapId, Context.Instance, route.Name,
             point.MapPosition, DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, destination);
@@ -580,6 +745,34 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
 
     public void StopNavigation() => _navigation.Stop();
 
+    public void SetPatrolRecording(bool enabled)
+    {
+        if (!enabled) _trains.RecordTrain = false;
+        else _trains.StartFinderRecording((world, mob, territory) =>
+            Session.AcceptsRecording(world, territory, _hunts.GetARankVersion(mob).HasValue));
+    }
+    void IPatrolHost.SuppressRecordingForVerification(bool active)
+    {
+        _trains.RecordingSuppressed = active;
+        _deaths.Reset();
+    }
+    bool IPatrolHost.PatrolRecording => _trains.RecordTrain;
+    internal Action<uint, IReadOnlyList<PatrolRoute>>? PreloadSonarA { get; set; }
+
+    void IPatrolHost.PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes)
+    {
+        if (_disposed || !_trains.CanRecord || PreloadSonarA == null) return;
+        try
+        {
+            if (_trains.CurrentWorldId == worldId) PreloadSonarA(worldId, routes);
+        }
+        catch (Exception ex)
+        {
+            // Sonar is optional. A missing or incompatible provider must not cancel a live patrol.
+            PluginLog.Warning(ex, "Could not preload Sonar A ranks for world {World}", worldId);
+        }
+    }
+
     public IReadOnlyList<PatrolDetection> Scan(bool rankA, bool rankB)
     {
         var result = new List<PatrolDetection>();
@@ -589,8 +782,21 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             if (npc.CurrentHp == 0 || !_hunts.IsHunt(npc.NameId)) continue;
             var rank = _hunts.GetHuntRank(npc.NameId);
             if (!(rankA && rank == HuntRank.A) && !(rankB && rank == HuntRank.B)) continue;
-            _trains.AddMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
+            if (_trains.CanRecord)
+                _trains.RecordScannedLivingMob(npc, c.Territory, c.Map, c.Instance, MapHelpers.GetMapName(c.Territory), _hunts.GetMapZoneScale(c.Territory));
             result.Add(new PatrolDetection(npc.NameId, rank == HuntRank.A, npc.Position));
+        }
+        return result;
+    }
+
+    public IReadOnlyList<PatrolDetection> ScanCorpses(bool rankA)
+    {
+        if (!rankA) return Array.Empty<PatrolDetection>();
+        var result = new List<PatrolDetection>();
+        foreach (var npc in _objects.OfType<IBattleNpc>())
+        {
+            if (npc.CurrentHp != 0 || npc.MaxHp == 0 || !_hunts.IsHunt(npc.NameId) || _hunts.GetHuntRank(npc.NameId) != HuntRank.A) continue;
+            result.Add(new PatrolDetection(npc.NameId, true, npc.Position));
         }
         return result;
     }
@@ -598,9 +804,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        PreloadSonarA = null;
+        _framework.Update -= ObserveCurrentInstance;
         _preview = null;
-        _crystalTravel.Cancel("插件已卸载");
         Session.Stop("插件已卸载");
+        _crystalTravel.Cancel("插件已卸载");
         EndCoverage();
         _gameConfig.SystemChanged -= OnSystemConfigChanged;
         _trains.ManualDeadStateChanged -= _deaths.ManualChange;

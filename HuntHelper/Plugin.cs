@@ -1,7 +1,9 @@
 using Dalamud.Game.Command;
+using Dalamud.Interface.ManagedFontAtlas;
 using Dalamud.IoC;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
@@ -20,6 +22,7 @@ using HuntHelper.Utilities;
 using System;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 
 namespace HuntHelper
 {
@@ -47,16 +50,19 @@ namespace HuntHelper
         private readonly NearbyPlayerCounter _nearbyPlayers;
         private long _nextTrainScan;
         private long _nextNativeSnapshot;
+        private readonly Action<string, Vector2> _saveNativeSize;
         private string? _lastTrainScanError;
         private Configuration Configuration { get; init; }
         private MapUI MapUi { get; init; }
         private HuntTrainUI HuntTrainUI { get; init; }
         private HuntTrainUI SRankUI { get; init; }
+        private readonly IFontHandle? _copyLabelFont;
         private NativeTrainRuntime NativeTrains { get; init; }
         private TrainManager SRankManager { get; init; }
         private HuntPointMacroManager PointMacros { get; init; }
         private HuntPointMacroUI PointMacroUI { get; init; }
         private SonarChatRecorder SonarRecorder { get; init; }
+        private EorzeaChatClock EorzeaClock { get; init; }
         private HuntAutomationManager Automation { get; init; }
         private HuntFinderUI HuntFinderUI { get; init; }
         private HuntFinderPreviewUI HuntFinderPreviewUI { get; } = new();
@@ -71,11 +77,11 @@ namespace HuntHelper
         private NavigationStopCommandObserver StopCommandObserver { get; init; }
         private NavigationManager NavigationManager { get; init; }
 
-        public static ICallGateSubscriber<uint, byte, bool> TeleportIpc { get; private set; }
+        public static ICallGateSubscriber<uint, byte, bool> TeleportIpc { get; private set; } = null!;
         public static string PluginDir { get; set; } = string.Empty;
 
         private SubmitDataPrompt SubmitDataPrompt { get; set; }
-        private DebugUI DebugUI { get; set; }
+        private DebugUI DebugUI { get; set; } = null!;
 
 
         public Plugin(
@@ -94,7 +100,9 @@ namespace HuntHelper
             IPluginLog pluginLog,
             IAetheryteList aeth,
             IGameConfig gameConfig,
-            IGameInteropProvider gameInterop)
+            IGameInteropProvider gameInterop,
+            ISigScanner scanner,
+            ITargetManager targets)
         {
             this.CommandManager = commandManager;
             PluginInterface = pluginInterface;
@@ -105,7 +113,7 @@ namespace HuntHelper
             PluginLog.Logger = pluginLog;
 
             if (pluginInterface.InstalledPlugins.Any(plugin => plugin.InternalName == "HuntHelperCN" && plugin.IsLoaded))
-                throw new InvalidOperationException("请先在卫月停用旧版 HuntHelperCN，再启用 RankA helper。");
+                throw new InvalidOperationException("请先在卫月停用旧版 HuntHelperCN，再启用 RankA/S Helper。");
 
             PluginDir = pluginInterface.AssemblyLocation.Directory?.FullName!;
 
@@ -149,7 +157,7 @@ namespace HuntHelper
             };
             SRankManager = new TrainManager(chatGui, gameGui, Path.Combine(pluginInterface.ConfigDirectory.FullName,"SRankTrain.json"),
                 playerState, mob => HuntManager.GetSRankVersion(mob.MobID).HasValue);
-            SonarRecorder = new SonarChatRecorder(chatGui,clientState,dataManager,HuntManager,TrainManager,SRankManager,Configuration);
+            EorzeaClock = new EorzeaChatClock(chatGui);
 
             MapUi = new MapUI(this.Configuration, clientState, playerState, objectTable, HuntManager, MapDataManager, gameGui);
             var stopCompatibility = new VnavmeshStopCompatibility(commandManager);
@@ -157,35 +165,103 @@ namespace HuntHelper
                 () => condition[ConditionFlag.InFlight], stopCompatibility.Resolve, IsFlightUnlocked,
                 () => condition[ConditionFlag.Mounted] && Control.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly,
                 () => RequestHuntMount(condition));
-            StopCommandObserver = new NavigationStopCommandObserver(gameInterop, NavigationManager);
+            StopCommandObserver = new NavigationStopCommandObserver(gameInterop, NavigationManager,
+                new TextCoordinateChat(new ChatCoordinateMaps(dataManager, clientState)),
+                () => Configuration.ConvertTextMapCoordinates && clientState.IsLoggedIn, gameGui);
             Automation = new HuntAutomationManager(clientState, playerState, objectTable, condition, aeth, dataManager,
                 TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, SRankManager);
+            SonarRecorder = new SonarChatRecorder(chatGui, clientState, dataManager, HuntManager, TrainManager, SRankManager,
+                Configuration, Automation.GetMapInstances)
+            {
+                ReadSnapshot = new SonarLiveReader(commandManager).TryRead,
+                NestReader = new NestLiveReader(),
+                ResolveMap = territory =>
+                {
+                    var zone = dataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(territory);
+                    if (zone == null || zone.Value.Map.ValueNullable is not { } map || map.TerritoryType.RowId != territory)
+                        return default;
+                    return new(zone.Value.Map.RowId, map.SizeFactor, (int)zone.Value.ExVersion.RowId, MapHelpers.GetMapName(territory));
+                },
+                SaveWorldOrder = Configuration.Save,
+                AcceptPatrolA = (world, territory, map, expansion) => !Automation.Session.Active ||
+                    Automation.Session.AcceptsSonarA(world, territory, map, expansion),
+            };
+            Automation.PreloadSonarA = SonarRecorder.PreloadA;
             HuntFinderUI = new HuntFinderUI(Automation, Configuration);
-            HuntFinderUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             Configuration.PointMacros ??= new();
-            if (Configuration.PointMacros.UpgradeLegacyDefaults()) Configuration.Save();
-            PointMacros = new HuntPointMacroManager(Configuration, playerState, clientState, framework);
+            var macroDefaultsChanged = Configuration.PointMacros.UpgradeLegacyDefaults();
+            macroDefaultsChanged |= Configuration.UpgradeRiftMacroDefault();
+            if (macroDefaultsChanged) Configuration.Save();
+            PointMacros = new HuntPointMacroManager(Configuration, playerState, clientState, framework)
+            {
+                FormatName = GameHuntNameMask.Create(scanner, clientState, pluginLog),
+                IsCurrentTarget = mob => targets.Target is IBattleNpc npc &&
+                    npc.NameId == mob.MobID && npc.Name.TextValue == mob.Name
+            };
             PointMacroUI = new HuntPointMacroUI(Configuration.PointMacros, Configuration.Save, () => PointMacros.Busy, () => PointMacros.Status, PointMacros.Cancel,
                 (text, rank) => PointMacros.SendTemplate(text, (rank == "S" ? SRankUI : HuntTrainUI)?.SelectedMacroMob, rank),
-                rank => (rank == "S" ? SRankUI : HuntTrainUI)?.SelectedMacroMob is { } mob
-                    ? $"使用当前选中怪物：{mob.WorldName} · {mob.Name}（{(rank == "S" ? "HHS" : "HHT")}）"
-                    : $"来源 {(rank == "S" ? "HHS" : "HHT")} 暂无选中怪物；可发送不含怪物变量的文字宏");
-            HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.Open, () => Automation.Session.Active,
+                selectedSMob: () => SRankUI?.SelectedMacroMob, currentWorld: () => playerState.CurrentWorld.RowId);
+            PointMacroUI.FormatHuntName = PointMacros.DisplayName;
+            PointMacroUI.TargetPlayer = () =>
+            {
+                if (targets.Target is not IPlayerCharacter player) return null;
+                var home = player.HomeWorld;
+                if (home.RowId == 0 || home.ValueNullable is not { } world) return null;
+                return (player.Name.TextValue, home.RowId, world.Name.ToString());
+            };
+            PointMacroUI.ThanksWorlds = () =>
+            {
+                var worlds = MapHelpers.GetImportableWorlds(playerState.CurrentWorld.RowId, out var chineseRegion);
+                return HuntFinderWorldCatalog.ForTriggerThanks(worlds, chineseRegion);
+            };
+            PointMacroUI.ReadRiftMacro = () => Configuration.RiftMacro;
+            PointMacroUI.WriteRiftMacro = Configuration.SaveRiftMacro;
+            HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.ToggleWindow, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
-                () => { var c = Automation.Context; return (c.World, c.Territory, c.Instance, c.Ready && c.LoggedIn); },
-                relayStatus:()=>SonarRecorder.AStatus,openOther:()=>{if(SRankUI is { } ui) ui.HuntTrainWindowVisible=true;}, macros: PointMacros, openMacros: () => PointMacroUI.Open("A"));
-            SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},()=>Automation.Session.Active,
-                ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster,
-                ()=>{var c=Automation.Context;return(c.World,c.Territory,c.Instance,c.Ready&&c.LoggedIn);},"S",
-                ()=>SonarRecorder.SStatus,()=>HuntTrainUI.HuntTrainWindowVisible=true, PointMacros, () => PointMacroUI.Open("S"));
+                relayStatus: () => SonarRecorder.CombinedAStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
+            HuntTrainUI.StartARecording = custom => HuntFinderUI.RequestRecording(custom,
+                (worlds, version) => TrainManager.StartManualARecording(worlds, version, HuntManager.GetARankVersion));
+            SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
+                ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
+                () => SonarRecorder.CombinedSStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
+            EorzeaClock.PublicEtAnnounced += minute =>
+            {
+                if (!clientState.IsLoggedIn || !playerState.IsLoaded || condition[ConditionFlag.BetweenAreas] ||
+                    condition[ConditionFlag.BetweenAreas51] || condition[ConditionFlag.LoggingOut]) return;
+                SRankUI.AcceptPublicEt(minute, playerState.CurrentWorld.RowId, clientState.TerritoryType, MapHelpers.CurrentInstance);
+            };
+            PointMacroUI.SendBoundThanks = (line, guard) =>
+            {
+                PointMacros.SendTemplate(line, null, "S", () =>
+                {
+                    if (!guard()) throw new InvalidOperationException("触发人已变更，已取消感谢");
+                    return true;
+                });
+                return PointMacros.Status;
+            };
+            SRankUI.EditTrigger = PointMacroUI.OpenTriggerEditor;
+            SRankUI.LeaderThanksState = PointMacroUI.LeaderThanksState;
+            SRankUI.ThankLeader = PointMacroUI.ThankLeader;
+            SRankUI.ChooseThanks = PointMacroUI.OpenThanksChoices;
+            PointMacroUI.SaveTrigger = (mob, people) =>
+                SRankUI.SelectedMacroMob == mob && SRankManager.SaveTrigger(mob, people);
+            var riftStops = new HuntRiftStore(Configuration.RiftStops ??= new(), Configuration.Save);
+            SRankUI.RiftWindow = new NarrowRiftUI(riftStops, new BearNarrowRiftClient(), () => PointMacros.Busy, (stop, requireSaved) =>
+                {
+                    PointMacros.SendRiftPoint(riftStops, stop, requireSaved);
+                    return PointMacros.Status;
+                }, () => Configuration.RiftMacro, Configuration.SaveRiftMacro, () => playerState.CurrentWorld.RowId);
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
+            bool GameReadyForWindows() => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
+                playerState.CurrentWorld.RowId != 0 && clientState.TerritoryType != 0 && !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51] &&
+                !condition[ConditionFlag.LoggingOut] && !gameGui.GameUiHidden;
+            _saveNativeSize = SaveNativeSize;
             NativeTrains = new NativeTrainRuntime(pluginInterface, framework, pluginLog,
                 Configuration.NativeTrainWindowSize, Configuration.SRankTrain.NativeTrainWindowSize,
                 Configuration.NativeFinderWindowSize, Configuration.NativeMacroWindowSize,
-                () => clientState.IsLoggedIn && playerState.IsLoaded && objectTable.LocalPlayer != null &&
-                    clientState.TerritoryType != 0 && !condition[ConditionFlag.BetweenAreas] &&
-                    !condition[ConditionFlag.BetweenAreas51] && !gameGui.GameUiHidden);
+                GameReadyForWindows, () => GameReadyForWindows() && !condition[ConditionFlag.ReadyingVisitOtherWorld] &&
+                    !condition[ConditionFlag.WaitingToVisitOtherWorld] ? playerState.CurrentWorld.RowId : 0, () => Automation.Session.Active);
             CounterUI = new CounterUI(clientState, chatGui, gameGui, Configuration, objectTable, fateTable);
             SpawnPointFinderUI = new SpawnPointFinderUI(MapDataManager, Configuration);
             PointerUI = new PointerUI(HuntManager, Configuration, gameGui);
@@ -214,6 +290,19 @@ namespace HuntHelper
             CommandManager.AddHandler(CounterCommand, new CommandInfo(CounterWindowCommand) { HelpMessage = GuiResources.PluginText["/hhc helpmessage"] });
             CommandManager.AddHandler(SpawnPointCommand, new CommandInfo(SpawnPointWindowCommand) { HelpMessage = GuiResources.PluginText["/hhr helpmessage"] });
 
+            // Some CN font atlases trim the first stroke of 复. Load only these four
+            // glyphs for the S conductor button. Push falls back to the active font if unavailable.
+            var chinese = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "msyhbd.ttc");
+            if (File.Exists(chinese))
+            {
+                _copyLabelFont = pluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(step => step.OnPreBuild(tk =>
+                    tk.AddFontFromFile(chinese, new SafeFontConfig
+                    {
+                        SizePx = Dalamud.Interface.UiBuilder.DefaultFontSizePx,
+                        GlyphRanges = ['制', '制', '复', '复', '序', '序', '车', '车', 0],
+                    })));
+                SRankUI.CopyLabelFont = () => _copyLabelFont.Push();
+            }
             pluginInterface.UiBuilder.Draw += DrawUI;
             pluginInterface.UiBuilder.OpenConfigUi += OpenMapUI;
             pluginInterface.UiBuilder.OpenMainUi += OpenHuntTrainUI;
@@ -236,6 +325,7 @@ namespace HuntHelper
         public void Dispose()
         {
             PluginInterface.UiBuilder.Draw -= DrawUI;
+            _copyLabelFont?.Dispose();
             PluginInterface.UiBuilder.OpenConfigUi -= OpenMapUI;
             PluginInterface.UiBuilder.OpenMainUi -= OpenHuntTrainUI;
             NativeTrains.Dispose();
@@ -247,6 +337,7 @@ namespace HuntHelper
 
             IpcSystem.Dispose();
             SonarRecorder.Dispose();
+            EorzeaClock.Dispose();
             PointMacros.Dispose();
             Automation.Dispose();
             StopCommandObserver.Dispose();
@@ -270,6 +361,7 @@ namespace HuntHelper
             CommandManager.RemoveHandler("/hhsn");
             CommandManager.RemoveHandler("/hhsna");
             CommandManager.RemoveHandler(NextHuntInTrainCommand);
+            CommandManager.RemoveHandler(NextHuntInTrainAetheryteCommand);
             CommandManager.RemoveHandler(CounterCommand);
             CommandManager.RemoveHandler(SpawnPointCommand);
 
@@ -278,31 +370,20 @@ namespace HuntHelper
         }
 
         private void DebugWindowCommand(string command, string args) => DebugUI.RandomDebugWindowVisisble = !DebugUI.RandomDebugWindowVisisble;
-        private void HuntMapCommand(string command, string args)
-        {
-            MapUi.MapVisible = !MapUi.MapVisible;
-            Configuration.MapWindowVisible = MapUi.MapVisible;
-
-            //todo idk delete this or comment out after dawntrail maps done
-            if (MapUi.MapVisible) MapUi.CheckMapImageVer();
-        }
-        private void OpenMapUI()
-        {
-            MapUi.MapVisible = true;
-            Configuration.MapWindowVisible = true;
-            MapUi.CheckMapImageVer();
-        }
+        private void HuntMapCommand(string command, string args) => MapUi.ToggleWindow();
+        private void OpenMapUI() => MapUi.MapVisible = true;
 
         private void OpenHuntTrainUI() => HuntTrainUI.HuntTrainWindowVisible = true;
 
         private void ToggleHuntTrainUI(HuntTrainUI window, bool sRank = false)
         {
             if (window.HuntTrainWindowVisible && Configuration.UseNativeHuntWindows && NativeTrains.IsTrainCloseLocked(sRank)) return;
-            window.HuntTrainWindowVisible = !window.HuntTrainWindowVisible;
+            window.ToggleWindow();
         }
 
         private void ScanHuntTrain()
         {
+            if (!TrainManager.CanRecord && !SRankManager.RecordTrain) return;
             var now = Environment.TickCount64;
             if (now < _nextTrainScan) return;
             _nextTrainScan = now + 250;
@@ -316,8 +397,8 @@ namespace HuntHelper
                 foreach (var obj in ObjectTable)
                     if (obj is IBattleNpc mob && HuntManager.IsHunt(mob.NameId))
                     {
-                        HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
-                        if(mob.CurrentHp>0 && HuntManager.GetSRankVersion(mob.NameId).HasValue)
+                        if (TrainManager.CanRecord) HuntManager.AddToTrain(mob, territory, ClientState.MapId, instance, name, scale);
+                        if (SRankManager.RecordTrain && !mob.IsDead && mob.CurrentHp > 0 && mob.MaxHp > 1 && HuntManager.GetSRankVersion(mob.NameId).HasValue)
                             SRankManager.ObserveMob(mob,true,territory,ClientState.MapId,instance,name,scale);
                     }
                 _lastTrainScanError = null;
@@ -360,20 +441,35 @@ namespace HuntHelper
         private void CounterWindowCommand(string _, string __) => CounterUI.WindowVisible = !CounterUI.WindowVisible;
         private void SpawnPointWindowCommand(string _, string __) => SpawnPointFinderUI.WindowVisible = !SpawnPointFinderUI.WindowVisible;
 
-        private void DrawUI()
+        private void SaveNativeSize(string rank, Vector2 size)
         {
-            NativeTrains.Drain(HuntTrainUI, SRankUI, HuntFinderUI, PointMacroUI, (rank, size) =>
+            if (rank == "Finder")
             {
-                if (rank == "Finder") { if (Configuration.NativeFinderWindowSize != size) { Configuration.NativeFinderWindowSize = size; Configuration.Save(); } return; }
-                if (rank == "Macro") { if (Configuration.NativeMacroWindowSize != size) { Configuration.NativeMacroWindowSize = size; Configuration.Save(); } return; }
+                if (Configuration.NativeFinderWindowSize == size) return;
+                Configuration.NativeFinderWindowSize = size;
+            }
+            else if (rank == "Macro")
+            {
+                if (Configuration.NativeMacroWindowSize == size) return;
+                Configuration.NativeMacroWindowSize = size;
+            }
+            else
+            {
                 var settings = rank == "S" ? Configuration.SRankTrain : Configuration;
                 if (settings.NativeTrainWindowSize == size) return;
-                settings.NativeTrainWindowSize = size; Configuration.Save();
-            });
+                settings.NativeTrainWindowSize = size;
+            }
+            Configuration.Save();
+        }
+
+        private void DrawUI()
+        {
+            NativeTrains.Drain(HuntTrainUI, SRankUI, HuntFinderUI, PointMacroUI, _saveNativeSize);
             var native = Configuration.UseNativeHuntWindows && !NativeTrains.Failed;
             HuntTrainUI.NativePresentation = SRankUI.NativePresentation = HuntFinderUI.NativePresentation = PointMacroUI.NativePresentation = native;
             // Recording runs even when the map is closed, collapsed, or fails to draw.
             // Keep train mutations on the same UI tick as row/menu operations.
+            SonarRecorder.TickSRecording(Environment.TickCount64);
             ScanHuntTrain();
             Automation.Tick();
             try
@@ -383,7 +479,7 @@ namespace HuntHelper
                 MapUi.Draw();
                 HuntTrainUI.Draw();
                 SRankUI.Draw();
-                if (!NativeTrains.Failed && Environment.TickCount64 >= _nextNativeSnapshot)
+                if (!NativeTrains.Failed && Environment.TickCount64 >= _nextNativeSnapshot && (!native || NativeTrains.GameReady))
                 {
                     _nextNativeSnapshot = Environment.TickCount64 + 160;
                     NativeTrains.Publish(HuntTrainUI.NativeSnapshot(), SRankUI.NativeSnapshot(), HuntFinderUI.NativeSnapshot(), PointMacroUI.NativeSnapshot());
@@ -408,8 +504,7 @@ namespace HuntHelper
                 PluginLog.Error(e.Message);
                 if (e.StackTrace != null) PluginLog.Error(e.StackTrace);
                 MapUi.MapVisible = false;
-                Configuration.MapWindowVisible = false;
-                HuntTrainUI.HuntTrainWindowVisible = false;
+                if (!native) HuntTrainUI.HuntTrainWindowVisible = false;
                 CounterUI.WindowVisible = false;
                 SpawnPointFinderUI.WindowVisible = false;
             }

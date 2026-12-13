@@ -6,14 +6,24 @@ namespace HuntHelper.Utilities;
 
 public static class WorldTabOrder
 {
-    public static bool Synchronize(List<uint> order, IEnumerable<uint> visibleWorlds)
+    public static bool Synchronize(List<uint> order, IEnumerable<uint> visibleWorlds) =>
+        SynchronizeUnique(order, visibleWorlds.Distinct().ToArray());
+
+    // Tab strips and the fixed toolbar already have unique keys. Keep valid user order in place.
+    internal static bool SynchronizeUnique(List<uint> order, IReadOnlyList<uint> visible)
     {
-        var visible = visibleWorlds.Distinct().ToArray();
-        var updated = order.Where(visible.Contains).Distinct().ToList();
-        updated.AddRange(visible.Where(id => !updated.Contains(id)));
-        if (order.SequenceEqual(updated)) return false;
-        order.Clear();
-        order.AddRange(updated);
+        var kept = 0;
+        for (int i = 0; i < order.Count; i++)
+        {
+            var id = order[i];
+            if (!visible.Contains(id) || order.IndexOf(id, 0, kept) >= 0) continue;
+            if (kept != i) order[kept] = id;
+            kept++;
+        }
+        if (kept == order.Count && kept == visible.Count) return false;
+        order.RemoveRange(kept, order.Count - kept);
+        for (int i = 0; i < visible.Count; i++)
+            if (!order.Contains(visible[i])) order.Add(visible[i]);
         return true;
     }
 

@@ -8,7 +8,14 @@ using System.Numerics;
 
 namespace HuntHelper.Managers.Automation;
 
-public enum PatrolRouteMode { Preset, DRCoverage }
+public enum HuntWorldTravelProvider { DR, Lifestream }
+
+public enum PatrolRouteMode { Preset, DRCoverage, RecordedPatrol }
+
+public sealed record PatrolRecordedTarget(
+    uint WorldId, uint TerritoryId, uint MapId, uint Instance,
+    uint MobId, string MobName, string MapName, int Expansion,
+    Vector2 MapPosition, Vector3? WorldPosition);
 
 public sealed class PatrolPoint
 {
@@ -55,6 +62,10 @@ public sealed record PatrolCoverageCrystal(PatrolCrystal Crystal, Vector2 Positi
 
 public interface IPatrolHost
 {
+    void SetPatrolRecording(bool enabled) { }
+    void SuppressRecordingForVerification(bool active) { }
+    bool PatrolRecording => false;
+    void PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes) { }
     bool BeginCoverage(out string error) { error = string.Empty; return true; }
     bool CoveragePathPending => false;
     bool CoverageNavigationReady => true;
@@ -76,12 +87,14 @@ public interface IPatrolHost
     void DismountAtRubySeaFerry() { }
     bool BoardRubySeaFerry() => false;
     float CoverageSpeed(PatrolOptions options) => 12;
-    string WorldTravelError => "请先启用 DR「快捷跨服」模块";
+    string WorldTravelName => "跨服插件";
+    string WorldTravelError => "请先启用所选跨服插件";
     string WorldTravelStopHint => string.Empty;
     bool WorldTravelBusy => false;
     string WorldVisitProblem(HuntTrainWorld world) => WorldTravelError;
     bool ChangeWorld(HuntTrainWorld world, out string error) { error = WorldTravelError; return false; }
     void AbortWorldTravel() { }
+    void ReleaseWorldTravel() { }
     PatrolContext Context { get; }
     bool Navigating { get; }
     bool NavigationInterrupted => false;
@@ -92,6 +105,13 @@ public interface IPatrolHost
     bool ResolvePoint(PatrolRoute route, PatrolPoint point, out Vector3 destination)
     { destination = point.Position ?? default; return point.Position.HasValue; }
     IReadOnlyList<PatrolDetection> KnownDetections(bool rankA, bool rankB) => Array.Empty<PatrolDetection>();
+    IReadOnlyList<PatrolDetection> RecordedDetections(uint worldId, PatrolRoute route, uint? instance, bool rankA, bool rankB) =>
+        worldId == Context.World && route.TerritoryId == Context.Territory && route.MapId == Context.Map
+            ? KnownDetections(rankA, rankB) : Array.Empty<PatrolDetection>();
+    IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter) => Array.Empty<PatrolRecordedTarget>();
+    bool MarkRecordedTargetDead(PatrolRecordedTarget target) => false;
+    bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => false;
+    IReadOnlyList<PatrolDetection> ScanCorpses(bool rankA) => Array.Empty<PatrolDetection>();
     bool PrepareMount(bool mount, bool takeoff, out string message);
     bool Move(PatrolRoute route, PatrolPoint point, out Vector3 destination, out string error);
     void StopNavigation();
@@ -106,6 +126,8 @@ public sealed class PatrolOptions
     public float TeleportSeconds { get; set; } = 25;
     public bool AdaptiveDetection { get; set; } = true;
     public bool UseRecordedHunts { get; set; } = true;
+    public bool RecheckMissingOnce { get; set; } = true;
+    public int ExpansionFilter { get; set; } = -1;
     public bool RankA { get; set; } = true;
     public bool RankB { get; set; }
     public bool Mount { get; set; } = true;

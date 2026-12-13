@@ -14,7 +14,7 @@ public sealed class HuntPointMacroManager : IDisposable
     private readonly IPlayerState _player;
     private readonly IClientState _client;
     private readonly IFramework _framework;
-    private readonly Queue<(HuntPointChatLine Line, HuntPointChatFlag Flag)> _queue = new();
+    private readonly Queue<(HuntPointChatLine Line, HuntPointChatFlag Flag, Func<bool>? CanSend)> _queue = new();
     private readonly IHuntPointChatHost _chatHost;
     private readonly Func<long> _now;
     private long _nextSend;
@@ -32,18 +32,79 @@ public sealed class HuntPointMacroManager : IDisposable
         _framework.Update += Tick;
     }
 
+    internal Func<string, string>? FormatName { private get; set; }
+    internal Func<HuntTrainMob, bool>? IsCurrentTarget { private get; set; }
+    internal HuntPointMacroSettings Settings => _config.PointMacros;
+    internal (string Template, uint World, bool Filter, int Revision) SPreviewKey =>
+        (Settings.S, _player.IsLoaded ? _player.CurrentWorld.RowId : 0, Settings.SeparateFilteredHuntNames, Settings.ShoutRevision);
+
+    internal string DisplayName(string name) => _config.PointMacros.SeparateFilteredHuntNames
+        ? FormatName?.Invoke(name) ?? name : name;
+
+    // Preserve the game's target token except for an affected name on the actual selected S.
+    internal string FormatTarget(string text, HuntTrainMob station)
+    {
+        if (!text.Contains("<t>", StringComparison.OrdinalIgnoreCase) || !_config.PointMacros.SeparateFilteredHuntNames)
+            return text;
+        var name = DisplayName(station.Name);
+        return name != station.Name && IsCurrentTarget?.Invoke(station) == true
+            ? text.Replace("<t>", name, StringComparison.OrdinalIgnoreCase) : text;
+    }
+
+    private IReadOnlyList<HuntPointChatLine> Prepare(string template, HuntTrainMob? mob, string rank)
+    {
+        var lines = HuntPointMacro.Expand(template, mob, rank, _player.CurrentWorld.RowId, DisplayName);
+        return HuntPointChatDelivery.Build(lines);
+    }
+
+    internal string PreviewNextS(HuntTrainMob next)
+    {
+        if (!_client.IsLoggedIn || !_player.IsLoaded) return "请先登录并等待角色加载";
+        try
+        {
+            var lines = Prepare(_config.PointMacros.S, next, "S");
+            var text = string.Join("\n", lines.Where(l => !l.IsWaitOnly).Select(l => l.Text));
+            if (text.Length == 0) return "预设仅包含等待指令";
+            if (!lines.Any(l => l.UsesFlag)) return text;
+            var map = DisplayName(next.MapName);
+            var instance = next.Instance == 0 ? "" : $" {next.Instance}线";
+            return text + FormattableString.Invariant($"\n<flag>  {map}{instance} ({next.Position.X:0.0}, {next.Position.Y:0.0})");
+        }
+        catch (ArgumentException ex) { return ex.Message; }
+    }
+
     public void Send(HuntTrainMob mob, string rank)
         => SendTemplate(rank == "S" ? _config.PointMacros.S : _config.PointMacros.A, mob, rank);
 
+    internal void SendNextS(STrainLeader leader, string key, HuntTrainMob next)
+    {
+        // Keep the selected S preset and flag together. A Sonar update can arrive while the
+        // click is pending, or between the lines of a user-defined macro.
+        var position = next.Position;
+        SendTemplate(_config.PointMacros.S, next, "S", () =>
+        {
+            if (!leader.StillNext(key, next) || next.Position != position)
+                throw new InvalidOperationException("车序或点位已变更，已取消下一站坐标宏");
+            return true;
+        });
+    }
+
+    internal void SendRiftPoint(HuntRiftStore store, HuntRiftStop stop, bool requireSaved) =>
+        SendTemplate(_config.RiftMacro, stop.AsMacroTarget(), "S",
+            () => store.IsEligible(stop) && (!requireSaved || store.Contains(stop)));
+
     public void SendTemplate(string template, HuntTrainMob? mob, string rank)
+        => SendTemplate(template, mob, rank, null);
+
+    internal void SendTemplate(string template, HuntTrainMob? mob, string rank, Func<bool>? canSend)
     {
         if (Busy) { Status = "坐标宏正在发送，请稍候或取消"; return; }
         try
         {
             if (!_client.IsLoggedIn || !_player.IsLoaded) throw new InvalidOperationException("请先登录并等待角色加载");
-            var lines = HuntPointMacro.Expand(template, mob, rank, _player.CurrentWorld.RowId);
-            // Build and validate the complete snapshot before enqueueing any line.
-            var pending = HuntPointChatDelivery.Build(lines);
+            CheckEligibility(canSend);
+            // Preview and submission expand and validate exactly the same lines.
+            var pending = Prepare(template, mob, rank);
             HuntPointChatFlag flag = default;
             if (pending.Any(line => line.UsesFlag))
             {
@@ -51,7 +112,7 @@ public sealed class HuntPointMacroManager : IDisposable
                 var link = new MapLinkPayload(target.TerritoryID, target.MapID, target.Position.X, target.Position.Y);
                 flag = new(target.TerritoryID, target.MapID, link.RawX / 1000f, link.RawY / 1000f);
             }
-            foreach (var line in pending) _queue.Enqueue((line, flag));
+            foreach (var line in pending) _queue.Enqueue((line, flag, canSend));
             _senderWorld = _player.CurrentWorld.RowId;
             _nextSend = 0;
             _waitUntil = null;
@@ -62,6 +123,12 @@ public sealed class HuntPointMacroManager : IDisposable
     }
 
     public void Cancel() { _queue.Clear(); _waitUntil = null; Status = "已取消剩余坐标宏"; }
+
+    private static void CheckEligibility(Func<bool>? canSend)
+    {
+        if (canSend?.Invoke() == false)
+            throw new InvalidOperationException("狭缝点位已移除或触发期未能核实，请刷新后重选。");
+    }
 
     private void Tick(IFramework _)
     {
@@ -89,6 +156,7 @@ public sealed class HuntPointMacroManager : IDisposable
                     if (nativeCommandSent) return;
                     var chat = HuntPointMacro.IsChatCommand(next.Line.Channel);
                     if (chat && now < _nextSend) return;
+                    CheckEligibility(next.CanSend);
                     HuntPointChatDelivery.Send(next.Line, next.Flag, _chatHost);
                     if (chat) _nextSend = _now() + 1200;
                     else nativeCommandSent = true;

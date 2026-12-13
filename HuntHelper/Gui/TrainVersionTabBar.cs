@@ -14,6 +14,8 @@ public sealed class TrainVersionTabBar
     private readonly List<TrainVersionTabBounds> _bounds = new();
     private readonly List<uint> _defaultOrder = new();
     private readonly TabDragGesture _drag = new();
+    private readonly TrainTabStrip<TrainVersionGroup> _strip = new(g => Key(g.Version), g => g.DisplayLabel);
+    private static uint Key(int? version) => version.HasValue ? (uint)version.Value : uint.MaxValue;
     internal IReadOnlyList<TrainVersionTabBounds> VisibleTabs => _bounds;
 
     public TrainVersionTabAction Draw(IReadOnlyList<TrainVersionGroup> groups, int? selected, float scale = 1, List<uint>? order = null)
@@ -21,21 +23,17 @@ public sealed class TrainVersionTabBar
         _bounds.Clear();
         var result = new TrainVersionTabAction(false, selected);
         order ??= _defaultOrder;
-        static uint Key(int? version) => version.HasValue ? (uint)version.Value : uint.MaxValue;
-        var byId = groups.ToDictionary(g => Key(g.Version));
-        var orderChanged = WorldTabOrder.Synchronize(order, groups.Select(g => Key(g.Version)));
+        var orderChanged = _strip.Synchronize(groups, order);
         if (groups.Count == 0) { _drag.EndFrame(); return result with { OrderChanged = orderChanged }; }
-        if (TrainTabStrip.Begin("TrainVersionTabs", groups.Select(g => g.DisplayLabel), scale, out var height))
+        if (_strip.Begin("TrainVersionTabs", order, scale, out var height))
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            foreach (var id in order.ToArray())
+            foreach (var (id, group, label, width) in _strip.Tabs)
             {
-                var group = byId[id];
-                var label = group.DisplayLabel;
                 if (_bounds.Count > 0) ImGui.SameLine();
                 var theme = group.Version == selected ? accent : neutral;
-                var clicked = theme.Button($"{label}###Version{group.Version?.ToString() ?? "All"}", new(TrainTabStrip.ButtonWidth(label), height));
+                var clicked = theme.Button($"{label}###Version{group.Version?.ToString() ?? "All"}", new(width, height));
                 _drag.RegisterItem(id);
                 if (clicked && !_drag.Dragging)
                     result = new TrainVersionTabAction(true, group.Version);
@@ -54,9 +52,9 @@ public sealed class TrainVersionTabBar
                     ImGui.EndPopup();
                 }
             }
-            orderChanged |= _drag.Finish(order, _bounds.Select(b => (Key(b.Version), b.Min, b.Max)), scale);
+            if (_drag.Dragging) orderChanged |= _drag.Finish(order, _bounds.Select(b => (Key(b.Version), b.Min, b.Max)), scale);
         }
-        TrainTabStrip.End();
+        _strip.End();
         _drag.EndFrame();
         return result with { OrderChanged = orderChanged };
     }

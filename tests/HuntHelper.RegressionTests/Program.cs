@@ -10,7 +10,7 @@ using HuntHelper.Utilities;
 using Newtonsoft.Json;
 using HuntHelper;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly HuntTrainWorld WorldA = new(101, "A服", "测试大区", 0);
     private static readonly HuntTrainWorld WorldB = new(102, "B服", "测试大区", 0);
@@ -20,6 +20,8 @@ internal static class Program
     {
         (string Name, Func<Task> Run)[] tests =
         [
+            .. LeaderChecks.Select(t => (t.Name, Sync(t.Run))),
+            ("Leader previews and submission share custom shout templates after edits in the same frame", Sync(SharedShoutTemplates)),
             .. PluginIdentityChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeTrainChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeWindowChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -27,12 +29,21 @@ internal static class Program
             .. DRPathPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MacroQueueChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MacroLibraryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. HuntRiftChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. BearRiftClientChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. RiftBatchChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MacroAliasChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            ("Nest snapshot accepts only fresh live A and S reports and separates kill evidence by rank", Sync(NestLiveChecks)),
+            ("S public ET binds to the current station through chat, reporting and manual advancement", Sync(PublicEtIntegration)),
+            .. EorzeaChatTimeChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. ChatCoordinateChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. TextCoordinateChatChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointAndImportChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. WorldCatalogChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. MultiWorldPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. PatrolEnhancementChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SmartPatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. CoveragePatrolChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. DRPreviewChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -46,6 +57,7 @@ internal static class Program
             ("Chinese resources cover every shipped English key with nonempty localized text", Sync(LocalizationCoverage)),
             ("same mob/instance coexists on different worlds", Sync(WorldIdentity)),
             ("browsing B keeps recording and scans in visited A", Sync(RecordingWhileBrowsing)),
+            ("A recording scopes live scans, relay updates and revivals until explicitly restarted", Sync(ScopedARecording)),
             ("delete/dead/reorder changes stay in their world", Sync(WorldScopedMutations)),
             ("import replacement respects explicit world boundaries", Sync(ScopedImportReplacement)),
             ("untagged imports require a destination and v1 IPC can provide it explicitly", Sync(CapturedLegacyImport)),
@@ -133,6 +145,10 @@ internal static class Program
         f.Manager.SelectWorld(102);
         f.VisitedWorld = WorldA;
         var scanned = new BattleNpc(1, new Vector3(100, 20, -200));
+        True(!f.Manager.UpdateLastSeen(scanned, 1, 100));
+        f.Manager.ObserveMob(scanned, true, 134, 30, 1, "地图", 100);
+        Equal(Seen, f.Manager.GetTrainRecords(101)[0].LastSeenUTC);
+        f.Manager.RecordTrain = true;
         True(f.Manager.UpdateLastSeen(scanned, 1, 100));
         f.Manager.AddMob(Mob(2));
         Equal(102u, f.Manager.SelectedWorldId);
@@ -147,6 +163,41 @@ internal static class Program
         True(!f.Manager.UpdateLastSeen(new BattleNpc(999, Vector3.Zero), 1));
     }
 
+    private static void ScopedARecording()
+    {
+        using var f = new TrainFixture();
+        var manager = f.Manager;
+        static int? Version(uint mob) => mob switch { 1 => 7, 2 => 6, _ => null };
+        manager.StartManualARecording([], 7, Version);
+        manager.StartManualARecording([101], 0, Version);
+        True(!manager.CanRecord);
+        manager.AddMob(Mob(2));
+        var old = f.Rows(101).Single();
+        old.Dead = true;
+        var worlds = new List<uint> { 101 };
+        manager.StartManualARecording(worlds, 7, Version);
+        worlds.Add(102);
+        var a = new BattleNpc(1, new(10, 12, 13));
+        var b = new BattleNpc(2, new(13, 12, 13));
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.ObserveMob(b, true, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(b, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(b, 134, 30, 2, "地图", 100);
+        True(old.Dead && old.LastSeenUTC == Seen && manager.GetTrainRecords(101).Count == 2);
+        f.VisitedWorld = WorldB;
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(a, 134, 30, 1, "地图", 100);
+        Equal(RelayRecordResult.Ignored, manager.RecordRelay(Mob(1, world: 102)));
+        Equal(0, manager.GetTrainRecords(102).Count);
+        manager.StartFinderRecording((world, mob, territory) => world == 102 && territory == 134 && mob == 2);
+        True(!manager.ManualARecording);
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.ObserveMob(b, true, 134, 30, 1, "地图", 100);
+        Equal(2u, manager.GetTrainRecords(102).Single().MobID);
+        manager.RecordTrain = false;
+        True(!manager.AllowsRecording(102, 2, 134) && !manager.ManualARecording);
+    }
+
     private static void WorldScopedMutations()
     {
         using var f = new TrainFixture();
@@ -157,7 +208,7 @@ internal static class Program
         var untouchedA = JsonConvert.SerializeObject(f.Manager.HuntTrain);
         f.Rows(102); f.Manager.TrainMarkAsDead(1); f.Manager.SwapTrainMobs(0, 1);
         Sequence(new uint[] { 4, 3 }, f.Manager.HuntTrain.Select(m => m.MobID));
-        f.Manager.TrainRemoveDead();
+        f.Manager.RemoveRecords(f.Manager.HuntTrain.Where(m => m.Dead));
         Equal(3u, f.Manager.HuntTrain.Single().MobID);
         f.Manager.SetDead(0, true); f.Manager.TrainUnkillAll();
         True(!f.Manager.HuntTrain[0].Dead);
@@ -558,6 +609,12 @@ internal static class Program
         True(WorldTabOrder.Synchronize(config.HuntTrainWorldTabOrder, new uint[] { 101, 103, 104 }));
         Sequence(new uint[] { 101, 103, 104 }, config.HuntTrainWorldTabOrder);
         True(!WorldTabOrder.Synchronize(config.HuntTrainWorldTabOrder, new uint[] { 104, 103, 101 }));
+        var mixed = new List<uint> { 8, 2, 2, uint.MaxValue, 9, 1 };
+        True(WorldTabOrder.Synchronize(mixed, new uint[] { 1, 2, 3, 2, uint.MaxValue, 4 }));
+        Sequence(new uint[] { 2, uint.MaxValue, 1, 3, 4 }, mixed);
+        True(!WorldTabOrder.Synchronize(mixed, mixed));
+        True(WorldTabOrder.Synchronize(mixed, Array.Empty<uint>()));
+        True(mixed.Count == 0);
     }
 
     private static void StationaryRecording()
@@ -716,6 +773,30 @@ internal static class Program
     {
         try { await action(); } catch (T) { return; }
         throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private static void SharedShoutTemplates()
+    {
+        using var f = new TrainFixture();
+        f.Manager.AddMob(Mob(1, 1));
+        using var chat = new MacroQueueChecks.Fixture();
+        var settings = chat.Config.PointMacros;
+        var leader = new STrainLeader(f.Manager, new HuntTrainSettings { STrainLeaderEnabled = true }, chat.Sender);
+        var before = leader.View(Seen, true);
+        settings.CurrentCallTemplate = "/sh 集合 <pos> <t> <targethpp>";
+        settings.ReportTemplates["unset"] = "/sh 等待 <t>";
+        settings.ReportTemplates["et"] = "/sh 【<时间>】开怪";
+        settings.ShoutRevision++;
+        var after = leader.View(Seen, true);
+        Equal(before.CurrentKey, after.CurrentKey);
+        Equal(settings.CurrentCallTemplate, after.CurrentCallPreview);
+        Equal("/sh 等待 <t>", after.ReportPreview);
+        True(leader.SetTime(after.CurrentKey, 545, Seen));
+        Equal("/sh 【09:05】开怪", leader.View(Seen, true).ReportPreview);
+        var text = leader.Announcement(after.CurrentKey)!;
+        chat.Sender.SendTemplate(text, leader.Current, "S");
+        chat.Framework.Tick();
+        Equal("/sh 【09:05】开怪", chat.Host.Submitted.Single().Text);
     }
 
     private sealed class TrainFixture : IDisposable

@@ -1,4 +1,4 @@
-﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Interface.Utility;
 using Dalamud.Plugin.Services;
@@ -32,7 +32,7 @@ public class PointerUI
             currentMobs.ForEach((item) =>
                 PointToMobs(item.Rank, item.Mob));
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException)
         {
         }
     }

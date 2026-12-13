@@ -9,11 +9,13 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacroSettings.cs" Link="Production\HuntPointMacroSettings.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntImportOrder.cs" Link="Production\HuntImportOrder.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointMacro.cs" Link="Production\HuntPointMacro.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMacroWorldName.cs" Link="Production\HuntMacroWorldName.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\ARankMapOrder.cs" Link="Current\ARankMapOrder.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\TrainSnapshotStore.cs" Link="Production\TrainSnapshotStore.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath></Reference>
     <Compile Include="..\..\HuntHelper\Utilities\ExportImport.cs" Link="Current\ExportImport.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrainMob.cs" Link="Current\HuntTrainMob.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrigger.cs" Link="Current\HuntTrigger.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrainWorld.cs" Link="Current\HuntTrainWorld.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\TrainManager.cs" Link="Current\TrainManager.cs" />
     <Compile Include="..\..\tests\HuntHelper.RegressionTests\Stubs.cs" Link="Stubs.cs" />

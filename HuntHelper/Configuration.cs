@@ -15,17 +15,46 @@ namespace HuntHelper
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
         public bool UseNativeHuntWindows { get; private set; }
         public Vector2 NativeFinderWindowSize { get; set; } = new(600, 540);
-        public Vector2 NativeMacroWindowSize { get; set; } = new(640, 560);
+        public Vector2 NativeMacroWindowSize { get; set; } = new(508, 612);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<Utilities.HuntRiftStop> RiftStops { get; set; } = new();
+        public const string DefaultRiftMacro = HuntHelper.Utilities.HuntPointMacroSettings.DefaultRiftMacro;
+        public string RiftMacro { get; set; } = DefaultRiftMacro;
+        public bool RiftMacroDefaultMigrated { get; set; }
+
+        public bool UpgradeRiftMacroDefault()
+        {
+            if (RiftMacroDefaultMigrated) return false;
+            // A missing field already gets DefaultRiftMacro. Honor explicitly saved text, including blanks.
+            RiftMacroDefaultMigrated = true;
+            return true;
+        }
+
+        public void SaveRiftMacro(string text)
+        {
+            var previous = RiftMacro;
+            RiftMacro = text;
+            try { Save(); }
+            catch { RiftMacro = previous; throw; }
+        }
+        public bool ConvertTextMapCoordinates { get; set; } = true;
         public bool SonarSyncAKills { get; set; } = true;
+        public bool SonarSyncSKills { get; set; } = true;
         public bool HuntDeathMonitoring { get; set; } = true;
         public bool HuntFinderSmartTeleport { get; set; } = true;
+        // Persist explicit single-world mode, DR travel and preset routes even when zero values are omitted globally.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
         public Managers.Automation.PatrolRouteMode HuntFinderRouteMode { get; set; } = Managers.Automation.PatrolRouteMode.DRCoverage;
-        public bool HuntFinderMultiWorld { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+        public Managers.Automation.HuntWorldTravelProvider HuntFinderTravelProvider { get; set; } = Managers.Automation.HuntWorldTravelProvider.Lifestream;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+        public bool HuntFinderMultiWorld { get; set; } = true;
         public List<uint> HuntFinderWorlds { get; set; } = new();
         public float HuntFinderTeleportSeconds { get; set; } = 25;
         public bool HuntFinderAdaptiveDetection { get; set; } = true;
         public bool HuntFinderUseRecordedHunts { get; set; } = true;
+        public bool HuntFinderRecheckMissingOnce { get; set; } = true;
         public bool HuntFinderKeepPreviewOpen { get; set; }
 
         #region Main Map Window

@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\HuntHelper\Utilities\VnavmeshPendingStop.cs" Link="Production\VnavmeshPendingStop.cs" />
+    <Compile Include="../../HuntHelper/Managers/Automation/IPatrolWorldTravel.cs" Link="Production/IPatrolWorldTravel.cs" />
     <Compile Include="../../HuntHelper/Managers/Automation/LifestreamWorldTravel.cs" Link="Production/LifestreamWorldTravel.cs" />
     <Compile Include="../../HuntHelper/Managers/Automation/DRWorldTravel.cs" Link="Production/DRWorldTravel.cs" />
     <Compile Include="../../HuntHelper/Managers/Automation/HuntCrystalTravel.cs" Link="Production/HuntCrystalTravel.cs" />

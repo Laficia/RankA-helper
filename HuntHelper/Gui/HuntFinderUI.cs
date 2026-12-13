@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using HuntHelper.Gui.Native;
 using HuntHelper.Managers.Automation;
 using HuntHelper.Utilities;
 using HuntHelper.Managers.Hunts.Models;
@@ -13,18 +14,30 @@ namespace HuntHelper.Gui;
 public sealed partial class HuntFinderUI
 {
     internal bool NativePresentation { get; set; }
-    internal Action? OpenNativeUi { get; set; }
     private readonly HuntAutomationManager _automation;
     private readonly Configuration _config;
     private readonly HashSet<uint> _selectedMaps = new();
     private readonly PatrolOptions _options = new();
     private bool _open;
+    private bool _quickPatrol;
     private int _expansion = -1;
     private string _feedback = string.Empty;
-    private IReadOnlyList<HuntTrainWorld> _worldCatalog = Array.Empty<HuntTrainWorld>();
+    private HuntFinderWorldCatalog _worldCatalog = HuntFinderWorldCatalog.Empty;
     private uint _catalogWorld;
     private readonly HuntWorldPicker _worldPicker = new();
+    private readonly uint[] _singleWorldBuffer = new uint[1];
     private long _nextCatalogRefresh;
+    private RecordingSelection? _recording;
+
+    // Manual recording never borrows the finder's saved worlds, expansion or routes.
+    private sealed class RecordingSelection(Action<IReadOnlyList<uint>, int> start)
+    {
+        internal readonly Action<IReadOnlyList<uint>, int> Start = start;
+        internal readonly HuntWorldPicker Picker = new(recording: true);
+        internal readonly List<uint> Worlds = new();
+        internal int Version;
+        internal bool FocusRequested = true;
+    }
 
     public HuntFinderUI(HuntAutomationManager automation, Configuration config)
     {
@@ -33,26 +46,137 @@ public sealed partial class HuntFinderUI
         _options.TeleportSeconds = config.HuntFinderTeleportSeconds;
         _options.AdaptiveDetection = config.HuntFinderAdaptiveDetection;
         _options.UseRecordedHunts = config.HuntFinderUseRecordedHunts;
-        _options.RouteMode = config.HuntFinderRouteMode == PatrolRouteMode.DRCoverage
-            ? PatrolRouteMode.DRCoverage : PatrolRouteMode.Preset;
-        if (_options.RouteMode == PatrolRouteMode.DRCoverage)
+        _options.RecheckMissingOnce = config.HuntFinderRecheckMissingOnce;
+        _options.RouteMode = Enum.IsDefined(config.HuntFinderRouteMode)
+            ? config.HuntFinderRouteMode : PatrolRouteMode.DRCoverage;
+        if (_options.RouteMode is PatrolRouteMode.DRCoverage or PatrolRouteMode.RecordedPatrol)
         { _options.RankA = true; _options.RankB = false; _options.Mount = true; _options.Takeoff = true; }
     }
     public void Open()
     {
+        _recording = null;
         _open = true;
         if (_selectedMaps.Count == 0 && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == _automation.Context.Territory))
             _selectedMaps.Add(_automation.Context.Territory);
+    }
+
+    internal void ToggleWindow()
+    {
+        if (_open) Close();
+        else Open();
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _recording = null;
+    }
+
+    internal void RequestRecording(bool custom, Action<IReadOnlyList<uint>, int> start)
+    {
+        if (_automation.Session.Active) return;
+        var context = _automation.Context;
+        if (!custom && context.LoggedIn && context.Ready && context.World != 0)
+        {
+            // Use the character's territory, never the viewed server tab or a saved finder filter.
+            var zone = _automation.GetMaps(PatrolRouteMode.Preset)
+                .FirstOrDefault(m => m.TerritoryId == context.Territory && m.Points.Any(p => p.ForA));
+            if (zone?.Expansion is >= 0 and <= 5)
+            {
+                if (_recording != null) Close();
+                start([context.World], zone.Expansion + 2);
+                return;
+            }
+        }
+        OpenRecording(start);
+        if (!custom && _recording != null) SelectLocalWorld(_recording);
+    }
+
+    internal void OpenRecording(Action<IReadOnlyList<uint>, int> start)
+    {
+        if (_automation.Session.Active) return;
+        _recording = new(start);
+        _open = true;
+        RefreshWorlds();
+    }
+
+    private void SelectLocalWorld(RecordingSelection selection)
+    {
+        var current = _automation.Context.World;
+        if (current == 0 || _worldCatalog.Find(current) == null) return;
+        selection.Worlds.Clear();
+        selection.Worlds.Add(current);
+        selection.Picker.DataCenter = _worldCatalog.CurrentGroup(current);
+    }
+
+    private bool CanStartRecording(RecordingSelection selection) =>
+        !_automation.Session.Active && _catalogWorld != 0 && _catalogWorld == _automation.Context.World &&
+        selection.Version is >= 2 and <= 7 && selection.Worlds.Count > 0 &&
+        selection.Worlds.All(id => id != 0 && _worldCatalog.Find(id) != null);
+
+    private void ConfirmRecording(RecordingSelection selection)
+    {
+        if (!_open || _recording != selection || !CanStartRecording(selection)) return;
+        Close();
+        selection.Start(selection.Worlds.ToArray(), selection.Version);
+    }
+
+    private static string RecordingStatus(RecordingSelection selection) =>
+        selection.Version == 0 || selection.Worlds.Count == 0
+            ? "请选择录制版本和服务器"
+            : $"仅录制 {selection.Worlds.Count} 个服务器的 {selection.Version}A · 不自动移动";
+
+    private const string QuickPatrolHelp = "巡查 A车各服未标死的记录，忽略下方筛选。\n到点等待后仍未发现的标记死亡，保留记录。";
+    private bool QuickPatrolActive => _quickPatrol && _automation.Session.Active && _automation.Session.RouteMode == PatrolRouteMode.RecordedPatrol;
+    private string FinderActionLabel => _options.RouteMode == PatrolRouteMode.RecordedPatrol
+        ? (_automation.Session.Active && !QuickPatrolActive ? "停止巡逻" : "按筛选巡逻")
+        : (_automation.Session.Active && !QuickPatrolActive ? "停止找怪" : "开始找怪");
+
+    private void ToggleFinderTask(bool quickPatrol)
+    {
+        var session = _automation.Session;
+        if (session.Active)
+        {
+            // Only the button that started this run can stop it.
+            if (quickPatrol != QuickPatrolActive) return;
+            _feedback = string.Empty;
+            session.Stop(session.RouteMode == PatrolRouteMode.RecordedPatrol ? "已停止巡逻" : "已停止找怪");
+            return;
+        }
+
+        _quickPatrol = quickPatrol;
+        _feedback = string.Empty;
+        if (quickPatrol)
+        {
+            _automation.StartRecordedPatrol();
+            return;
+        }
+        RefreshWorlds();
+        StartPatrol();
+    }
+
+    private string FinderStatus()
+    {
+        var session = _automation.Session;
+        if (_feedback.Length > 0) return _feedback;
+        if (!session.Active) return session.Message;
+        if (session.RouteMode == PatrolRouteMode.RecordedPatrol)
+            return $"已核对 {session.PatrolChecked}/{session.PatrolTotal} · 存活 {session.PatrolAlive} · 标死 {session.PatrolMarkedDead}　{session.Message}";
+        return session.Message + $" · 已发现 A {session.FoundA}" +
+            (_options.RankB ? $" / B {session.FoundB}" : "") + (session.IsReviewPass ? " · 复核中" : "");
     }
 
     private void StartPatrol()
     {
         if (_automation.CrystalTravelPending) { _feedback = _automation.CrystalTravelStatus; return; }
         var current = _automation.Context.Territory;
-        var routes = _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
-            .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
+        var routes = _options.RouteMode == PatrolRouteMode.RecordedPatrol
+            ? Enumerable.Empty<PatrolRoute>()
+            : _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
+                .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
+        _options.ExpansionFilter = _expansion;
         _options.Worlds = _config.HuntFinderMultiWorld
-            ? (_config.HuntFinderWorlds ??= new()).Select(id => _worldCatalog.FirstOrDefault(w => w.WorldID == id)).OfType<HuntTrainWorld>().ToList() : new();
+            ? (_config.HuntFinderWorlds ??= new()).Select(_worldCatalog.Find).OfType<HuntTrainWorld>().ToList() : new();
         if (_options.RouteMode == PatrolRouteMode.DRCoverage && _automation.CoverageDataError.Length > 0) _feedback = _automation.CoverageDataError;
         else if (_config.HuntFinderMultiWorld && _options.Worlds.Count != _config.HuntFinderWorlds.Distinct().Count())
             _feedback = "部分已选服务器已不可用，请清空后重新勾选";
@@ -61,19 +185,96 @@ public sealed partial class HuntFinderUI
         else { _feedback = string.Empty; _automation.Session.Start(routes, _options, Environment.TickCount64); }
     }
 
+    private bool MatchesExpansion(PatrolRoute map) => _expansion < 0 || map.Expansion == _expansion;
+
+    private void SelectVisibleMaps(IReadOnlyList<PatrolRoute> maps)
+    {
+        foreach (var map in maps)
+            if (MatchesExpansion(map)) _selectedMaps.Add(map.TerritoryId);
+    }
+
     private void SetRouteMode(PatrolRouteMode mode)
     {
         if (_automation.Session.Active || _options.RouteMode == mode) return;
         _options.RouteMode = _config.HuntFinderRouteMode = mode;
-        if (mode == PatrolRouteMode.DRCoverage)
+        if (mode is PatrolRouteMode.DRCoverage or PatrolRouteMode.RecordedPatrol)
         { _options.RankA = true; _options.RankB = false; _options.Mount = true; _options.Takeoff = true; }
-        var maps = _automation.GetMaps(mode);
-        _selectedMaps.IntersectWith(maps.Select(map => map.TerritoryId));
-        if (_selectedMaps.Count == 0 && maps.Any(map => map.TerritoryId == _automation.Context.Territory))
-            _selectedMaps.Add(_automation.Context.Territory);
-        if (_expansion >= 0 && !maps.Any(map => map.Expansion == _expansion)) _expansion = -1;
+        if (mode != PatrolRouteMode.RecordedPatrol)
+        {
+            var maps = _automation.GetMaps(mode);
+            _selectedMaps.IntersectWith(maps.Select(map => map.TerritoryId));
+            if (_selectedMaps.Count == 0 && maps.Any(map => map.TerritoryId == _automation.Context.Territory))
+                _selectedMaps.Add(_automation.Context.Territory);
+            if (_expansion >= 0 && !maps.Any(map => map.Expansion == _expansion)) _expansion = -1;
+        }
         _feedback = string.Empty;
         _config.Save();
+    }
+
+    internal static string RouteModeLabel(PatrolRouteMode mode) => mode switch
+    {
+        PatrolRouteMode.DRCoverage => "DR 巡航",
+        PatrolRouteMode.RecordedPatrol => "巡逻模式",
+        _ => "预设点位",
+    };
+
+    private string RecordedPatrolSummary()
+    {
+        IReadOnlyList<uint> worlds;
+        if (_config.HuntFinderMultiWorld)
+        {
+            worlds = _config.HuntFinderWorlds ??= new();
+            if (worlds.Count == 0) return "等待角色登录以读取已记录 A 怪点位。";
+        }
+        else
+        {
+            var currentWorld = _automation.Context.World;
+            if (currentWorld == 0) return "等待角色登录以读取已记录 A 怪点位。";
+            _singleWorldBuffer[0] = currentWorld;
+            worlds = _singleWorldBuffer;
+        }
+        _automation.GetRecordedPatrolCounts(worlds, _expansion, out var worldHits, out var mapCount, out var total);
+        return total == 0
+            ? "当前范围内没有未击杀的已记录 A 怪点位。"
+            : $"按筛选巡逻 {worldHits} 个服务器、{mapCount} 张地图上的 {total} 只 A 怪。到点等待后未发现的会标记死亡，保留记录。";
+    }
+
+    private void RefreshWorlds()
+    {
+        var current = _automation.Context.World;
+        var now = Environment.TickCount64;
+        if (current == 0 || now < _nextCatalogRefresh || (_catalogWorld == current && _worldCatalog.Worlds.Count > 0)) return;
+        var worlds = MapHelpers.GetImportableWorlds(current, out var chineseRegion);
+        _worldCatalog = new HuntFinderWorldCatalog(worlds, chineseRegion);
+        _catalogWorld = current;
+        _nextCatalogRefresh = now + 3000;
+    }
+
+    private static readonly NativeFormChoice[] TravelChoices =
+    {
+        new(nameof(HuntWorldTravelProvider.DR), "DR"),
+        new(nameof(HuntWorldTravelProvider.Lifestream), "Lifestream"),
+    };
+    private HuntWorldTravelProvider TravelProvider => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR
+        ? HuntWorldTravelProvider.DR : HuntWorldTravelProvider.Lifestream;
+    private string TravelHelp => TravelProvider == HuntWorldTravelProvider.Lifestream
+        ? "安装并启用 Lifestream 后可跨服找怪。" : "在 Daily Routines 中启用「快捷跨界传送」。";
+
+    private void SetTravelProvider(string id)
+    {
+        if (_automation.Session.Active || !_config.HuntFinderMultiWorld) return;
+        if (!Enum.TryParse<HuntWorldTravelProvider>(id, out var next) || !Enum.IsDefined(next) ||
+            next.ToString() != id || next == _config.HuntFinderTravelProvider) return;
+        _config.HuntFinderTravelProvider = next;
+        _config.Save();
+    }
+
+    private void OpenTravelHelp()
+    {
+        var url = TravelProvider == HuntWorldTravelProvider.Lifestream
+            ? "https://github.com/NightmareXIV/Lifestream"
+            : "https://github.com/Dalamud-DailyRoutines/DailyRoutines";
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
     }
 
     private void DrawWorldSelection()
@@ -82,20 +283,22 @@ public sealed partial class HuntFinderUI
         if (ImGui.Checkbox("多服找怪（按勾选顺序）", ref enabled))
         { _config.HuntFinderMultiWorld = enabled; _config.Save(); }
         if (!enabled) return;
-        ImGui.TextWrapped("需启用 DR「快捷跨服」；跨大区还需 DCTravelerX。");
-        if (ImGui.SmallButton("下载说明"))
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Dalamud-DailyRoutines/DailyRoutines") { UseShellExecute = true });
-        if (_automation.WorldTravelError.Length != 0) ImGui.TextWrapped(_automation.WorldTravelError);
-        var current = _automation.Context.World;
-        var now = Environment.TickCount64;
-        if (current != 0 && (_catalogWorld != current || _worldCatalog.Count == 0) && now >= _nextCatalogRefresh)
+        var provider = TravelProvider.ToString();
+        ImGui.SetNextItemWidth(Math.Max(120 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X - 90 * ImGuiHelpers.GlobalScale));
+        if (ImGui.BeginCombo("跨服方式", provider))
         {
-            _worldCatalog = MapHelpers.GetImportableWorlds(current); _catalogWorld = current;
-            _nextCatalogRefresh = now + 3000;
+            foreach (var choice in TravelChoices)
+                if (ImGui.Selectable(choice.Label, choice.Id == provider)) SetTravelProvider(choice.Id);
+            ImGui.EndCombo();
         }
+        ImGui.TextWrapped(TravelHelp);
+        if (ImGui.SmallButton("下载说明")) OpenTravelHelp();
+        var error = _automation.WorldTravelError;
+        if (error.Length != 0) ImGui.TextWrapped(error);
         if (ImGui.SmallButton("刷新服务器列表")) { _catalogWorld = 0; _nextCatalogRefresh = 0; }
+        RefreshWorlds();
         if (MapHelpers.WorldCatalogError.Length != 0) ImGui.TextWrapped(MapHelpers.WorldCatalogError);
         var order = _config.HuntFinderWorlds ??= new();
-        if (_worldPicker.Draw(_worldCatalog,current,order,ImGuiHelpers.GlobalScale)) _config.Save();
+        if (_worldPicker.Draw(_worldCatalog,_automation.Context.World,order,ImGuiHelpers.GlobalScale)) _config.Save();
     }
 }
