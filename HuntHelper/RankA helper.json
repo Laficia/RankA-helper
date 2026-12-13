@@ -1,11 +1,14 @@
 {
   "Author": "img02 / Laficia",
   "Name": "RankA/S Helper",
-  "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
+  "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
   "Changelog": "修复雷克兰德等地图预设点位偶尔无法确定高度的问题。切图后重新检查导航网格，原坐标查询失败时才在附近补查。DR 巡航路线不变。",
-  "Description": "跨服自动找A怪，S车一键报点",
+  "Description": "HuntHelper 跨服找A，S车报点",
   "Tags": [
     "RankA helper",
+    "hht",
+    "hunthelper",
+    "hunt helper",
     "hunt",
     "radar",
     "the hunt",
