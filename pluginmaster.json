@@ -1,13 +1,14 @@
 [
   {
     "Author": "img02 / Laficia",
-    "Name": "RankA helper",
+    "Name": "RankA/S Helper",
     "InternalName": "RankA helper",
-    "AssemblyVersion": "1.0.0.70",
+    "AssemblyVersion": "1.0.0.71",
     "Description": "跨服自动找A怪，S车一键报点",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/Laficia/RankA-helper",
     "Tags": [
+      "RankA helper",
       "hunt",
       "radar",
       "the hunt",
@@ -31,10 +32,10 @@
     "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
     "Changelog": "",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.70/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.70/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.70/latest.zip",
-    "LastUpdate": 1797125153,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.71/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.71/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.71/latest.zip",
+    "LastUpdate": 1797128989,
     "IsHide": false,
     "IsTestingExclusive": false
   },
