@@ -44,6 +44,27 @@ public sealed partial class SonarChatRecorder
     private long _retrySAt;
     private int _sAttempts;
 
+    private long _manualAGeneration = -1, _retryManualAAt;
+    private int _manualAAttempts;
+    private bool _manualALoaded;
+
+    private void TickManualARecording(long now)
+    {
+        if (!_a.ManualARecording || !_a.CanRecord || !_client.IsLoggedIn || !_config.HuntTrainCaptureSonar) return;
+        if (_manualAGeneration != _a.RecordingGeneration)
+        {
+            _manualAGeneration = _a.RecordingGeneration;
+            _manualALoaded = false;
+            _manualAAttempts = 0;
+            _retryManualAAt = 0;
+        }
+        if (_manualALoaded || now < _retryManualAAt) return;
+        var current = _a.CurrentWorldId;
+        if (current == 0) return;
+        _manualALoaded = Snapshot(false, current, []) || ++_manualAAttempts >= 3;
+        _retryManualAAt = now + 2500;
+    }
+
     // Read once per recording session. Re-reading the same list every frame would reinsert deleted stops.
     internal void TickSRecording(long now)
     {
@@ -54,6 +75,7 @@ public sealed partial class SonarChatRecorder
             catch (Exception ex) { PluginLog.Warning(ex, "Unable to check previous S deaths"); }
         }
         _sRecording = active;
+        TickManualARecording(now);
         TickNest(now);
         if (!_s.RecordTrain || !_config.SRankTrain.HuntTrainCaptureSonar || !_client.IsLoggedIn)
         {
@@ -70,7 +92,7 @@ public sealed partial class SonarChatRecorder
     // Called by the finder only after it has confirmed arrival on this world, before checking map completion.
     internal void PreloadA(uint visitedWorld, IReadOnlyList<PatrolRoute> routes)
     {
-        if (!_a.CanRecord || !_client.IsLoggedIn || routes.Count == 0 ||
+        if (_a.ManualARecording || !_a.CanRecord || !_client.IsLoggedIn || routes.Count == 0 ||
             visitedWorld == 0 || visitedWorld != _a.CurrentWorldId) return;
         if (_config.HuntTrainCaptureSonar) Snapshot(false, visitedWorld, routes);
         if (_config.HuntTrainCaptureNest)
@@ -96,6 +118,8 @@ public sealed partial class SonarChatRecorder
     {
         var rank = sRank ? "S" : "A";
         var manager = sRank ? _s : _a;
+        var generation = manager.RecordingGeneration;
+        var manualA = !sRank && manager.ManualARecording;
         try
         {
             if (ReadSnapshot == null || ResolveMap == null) return false;
@@ -115,12 +139,15 @@ public sealed partial class SonarChatRecorder
             var candidates = new List<HuntTrainMob>();
             var now = DateTime.UtcNow;
             // Deduplicate before ordering. A repeated report can give a more recent position for the same spawn.
-            var newest = entries.Where(e => sRank || e.WorldId == currentWorld)
+            var newest = entries.Where(e => sRank || (manualA || e.WorldId == currentWorld) &&
+                    manager.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId))
                 .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.TerritoryId, e.Instance, e.MobId))
                 .OrderBy(e => e.FoundUtc).ThenBy(e => e.WorldId).ThenBy(e => e.MobId);
+            if (manualA) RecoverNestAKills();
             foreach (var entry in newest)
             {
                 if (sRank && StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
+                if (manualA && StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
                 if (!worlds.TryGetValue(entry.WorldId, out var world) || entry.TerritoryId == 0 || entry.Instance > 9 ||
                     entry.FoundUtc == default || entry.SeenUtc < entry.FoundUtc || entry.SeenUtc > now.AddMinutes(2)) continue;
                 var species = _hunts.RelaySpecies.FirstOrDefault(h => h.Rank == rank && h.NameId == entry.MobId);
@@ -128,7 +155,7 @@ public sealed partial class SonarChatRecorder
                 if (!maps.TryGetValue(entry.TerritoryId, out var map))
                     maps[entry.TerritoryId] = map = ResolveMap(entry.TerritoryId);
                 if (map.MapId == 0 || !float.IsFinite(map.Scale) || map.Scale <= 0 || species.Version != map.Expansion + 2) continue;
-                if (!sRank && !routes.Any(r => r.TerritoryId == entry.TerritoryId && r.MapId == map.MapId &&
+                if (!sRank && !manualA && !routes.Any(r => r.TerritoryId == entry.TerritoryId && r.MapId == map.MapId &&
                     r.Expansion == map.Expansion && r.Points.Any(p => p.ForA))) continue;
                 if (entry.Instance == 0 && _mapInstances(entry.WorldId, entry.TerritoryId).Any(i => i > 0)) continue;
                 var pos = entry.Position;
@@ -138,7 +165,8 @@ public sealed partial class SonarChatRecorder
                     MapHelpers.ConvertToMapCoordinate(pos, map.Scale), entry.SeenUtc, false, entry.WorldId, world.WorldName,
                     world.DataCenterName, pos, HuntRecordSource.Sonar, recordedAtUtc: now, sonarReceivedUtc: now));
             }
-            if (!manager.RecordTrain || !_client.IsLoggedIn || manager.CurrentWorldId != currentWorld) return true;
+            if (!manager.CanRecord || !_client.IsLoggedIn || manager.CurrentWorldId != currentWorld ||
+                !sRank && manager.RecordingGeneration != generation) return true;
             var count = manager.AddLiveSnapshot(candidates);
             if (count < 0) { Report(rank, manager.ActionError ?? "补录失败"); return true; }
             if (sRank && count > 0) SynchronizeWorlds(candidates);

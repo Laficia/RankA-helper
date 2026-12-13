@@ -27,6 +27,17 @@ public sealed partial class HuntFinderUI
     private readonly HuntWorldPicker _worldPicker = new();
     private readonly uint[] _singleWorldBuffer = new uint[1];
     private long _nextCatalogRefresh;
+    private RecordingSelection? _recording;
+
+    // Manual recording never borrows the finder's saved worlds, expansion or routes.
+    private sealed class RecordingSelection(Action<IReadOnlyList<uint>, int> start)
+    {
+        internal readonly Action<IReadOnlyList<uint>, int> Start = start;
+        internal readonly HuntWorldPicker Picker = new(recording: true);
+        internal readonly List<uint> Worlds = new();
+        internal int Version;
+        internal bool FocusRequested = true;
+    }
 
     public HuntFinderUI(HuntAutomationManager automation, Configuration config)
     {
@@ -43,6 +54,7 @@ public sealed partial class HuntFinderUI
     }
     public void Open()
     {
+        _recording = null;
         _open = true;
         if (_selectedMaps.Count == 0 && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == _automation.Context.Territory))
             _selectedMaps.Add(_automation.Context.Territory);
@@ -50,9 +62,69 @@ public sealed partial class HuntFinderUI
 
     internal void ToggleWindow()
     {
-        if (_open) _open = false;
+        if (_open) Close();
         else Open();
     }
+
+    private void Close()
+    {
+        _open = false;
+        _recording = null;
+    }
+
+    internal void RequestRecording(bool custom, Action<IReadOnlyList<uint>, int> start)
+    {
+        if (_automation.Session.Active) return;
+        var context = _automation.Context;
+        if (!custom && context.LoggedIn && context.Ready && context.World != 0)
+        {
+            // Use the character's territory, never the viewed server tab or a saved finder filter.
+            var zone = _automation.GetMaps(PatrolRouteMode.Preset)
+                .FirstOrDefault(m => m.TerritoryId == context.Territory && m.Points.Any(p => p.ForA));
+            if (zone?.Expansion is >= 0 and <= 5)
+            {
+                if (_recording != null) Close();
+                start([context.World], zone.Expansion + 2);
+                return;
+            }
+        }
+        OpenRecording(start);
+        if (!custom && _recording != null) SelectLocalWorld(_recording);
+    }
+
+    internal void OpenRecording(Action<IReadOnlyList<uint>, int> start)
+    {
+        if (_automation.Session.Active) return;
+        _recording = new(start);
+        _open = true;
+        RefreshWorlds();
+    }
+
+    private void SelectLocalWorld(RecordingSelection selection)
+    {
+        var current = _automation.Context.World;
+        if (current == 0 || _worldCatalog.Find(current) == null) return;
+        selection.Worlds.Clear();
+        selection.Worlds.Add(current);
+        selection.Picker.DataCenter = _worldCatalog.CurrentGroup(current);
+    }
+
+    private bool CanStartRecording(RecordingSelection selection) =>
+        !_automation.Session.Active && _catalogWorld != 0 && _catalogWorld == _automation.Context.World &&
+        selection.Version is >= 2 and <= 7 && selection.Worlds.Count > 0 &&
+        selection.Worlds.All(id => id != 0 && _worldCatalog.Find(id) != null);
+
+    private void ConfirmRecording(RecordingSelection selection)
+    {
+        if (!_open || _recording != selection || !CanStartRecording(selection)) return;
+        Close();
+        selection.Start(selection.Worlds.ToArray(), selection.Version);
+    }
+
+    private static string RecordingStatus(RecordingSelection selection) =>
+        selection.Version == 0 || selection.Worlds.Count == 0
+            ? "请选择录制版本和服务器"
+            : $"仅录制 {selection.Worlds.Count} 个服务器的 {selection.Version}A · 不自动移动";
 
     private const string QuickPatrolHelp = "巡查 A车各服未标死的记录，忽略下方筛选。\n到点等待后仍未发现的标记死亡，保留记录。";
     private bool QuickPatrolActive => _quickPatrol && _automation.Session.Active && _automation.Session.RouteMode == PatrolRouteMode.RecordedPatrol;
@@ -183,8 +255,8 @@ public sealed partial class HuntFinderUI
         new(nameof(HuntWorldTravelProvider.DR), "DR"),
         new(nameof(HuntWorldTravelProvider.Lifestream), "Lifestream"),
     };
-    private HuntWorldTravelProvider TravelProvider => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream
-        ? HuntWorldTravelProvider.Lifestream : HuntWorldTravelProvider.DR;
+    private HuntWorldTravelProvider TravelProvider => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR
+        ? HuntWorldTravelProvider.DR : HuntWorldTravelProvider.Lifestream;
     private string TravelHelp => TravelProvider == HuntWorldTravelProvider.Lifestream
         ? "安装并启用 Lifestream 后可跨服找怪。" : "在 Daily Routines 中启用「快捷跨界传送」。";
 

@@ -43,9 +43,13 @@ namespace HuntHelper
         public bool SonarSyncSKills { get; set; } = true;
         public bool HuntDeathMonitoring { get; set; } = true;
         public bool HuntFinderSmartTeleport { get; set; } = true;
+        // Persist explicit single-world mode, DR travel and preset routes even when zero values are omitted globally.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
         public Managers.Automation.PatrolRouteMode HuntFinderRouteMode { get; set; } = Managers.Automation.PatrolRouteMode.DRCoverage;
-        public Managers.Automation.HuntWorldTravelProvider HuntFinderTravelProvider { get; set; } = Managers.Automation.HuntWorldTravelProvider.DR;
-        public bool HuntFinderMultiWorld { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+        public Managers.Automation.HuntWorldTravelProvider HuntFinderTravelProvider { get; set; } = Managers.Automation.HuntWorldTravelProvider.Lifestream;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+        public bool HuntFinderMultiWorld { get; set; } = true;
         public List<uint> HuntFinderWorlds { get; set; } = new();
         public float HuntFinderTeleportSeconds { get; set; } = 25;
         public bool HuntFinderAdaptiveDetection { get; set; } = true;

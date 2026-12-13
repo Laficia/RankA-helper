@@ -12,10 +12,11 @@ public sealed partial class SonarChatRecorder
 {
     internal NestLiveReader? NestReader { get; set; }
     internal Func<CancellationToken, Task<IReadOnlyList<NestLiveEntry>>>? ReadNest { get; set; }
-    private sealed class NestCapture(uint world)
+    private sealed class NestCapture(uint world, long generation = 0)
     {
-        // Zero is the all-world S stream. A captures are tied to the visited world.
+        // Zero is the all-world S stream. Only a finder run is bound to a particular visit.
         public uint World { get; } = world;
+        public long Generation { get; } = generation;
         public string Status { get; set; } = string.Empty;
         public bool Error { get; set; }
         public HashSet<(uint World, uint Mob, uint Instance)> Seen { get; } = new();
@@ -82,14 +83,16 @@ public sealed partial class SonarChatRecorder
         {
             // CurrentWorldId resolves game sheet strings. Check it at most once per second
             // while idle, and always recheck before scheduling or applying a response.
-            if (a && (now >= _nextNestWorldCheck || _nestRequest is { IsCompleted: true } ||
+            var scopeChanged = _nestA != null && _nestA.Generation != _a.RecordingGeneration;
+            if (a && (scopeChanged || now >= _nextNestWorldCheck || _nestRequest is { IsCompleted: true } ||
                 _nestRequest == null && now >= _nextNest))
             {
                 _nextNestWorldCheck = now + 1000;
                 var world = _a.CurrentWorldId;
-                if (world != (_nestA?.World ?? 0))
+                // Manual recording keeps its selected worlds and Seen set across travel.
+                if (scopeChanged || _nestA == null || !_a.ManualARecording && world != _nestA.World)
                 {
-                    _nestA = world == 0 ? null : new(world);
+                    _nestA = world == 0 ? null : new(world, _a.RecordingGeneration);
                     if (_nestA != null) JoinNest(_nestA, ref _requestA, now);
                 }
             }
@@ -145,8 +148,10 @@ public sealed partial class SonarChatRecorder
             var s = capture.World == 0;
             var manager = s ? _s : _a;
             var current = manager.CurrentWorldId;
-            if (current == 0 || !s && current != capture.World) return;
-            var relevant = entries.Where(e => s ? e.Rank == "S" : e.Rank == "A" && e.WorldId == current)
+            if (current == 0 || !s && (capture.Generation != _a.RecordingGeneration ||
+                !_a.ManualARecording && current != capture.World)) return;
+            var relevant = entries.Where(e => s ? e.Rank == "S" : e.Rank == "A" &&
+                    (_a.ManualARecording || e.WorldId == current) && _a.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId))
                 .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.MobId, e.TerritoryId, e.Instance))
                 .OrderBy(e => e.SeenUtc).ToList();
             if (!s && relevant.Count > 0) RecoverNestAKills();
@@ -170,7 +175,7 @@ public sealed partial class SonarChatRecorder
         {
             var key = (entry.WorldId, entry.MobId, entry.Instance);
             if (s ? StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)
-                : _nestAKills.TryGetValue(key, out var killed) && entry.SeenUtc - killed < TimeSpan.FromMinutes(30)) continue;
+                : StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)) continue;
             if (capture.Seen.Contains(key) || !worlds.TryGetValue(entry.WorldId, out var world) ||
                 world.WorldName != entry.WorldName || entry.Instance > 9 || entry.TerritoryId == 0 ||
                 entry.SeenUtc < now.AddMinutes(-2) || entry.SeenUtc > now.AddSeconds(10)) continue;
@@ -178,7 +183,8 @@ public sealed partial class SonarChatRecorder
             if (species == null || species.TerritoryId != 0 && species.TerritoryId != entry.TerritoryId) continue;
             var map = ResolveMap(entry.TerritoryId);
             if (map.MapId == 0 || map.Expansion + 2 != species.Version || !float.IsFinite(map.Scale) || map.Scale <= 0) continue;
-            if (!s && AcceptPatrolA != null && !AcceptPatrolA(current, entry.TerritoryId, map.MapId, map.Expansion)) continue;
+            if (!s && !_a.ManualARecording && AcceptPatrolA != null &&
+                !AcceptPatrolA(entry.WorldId, entry.TerritoryId, map.MapId, map.Expansion)) continue;
             var max = MapHelpers.MapScaleToMaxCoord((ushort)map.Scale) + 1;
             var pos = entry.Position;
             if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || pos.X < 1 || pos.Y < 1 || pos.X > max || pos.Y > max) continue;
@@ -188,7 +194,7 @@ public sealed partial class SonarChatRecorder
                 source: HuntRecordSource.Nest, recordedAtUtc: now));
         }
         if (candidates.Count == 0 || !_client.IsLoggedIn || manager.CurrentWorldId != current ||
-            !(s ? CaptureNestS : CaptureNestA)) return 0;
+            !(s ? CaptureNestS : CaptureNestA && capture.Generation == _a.RecordingGeneration)) return 0;
         var added = manager.AddLiveSnapshot(candidates);
         if (added < 0) throw new InvalidOperationException(manager.ActionError);
         // Repeated broadcasts do not bring back a row that was removed or marked dead by the conductor.
@@ -198,6 +204,10 @@ public sealed partial class SonarChatRecorder
     }
 
     private readonly Dictionary<(uint World, uint Mob, uint Instance), DateTime> _nestAKills = new();
+
+    private bool StaleAReport(uint world, uint mob, uint instance, DateTime sighting) =>
+        _nestAKills.TryGetValue((world, mob, instance), out var killed) &&
+        sighting - killed < TimeSpan.FromMinutes(30);
 
     private void RememberNestAKill(HuntTrainMob mob, DateTime time)
     {

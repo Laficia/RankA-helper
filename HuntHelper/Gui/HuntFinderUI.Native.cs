@@ -13,6 +13,7 @@ public sealed partial class HuntFinderUI
     internal NativeFormSnapshot NativeSnapshot()
     {
         if (!_open || !NativePresentation) return NativeFormSnapshot.Hidden;
+        if (_recording is { } selection) return NativeRecording(selection);
         var active = _automation.Session.Active;
         var dr = _options.RouteMode == PatrolRouteMode.DRCoverage;
         var patrol = _options.RouteMode == PatrolRouteMode.RecordedPatrol;
@@ -106,9 +107,54 @@ public sealed partial class HuntFinderUI
         }
     }
 
+    private static readonly NativeFormChoice[] RecordingVersions =
+    [
+        new("0", "请选择版本"),
+        .. Enumerable.Range(2, 6).Reverse().Select(v => new NativeFormChoice(v.ToString(), $"{v}.0")),
+    ];
+
+    private NativeFormSnapshot NativeRecording(RecordingSelection selection)
+    {
+        RefreshWorlds();
+        var rows = new List<NativeFormRow>
+        {
+            new("record-version", "录制版本", NativeFormKind.Choice, selection.Version.ToString(), Choices: RecordingVersions),
+            new("record-actions", "", NativeFormKind.Buttons, Choices: [new("record-clear", "清空服务器")]),
+        };
+        selection.Picker.AddNativeRows(rows, _worldCatalog, _automation.Context.World, selection.Worlds, true);
+        if (MapHelpers.WorldCatalogError.Length != 0)
+            rows.Add(new("record-error", MapHelpers.WorldCatalogError, NativeFormKind.Label, WrapLabel: true));
+        return new(true, [
+            new("record-start", "开始录制", Enabled: CanStartRecording(selection)),
+            new("record-local", "仅本服"),
+            new("record-cancel", "取消"),
+        ], rows, RecordingStatus(selection));
+    }
+
+    private void DispatchRecording(RecordingSelection selection, NativeFormRequest request)
+    {
+        switch (request.Key)
+        {
+            case "record-start": ConfirmRecording(selection); break;
+            case "record-cancel": Close(); break;
+            case "record-local": SelectLocalWorld(selection); break;
+            case "record-clear": selection.Worlds.Clear(); break;
+            case "record-dc": selection.Picker.DataCenter = request.Value; break;
+            case "record-version":
+                selection.Version = int.TryParse(request.Value, out var v) && v is >= 2 and <= 7 ? v : 0;
+                break;
+            case "record-world":
+                if (uint.TryParse(request.Value, out var id) && _worldCatalog.Find(id) != null && !selection.Worlds.Remove(id))
+                    selection.Worlds.Add(id);
+                break;
+        }
+    }
+
     internal void NativeDispatch(NativeFormRequest request)
     {
-        if (request.Key == "close") { _open = false; return; }
+        if (!_open) return;
+        if (request.Key == "close") { Close(); return; }
+        if (_recording is { } selection) { DispatchRecording(selection, request); return; }
         if (request.Key == "settings") { _compactOptions = !_compactOptions; return; }
         // Do not turn a delayed Stop click into a fresh run after the session ends.
         if (request.Key is "start" or "quick-patrol")

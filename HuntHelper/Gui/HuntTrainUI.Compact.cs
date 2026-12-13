@@ -405,7 +405,7 @@ public partial class HuntTrainUI
         if (recording) draw.AddCircleFilled(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.CheckMark));
         else draw.AddCircle(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 12 * scale);
-        if (recording) ImGui.TextUnformatted("正在录制");
+        if (recording) ImGui.TextUnformatted(_trainManager.ManualARecording ? $"录制中 · {_trainManager.RecordingSummary}" : "正在录制");
         else ImGui.TextDisabled(_trainManager.RecordingSuppressed ? "巡逻中 · 暂停录制" : "录制关闭");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {_compactRows.Count} 条\n{HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode)}\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
@@ -445,6 +445,9 @@ public partial class HuntTrainUI
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n点击查看备份，再点关闭。"),
             NativeTrainAction.ToggleHuntMap => (FontAwesomeIcon.Map, "狩猎地图\n单击打开或关闭 /hh 狩猎地图。"),
             NativeTrainAction.Recording when _trainManager.RecordingSuppressed => (FontAwesomeIcon.Pause, "巡逻中暂停录制，结束后恢复之前的录制状态。"),
+            NativeTrainAction.Recording when !_isS && !_patrolActive() =>
+                _trainManager.RecordTrain ? (FontAwesomeIcon.Pause, "左键停止录制，右键重选服务器和版本。")
+                : (FontAwesomeIcon.Play, "左键录制当前服、当前地图版本的 A 怪。\n右键自选服务器和版本。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n删除全部服务器中当前版本标签的记录，包括未勾选死亡的记录。可撤销。" : "清空当前标签\n删除当前服务器、当前标签的记录，包括未勾选死亡的记录。可撤销。"),
@@ -455,6 +458,8 @@ public partial class HuntTrainUI
         ImGui.PushFont(UiBuilder.IconFont);
         var clicked = theme.Button($"{icon.ToIconString()}###CompactTrainTool{(uint)action}", size);
         ImGui.PopFont();
+        if (!_isS && action == NativeTrainAction.Recording && ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            ToggleRecording(custom: true);
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) ImGuiUtil.ImGui_HoveredToolTip(description);
         return clicked;
     }

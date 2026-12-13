@@ -106,6 +106,15 @@ public sealed class PatrolSession
         };
     }
 
+    // Background scans also see hunts on maps passed through on the way to the target.
+    internal bool AcceptsRecording(uint worldId, uint territoryId, bool isA)
+    {
+        if (!Active || RouteMode == PatrolRouteMode.RecordedPatrol || State == PatrolState.ChangingWorld ||
+            worldId == 0 || worldId != (TargetWorld?.WorldID ?? _world)) return false;
+        if (isA) return worldId == _sonarWorld && _sonarRoutes.Any(r => r.TerritoryId == territoryId);
+        return _options.RankB && _allRoutes.Any(r => r.TerritoryId == territoryId && r.Points.Any(p => p.ForB));
+    }
+
     // Only admit live Sonar A records for the same visit as the preload. The UI may
     // have selected routes across multiple expansions, so match each route's version.
     internal bool AcceptsSonarA(uint worldId, uint territoryId, uint mapId, int expansion)

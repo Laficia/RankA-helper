@@ -12,10 +12,10 @@ namespace HuntHelper
     public sealed class Configuration
     {
         public bool HuntFinderSmartTeleport, HuntFinderAdaptiveDetection, HuntFinderUseRecordedHunts;
-        public bool HuntFinderRecheckMissingOnce, HuntFinderMultiWorld, HuntDeathMonitoring;
+        public bool HuntFinderRecheckMissingOnce, HuntFinderMultiWorld = true, HuntDeathMonitoring;
         public float HuntFinderTeleportSeconds = 25;
         public PatrolRouteMode HuntFinderRouteMode = PatrolRouteMode.DRCoverage;
-        public HuntWorldTravelProvider HuntFinderTravelProvider;
+        public HuntWorldTravelProvider HuntFinderTravelProvider = HuntWorldTravelProvider.Lifestream;
         public List<uint> HuntFinderWorlds = [];
         public int Saves;
         public void Save() => Saves++;
@@ -30,7 +30,7 @@ namespace HuntHelper.Utilities
         public static IReadOnlyList<HuntTrainWorld> GetImportableWorlds(uint current, out bool chinese)
         {
             chinese = true;
-            return [new(current, "银泪湖", "豆豆柴", 1)];
+            return [new(current, "银泪湖", "豆豆柴", 1), new(1200, "幻影群岛", "陆行鸟", 2)];
         }
     }
 }
@@ -40,13 +40,13 @@ namespace HuntHelper.Managers.Automation
     public sealed class HuntAutomationManager
     {
         public TestSession Session { get; } = new();
-        public PatrolContext Context => new(1183, 134, 24, 0, default, true, true, false, false);
+        public PatrolContext Context { get; set; } = new(1183, 134, 24, 0, default, true, true, false, false);
         public string CoverageDataError { get; set; } = "";
         public string WorldTravelError => "";
         public bool CrystalTravelPending => false;
         public string CrystalTravelStatus => "";
         public IReadOnlyList<PatrolRoute> GetMaps(PatrolRouteMode mode) =>
-            [new() { TerritoryId = 134, Expansion = 0 }, new() { TerritoryId = 999, Expansion = 5 }];
+            [new() { TerritoryId = 134, Expansion = 0, Points = [new()] }, new() { TerritoryId = 999, Expansion = 5, Points = [new()] }];
         public void GetRecordedPatrolCounts(IReadOnlyList<uint> worlds, int expansion, out int hits, out int maps, out int total)
             => (hits, maps, total) = (1, 2, 3);
 

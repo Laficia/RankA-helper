@@ -27,6 +27,11 @@ internal static partial class SonarEventChecks
         ("Confirmed S kill wins over stale scans and both feeds while a fresh line or other server remains independent", OldSKill),
         ("Manual S restoration persists through reload and a subsequent kill takes precedence again", RestoredS),
         ("A snapshot is limited to patrol maps, version, rank and the visited server", SnapshotA),
+        ("Manual A Sonar snapshot reads selected worlds and version once per confirmation", ManualASnapshot),
+        ("Manual A Sonar chat filters world and version without suppressing death sync", ManualAChat),
+        ("Manual A Sonar reads respect disabled capture, retries and patrol suppression", ManualASnapshotRetry),
+        ("Manual A Nest records selected remote worlds, preserves S and excludes old sightings", ManualANest),
+        ("Manual A scope changes discard in-flight Nest results without stopping S", ManualANestGeneration),
         ("Sonar snapshot errors do not block recording, and closed gates never mutate a train", SnapshotUnavailable),
         ("Actual Sonar chat event marks A dead without requiring A recording", () => Test()),
         ("Unnumbered Sonar kills respect only evidence for the target world and map", TestDetectedInstances),
@@ -221,6 +226,11 @@ namespace HuntHelper.Managers.Hunts
 {
     public sealed class HuntManager
     {
-        public IReadOnlyList<HuntHelper.Utilities.HuntRelaySpecies> RelaySpecies => new[] { new HuntHelper.Utilities.HuntRelaySpecies("A", 1, "女王蜂", "Queen Hawk", 134, 7), new HuntHelper.Utilities.HuntRelaySpecies("S", 2, "测试S", "TestS", 134, 7) };
+        public IReadOnlyList<HuntHelper.Utilities.HuntRelaySpecies> RelaySpecies { get; } =
+        [
+            new("A", 1, "女王蜂", "Queen Hawk", 134, 7),
+            new("S", 2, "测试S", "TestS", 134, 7),
+            new("A", 3, "测试六", "Test A6", 135, 6),
+        ];
     }
 }

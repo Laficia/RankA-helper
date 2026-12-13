@@ -49,6 +49,24 @@ public partial class HuntTrainUI : IDisposable
     private readonly TrainExportWindow _exportWindow;
     private readonly TrainToolWindow _backupWindow;
     internal NarrowRiftUI? RiftWindow { get; set; }
+    internal Action<bool>? StartARecording { private get; set; }
+
+    private void ToggleRecording(bool custom)
+    {
+        if (_trainManager.RecordingSuppressed || custom && (_isS || _patrolActive())) return;
+        if (!custom && (_isS || _trainManager.RecordTrain))
+        {
+            _trainManager.RecordTrain = !_trainManager.RecordTrain;
+            return;
+        }
+        // An active search owns the scope even if the player pauses and resumes recording.
+        if (_patrolActive()) _automation.SetPatrolRecording(true);
+        else
+        {
+            if (custom) _trainManager.RecordTrain = false;
+            StartARecording?.Invoke(custom);
+        }
+    }
 
     private void ToggleRiftWindow()
     {
@@ -385,14 +403,14 @@ public partial class HuntTrainUI : IDisposable
             { _settings.HuntTrainCaptureSonar = capture; changed = true; }
             ImGuiUtil.ImGui_HoveredToolTip(_isS
                 ? "开启录制时补录 Sonar 列表中存活的 S 怪，同服按发现时间排列。录制中也会接收聊天播报。"
-                : "开始找怪时先查当前服所选地图的存活 A 怪。手动录制时接收 Sonar 聊天播报。");
+                : "开录时补录 Sonar 存活列表，之后接收聊天播报。只收所选服和版本，找怪时按任务地图筛选。");
 
             var nest = _settings.HuntTrainCaptureNest;
             if (ImGui.Checkbox($"录制雀窝的存活 {_rankLabel} 怪", ref nest))
             { _settings.HuntTrainCaptureNest = nest; changed = true; }
             ImGuiUtil.ImGui_HoveredToolTip(_isS
                 ? "开录时读取雀窝全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
-                : "每 30 秒读取当前服近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。");
+                : "每 30 秒读取录制范围内近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。");
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
             if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
             {

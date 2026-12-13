@@ -100,7 +100,46 @@ public class TrainManager : IDisposable
     public IReadOnlyList<HuntTrainMob> ImportedTrain => _importedTrain;
     public Func<HuntTrainMob, bool>? ImportOrderEligible { get; set; }
     public Func<HuntTrainMob, IReadOnlyList<System.Numerics.Vector2>>? ImportEntryPoints { get; set; }
-    public bool RecordTrain = false;
+    private bool _recordTrain;
+    private Func<uint, uint, uint, bool>? _recordFilter;
+    internal long RecordingGeneration { get; private set; }
+    internal bool ManualARecording { get; private set; }
+    internal string RecordingSummary { get; private set; } = string.Empty;
+    public bool RecordTrain
+    {
+        get => _recordTrain;
+        set
+        {
+            if (_recordTrain == value) return;
+            SetRecording(value, null);
+        }
+    }
+
+    private void SetRecording(bool enabled, Func<uint, uint, uint, bool>? filter, bool manualA = false, string summary = "")
+    {
+        _recordTrain = enabled;
+        _recordFilter = filter;
+        RecordingSummary = summary;
+        ManualARecording = manualA;
+        RecordingGeneration++;
+    }
+
+    internal void StartManualARecording(IReadOnlyList<uint> worlds, int version, Func<uint, int?> resolveVersion)
+    {
+        if (RecordingSuppressed || worlds.Count == 0 || worlds.Contains(0u) || version is < 2 or > 7) return;
+        // Freeze the confirmed scope. Changing finder settings later cannot widen it.
+        var selected = worlds.ToHashSet();
+        var label = selected.Count == 1 && _worlds.TryGetValue(worlds[0], out var server)
+            ? server.WorldName : $"{selected.Count} 服";
+        SetRecording(true, (world, mob, _) => selected.Contains(world) && resolveVersion(mob) == version,
+            manualA: true, summary: $"{version}A · {label}");
+    }
+
+    internal void StartFinderRecording(Func<uint, uint, uint, bool> filter) => SetRecording(true, filter);
+
+    internal bool AllowsRecording(uint worldId, uint mobId, uint territoryId) =>
+        CanRecord && (_recordFilter == null || _recordFilter(worldId, mobId, territoryId));
+
     // Pause automatic intake only while verifying the existing A train. Keep the user's toggle.
     internal bool RecordingSuppressed { get; set; }
     internal bool CanRecord => RecordTrain && !RecordingSuppressed;
@@ -253,17 +292,22 @@ public class TrainManager : IDisposable
         foreach (var train in _trainsByWorld.Values) train.TrainChanged -= OnTrainChanged;
     }
 
-    private void AddMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize) =>
-        AddMob(mob.ToHuntTrainMob(territoryid, mapid, instance, mapName, zoneMapCoordSize));
+    private void AddObservedMob(HuntTrainWorld world, IBattleNpc mob, uint territoryId, uint mapId,
+        uint instance, string mapName, float zoneMapCoordSize)
+    {
+        var recorded = mob.ToHuntTrainMob(territoryId, mapId, instance, mapName, zoneMapCoordSize);
+        if (_acceptRecord(recorded)) InsertRecordedMob(GetOrCreateTrain(world.WorldID), recorded.WithWorld(world));
+    }
 
     public void RecordScannedLivingMob(IBattleNpc mob, uint territoryid, uint mapid, uint instance, string mapName, float zoneMapCoordSize)
     {
         if (!CanRecord) return;
         var world = GetCurrentWorld();
+        if (!AllowsRecording(world.WorldID, mob.NameId, territoryid)) return;
         var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
         if (existing == null)
         {
-            AddMob(mob, territoryid, mapid, instance, mapName, zoneMapCoordSize);
+            AddObservedMob(world, mob, territoryid, mapid, instance, mapName, zoneMapCoordSize);
             return;
         }
         var revived = existing.Dead;
@@ -291,8 +335,11 @@ public class TrainManager : IDisposable
         string mapName, float zoneMapCoordSize)
     {
         if (!CanRecord) return;
-        if (UpdateLastSeen(mob, instance, zoneMapCoordSize)) return;
-        if (isARank) AddMob(mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
+        var world = GetCurrentWorld();
+        if (!AllowsRecording(world.WorldID, mob.NameId, territoryId)) return;
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        if (existing != null) UpdateSeenRecord(existing, mob, zoneMapCoordSize);
+        else if (isARank) AddObservedMob(world, mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
     }
 
     // Recording always targets the character's visited world, independently of the UI tab.
@@ -300,6 +347,7 @@ public class TrainManager : IDisposable
     {
         if (!_acceptRecord(mob)) return;
         var world = GetCurrentWorld();
+        if (_recordFilter != null && !AllowsRecording(world.WorldID, mob.MobID, mob.TerritoryID)) return;
         var train = GetOrCreateTrain(world.WorldID);
         if (train.Any(m => m.IsSameAs(mob.MobID, mob.Instance, world.WorldID))) return;
         InsertRecordedMob(train, mob.WithWorld(world));
@@ -310,7 +358,8 @@ public class TrainManager : IDisposable
     internal int AddLiveSnapshot(IEnumerable<HuntTrainMob> records)
     {
         if (!CanRecord) return 0;
-        var additions = records.Where(m => (m.Source is HuntRecordSource.Sonar or HuntRecordSource.Nest) && !m.Dead &&
+        var additions = records.Where(m => AllowsRecording(m.WorldID, m.MobID, m.TerritoryID) &&
+                (m.Source is HuntRecordSource.Sonar or HuntRecordSource.Nest) && !m.Dead &&
                 m.WorldID != 0 && m.TerritoryID != 0 && m.MapID != 0 && _acceptRecord(m) &&
                 float.IsFinite(m.Position.X) && float.IsFinite(m.Position.Y) &&
                 !GetTrainRecords(m.WorldID).Any(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID)))
@@ -337,7 +386,7 @@ public class TrainManager : IDisposable
 
     public RelayRecordResult RecordRelay(HuntTrainMob mob)
     {
-        if (!CanRecord || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
+        if (!AllowsRecording(mob.WorldID, mob.MobID, mob.TerritoryID) || !_acceptRecord(mob) || !mob.HasWorldMetadata || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 ||
             !float.IsFinite(mob.Position.X) || !float.IsFinite(mob.Position.Y)) return RelayRecordResult.Ignored;
         mob.Source = HuntRecordSource.Sonar;
         mob.SonarReceivedUtc ??= mob.LastSeenUTC;
@@ -410,9 +459,15 @@ public class TrainManager : IDisposable
         if (!CanRecord) return false;
         var world = GetCurrentWorld();
         var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
-        if (existing == null) return false;
+        if (existing == null || !AllowsRecording(world.WorldID, mob.NameId, existing.TerritoryID)) return false;
+        UpdateSeenRecord(existing, mob, zoneMapCoordSize);
+        return true;
+    }
+
+    private void UpdateSeenRecord(HuntTrainMob existing, IBattleNpc mob, float? zoneMapCoordSize)
+    {
         if (existing.Dead && existing.HasConfirmedKill && DateTime.UtcNow - existing.SonarKilledUtc!.Value < TimeSpan.FromMinutes(30))
-            return true;
+            return;
         existing.LastSeenUTC = DateTime.UtcNow;
         existing.Source = HuntRecordSource.Scan;
         existing.LastObservedUtc = existing.LastSeenUTC;
@@ -422,7 +477,6 @@ public class TrainManager : IDisposable
             existing.Position = MapHelpers.ConvertToMapCoordinate(mob.Position, zoneMapCoordSize.Value);
         // Scans run every frame; persist updates periodically instead of writing every frame.
         if (DateTime.UtcNow - _lastSaveUtc >= TimeSpan.FromSeconds(30)) SaveHuntTrainRecord();
-        return true;
     }
 
     public void SendTrainFlag(int index, bool openMap, bool showInChat, ushort textColor = 24, ushort flagColour = 559, ushort countColour = 502) =>

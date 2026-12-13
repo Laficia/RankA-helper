@@ -1,6 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using HuntHelper.Managers.Automation;
+using HuntHelper.Utilities;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -18,9 +19,18 @@ public sealed partial class HuntFinderUI
         using var polish = TrainTheme.Polish(scale);
         ImGui.SetNextWindowSize(new Vector2(600, 540) * scale, ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowSizeConstraints(new Vector2(360, 300) * scale, new Vector2(float.MaxValue));
+        if (_recording is { FocusRequested: true } pending)
+        {
+            ImGui.SetNextWindowCollapsed(false);
+            ImGui.SetNextWindowFocus();
+            pending.FocusRequested = false;
+        }
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 6) * scale);
-        if (ImGui.Begin("A 怪找怪##HuntFinder", ref _open, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        var visible = ImGui.Begin("A 怪找怪##HuntFinder", ref _open, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        if (!_open) Close();
+        else if (visible && _recording is { } selection) DrawCompactRecording(selection, scale);
+        else if (visible)
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
@@ -50,6 +60,38 @@ public sealed partial class HuntFinderUI
             }
         }
         ImGui.End(); ImGui.PopStyleVar(2);
+    }
+
+    private void DrawCompactRecording(RecordingSelection selection, float scale)
+    {
+        RefreshWorlds();
+        var accent = new TrainTheme(TrainButtonTone.Accent);
+        var neutral = new TrainTheme(TrainButtonTone.Neutral);
+        ImGui.BeginDisabled(!CanStartRecording(selection));
+        var confirm = accent.Button("开始录制", new Vector2(96, 28) * scale);
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (neutral.Button("仅本服", new Vector2(80, 28) * scale)) SelectLocalWorld(selection);
+        ImGui.SameLine();
+        if (neutral.Button("取消", new Vector2(64, 28) * scale)) { Close(); return; }
+        if (confirm) { ConfirmRecording(selection); return; }
+        ImGui.Separator();
+        if (ImGui.BeginChild("RecordingSettings", new Vector2(0, -30 * scale), false))
+        {
+            ImGui.TextUnformatted("录制版本");
+            var width = MathF.Floor((ImGui.GetContentRegionAvail().X - 5 * ImGui.GetStyle().ItemSpacing.X) / 6);
+            for (var v = 7; v >= 2; v--)
+            {
+                if (v != 7) ImGui.SameLine();
+                if ((selection.Version == v ? accent : neutral).Button($"{v}.0", new Vector2(width, 28 * scale)))
+                    selection.Version = v;
+            }
+            if (MapHelpers.WorldCatalogError.Length != 0) ImGui.TextWrapped(MapHelpers.WorldCatalogError);
+            selection.Picker.Draw(_worldCatalog, _automation.Context.World, selection.Worlds, scale);
+        }
+        ImGui.EndChild();
+        ImGui.Separator();
+        ImGui.TextUnformatted(RecordingStatus(selection));
     }
 
     private void DrawCompactFinder(float scale)

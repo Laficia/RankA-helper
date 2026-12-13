@@ -95,7 +95,7 @@ public partial class HuntTrainUI
             worldOrder.Select(id => worlds.First(w => w.WorldID == id)).Select(w => new NativeTrainTab(w.WorldID, $"{w.WorldName} ({w.Count})", w.WorldID == world)).ToArray(),
             versionOrder.Select(id => groups.First(g => VersionKey(g.Version) == id)).Select(g => new NativeTrainTab(VersionKey(g.Version), g.DisplayLabel, g.Version == version)).ToArray(), rows,
             _nativeClearRecords == null ? null : new NativeClearSnapshot(_nativeClearToken, _rankLabel, _nativeClearLabel,
-                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader, _trainManager.RecordingSuppressed);
+                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader, _trainManager.RecordingSuppressed, _trainManager.RecordingSummary);
     }
 
     internal void NativeDispatch(NativeTrainRequest request)
@@ -139,7 +139,7 @@ public partial class HuntTrainUI
         switch (request.Action)
         {
             case NativeTrainAction.Recording:
-                if (!_trainManager.RecordingSuppressed) _trainManager.RecordTrain = !_trainManager.RecordTrain;
+                ToggleRecording(request.Value);
                 break;
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);

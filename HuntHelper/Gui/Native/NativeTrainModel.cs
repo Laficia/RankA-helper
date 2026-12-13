@@ -21,7 +21,8 @@ internal sealed record NativeTrainGroup(uint WorldId, string Title, IReadOnlyLis
 internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World, string CurrentWorld, string NearbyPlayersText,
     bool Recording, bool Patrol, bool Moving, string Status,
     IReadOnlyList<NativeTrainTab> Worlds, IReadOnlyList<NativeTrainTab> Versions, IReadOnlyList<NativeTrainRow> Rows,
-    NativeClearSnapshot? Clear = null, bool AllWorlds = false, TrainLeaderView? Leader = null, bool Verifying = false)
+    NativeClearSnapshot? Clear = null, bool AllWorlds = false, TrainLeaderView? Leader = null, bool Verifying = false,
+    string RecordingSummary = "")
 {
     internal uint? SelectedVersion => Versions.FirstOrDefault(tab => tab.Selected)?.Id;
     internal bool InlineWorlds => AllWorlds && Rank == "S";

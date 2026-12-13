@@ -57,6 +57,7 @@ internal static partial class Program
             ("Chinese resources cover every shipped English key with nonempty localized text", Sync(LocalizationCoverage)),
             ("same mob/instance coexists on different worlds", Sync(WorldIdentity)),
             ("browsing B keeps recording and scans in visited A", Sync(RecordingWhileBrowsing)),
+            ("A recording scopes live scans, relay updates and revivals until explicitly restarted", Sync(ScopedARecording)),
             ("delete/dead/reorder changes stay in their world", Sync(WorldScopedMutations)),
             ("import replacement respects explicit world boundaries", Sync(ScopedImportReplacement)),
             ("untagged imports require a destination and v1 IPC can provide it explicitly", Sync(CapturedLegacyImport)),
@@ -160,6 +161,41 @@ internal static partial class Program
         Near(17.48f, a[0].Position.Y);
         True(a[0].LastSeenUTC > Seen);
         True(!f.Manager.UpdateLastSeen(new BattleNpc(999, Vector3.Zero), 1));
+    }
+
+    private static void ScopedARecording()
+    {
+        using var f = new TrainFixture();
+        var manager = f.Manager;
+        static int? Version(uint mob) => mob switch { 1 => 7, 2 => 6, _ => null };
+        manager.StartManualARecording([], 7, Version);
+        manager.StartManualARecording([101], 0, Version);
+        True(!manager.CanRecord);
+        manager.AddMob(Mob(2));
+        var old = f.Rows(101).Single();
+        old.Dead = true;
+        var worlds = new List<uint> { 101 };
+        manager.StartManualARecording(worlds, 7, Version);
+        worlds.Add(102);
+        var a = new BattleNpc(1, new(10, 12, 13));
+        var b = new BattleNpc(2, new(13, 12, 13));
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.ObserveMob(b, true, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(b, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(b, 134, 30, 2, "地图", 100);
+        True(old.Dead && old.LastSeenUTC == Seen && manager.GetTrainRecords(101).Count == 2);
+        f.VisitedWorld = WorldB;
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.RecordScannedLivingMob(a, 134, 30, 1, "地图", 100);
+        Equal(RelayRecordResult.Ignored, manager.RecordRelay(Mob(1, world: 102)));
+        Equal(0, manager.GetTrainRecords(102).Count);
+        manager.StartFinderRecording((world, mob, territory) => world == 102 && territory == 134 && mob == 2);
+        True(!manager.ManualARecording);
+        manager.ObserveMob(a, true, 134, 30, 1, "地图", 100);
+        manager.ObserveMob(b, true, 134, 30, 1, "地图", 100);
+        Equal(2u, manager.GetTrainRecords(102).Single().MobID);
+        manager.RecordTrain = false;
+        True(!manager.AllowsRecording(102, 2, 134) && !manager.ManualARecording);
     }
 
     private static void WorldScopedMutations()

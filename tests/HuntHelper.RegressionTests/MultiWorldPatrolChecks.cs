@@ -20,7 +20,8 @@ internal static class MultiWorldPatrolChecks
         ("an unexpected manual world change during scanning still stops", UnexpectedWorld),
         ("world selections are frozen at Start and duplicate server IDs run once", Snapshot),
         ("single-world mode remains independent of missing Lifestream", SingleWorld),
-        ("multi-world preferences preserve selection order and default off", Preferences),
+        ("new finder uses DR coverage, multi-world and Lifestream while explicit zero preferences survive reload", Preferences),
+        ("recording skips unselected maps, remote worlds and transfers", RecordingScope),
         ("a completed first-world record set never leaks into a subsequent world's counts", RecordIsolation),
     ];
     private static readonly HuntTrainWorld A=new(101,"A服","测试",0),B=new(102,"B服","测试",0),C=new(103,"C服","测试",0);
@@ -66,6 +67,21 @@ internal static class MultiWorldPatrolChecks
         }
         Check(s.State==PatrolState.Completed && h.Changes.SequenceEqual(new uint[]{103,102}) && h.Releases==2 && h.Aborts==0);
         Check(seenMaps.SetEquals(new(uint,uint)[]{(103,10),(103,11),(102,10),(102,11)}) && h.ScannedWorlds.All(w=>w is 102 or 103));
+    }
+    private static void RecordingScope()
+    {
+        var host = new Host();
+        var session = new PatrolSession(host);
+        Check(session.Start([Route()], Options(A), 0));
+        Check(session.AcceptsRecording(101, 10, true));
+        Check(!session.AcceptsRecording(102, 10, true) && !session.AcceptsRecording(101, 11, true));
+        session.Stop();
+        Check(!session.AcceptsRecording(101, 10, true));
+        var (travel, visiting) = Transfer();
+        Check(!visiting.AcceptsRecording(101, 10, true) && !visiting.AcceptsRecording(102, 10, true));
+        travel.Arrive(102);
+        visiting.Tick(1);
+        Check(visiting.AcceptsRecording(102, 10, true) && !visiting.AcceptsRecording(101, 10, true));
     }
     private static void CurrentFirst()
     {var h=new Host();var s=new PatrolSession(h);Check(s.Start(new[]{Route()},Options(A),0));s.Tick(0);s.Tick(1);Check(h.Changes.Count==0 && s.State==PatrolState.PreparingMove);}
@@ -150,9 +166,20 @@ internal static class MultiWorldPatrolChecks
     {var h=new Host{WorldTravelError="未安装"};var s=new PatrolSession(h);Check(s.Start(new[]{Route()},Options(),0));s.Tick(0);s.Tick(1);Check(h.Moves==1&&h.Changes.Count==0);}
     private static void Preferences()
     {
-        var c=JsonConvert.DeserializeObject<Configuration>("{}")!;Check(!c.HuntFinderMultiWorld && c.HuntFinderWorlds.Count==0);
-        c.HuntFinderMultiWorld=true;c.HuntFinderWorlds=new(){103,101,102};var copy=JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(c))!;
-        Check(copy.HuntFinderMultiWorld&&copy.HuntFinderWorlds.SequenceEqual(c.HuntFinderWorlds));
+        foreach (var fresh in new[] { new Configuration(), JsonConvert.DeserializeObject<Configuration>("{}")! })
+        {
+            Check(fresh.HuntFinderRouteMode == PatrolRouteMode.DRCoverage && fresh.HuntFinderMultiWorld);
+            Check(fresh.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream && fresh.HuntFinderWorlds.Count == 0);
+        }
+        var saved = new Configuration
+        {
+            HuntFinderMultiWorld = false, HuntFinderTravelProvider = HuntWorldTravelProvider.DR,
+            HuntFinderRouteMode = PatrolRouteMode.Preset, HuntFinderWorlds = [103, 101, 102]
+        };
+        var options = new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore };
+        var copy = JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(saved, options), options)!;
+        Check(!copy.HuntFinderMultiWorld && copy.HuntFinderTravelProvider == HuntWorldTravelProvider.DR);
+        Check(copy.HuntFinderRouteMode == PatrolRouteMode.Preset && copy.HuntFinderWorlds.SequenceEqual(saved.HuntFinderWorlds));
     }
     private static void RecordIsolation()
     {

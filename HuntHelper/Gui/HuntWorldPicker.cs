@@ -10,7 +10,7 @@ using System.Numerics;
 namespace HuntHelper.Gui;
 
 /// <summary>Shared production/test view; selections append in click order across DC filters.</summary>
-internal sealed class HuntWorldPicker
+internal sealed class HuntWorldPicker(bool recording = false)
 {
     private string? _dataCenter;
     internal string DataCenter { get => _dataCenter ?? string.Empty; set => _dataCenter = value; }
@@ -31,7 +31,7 @@ internal sealed class HuntWorldPicker
         UpdateDataCenter(catalog, current);
         var groups = new List<NativeFormChoice> { new("", "全部大区") };
         groups.AddRange(catalog.DataCenters.Select(name => new NativeFormChoice(name, name)));
-        rows.Add(new("dc", "大区", NativeFormKind.Choice, DataCenter, enabled, groups));
+        rows.Add(new(recording ? "record-dc" : "dc", "大区", NativeFormKind.Choice, DataCenter, enabled, groups));
 
         var servers = new List<NativeFormChoice>();
         foreach (var world in catalog.VisibleWorlds(DataCenter))
@@ -40,11 +40,12 @@ internal sealed class HuntWorldPicker
             var label = index >= 0 ? $"{index + 1}. {world.WorldName}" : world.WorldName;
             servers.Add(new(world.WorldID.ToString(), label, index >= 0));
         }
-        rows.Add(new("world", "服务器", NativeFormKind.CheckList, Enabled: enabled, Choices: servers));
+        rows.Add(new(recording ? "record-world" : "world", "服务器", NativeFormKind.CheckList, Enabled: enabled, Choices: servers));
         if (servers.Count == 0 && catalog.Worlds.Count > 0)
             rows.Add(new("world-empty", "该大区暂无可选服务器", NativeFormKind.Label));
         var queue = order.Select(id => catalog.Find(id)?.WorldName ?? $"区服{id}");
-        rows.Add(new("queue", "执行顺序：" + (order.Count == 0 ? "请勾选服务器" : string.Join(" → ", queue)), NativeFormKind.Label));
+        rows.Add(new(recording ? "record-queue" : "queue", (recording ? "录制范围：" : "执行顺序：") +
+            (order.Count == 0 ? "请勾选服务器" : string.Join(recording ? "、" : " → ", queue)), NativeFormKind.Label, WrapLabel: recording));
     }
 
     public bool Draw(HuntFinderWorldCatalog catalog, uint current, List<uint> order, float scale = 1)
@@ -93,9 +94,9 @@ internal sealed class HuntWorldPicker
             }
             ImGui.EndChild();
         }
-        ImGui.Spacing(); ImGui.TextUnformatted($"执行顺序（{order.Count}服）");
+        ImGui.Spacing(); ImGui.TextUnformatted(recording ? $"录制范围（{order.Count}服）" : $"执行顺序（{order.Count}服）");
         var names = order.Select((id,i) => $"{i+1}. {catalog.Find(id)?.WorldName ?? $"区服{id}"}");
-        ImGui.TextWrapped(order.Count == 0 ? "请按执行先后勾选服务器" : string.Join("  →  ",names));
+        ImGui.TextWrapped(order.Count == 0 ? (recording ? "请勾选服务器" : "请按执行先后勾选服务器") : string.Join(recording ? "  " : "  →  ",names));
         if (ImGui.SmallButton("清空服务器选择")) { order.Clear(); changed = true; }
         return changed;
     }

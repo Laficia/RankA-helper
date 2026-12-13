@@ -34,10 +34,12 @@ internal static partial class SonarEventChecks
                     error = Fail ? "Sonar 未加载" : "";
                     return !Fail;
                 },
-                ResolveMap = id => id == 134 ? new(30, 100, 5, "地图") : default,
+                ResolveMap = id => id switch { 134 => new(30, 100, 5, "地图"), 135 => new(31, 100, 4, "旧图"), _ => default },
                 SaveWorldOrder = () => Saves++,
             };
         }
+        internal void BeginManualA(int version, params uint[] worlds) =>
+            A.StartManualARecording(worlds, version, id => id switch { 1 => 7, 3 => 6, _ => null });
         internal SonarLiveEntry Row(uint id, uint world, uint instance, int minutes) =>
             new(id, world, 134, instance, new(15, 30, 48), Now.AddMinutes(-minutes), Now.AddMinutes(-minutes + 1));
         public void Dispose() { Recorder.Dispose(); S.Dispose(); A.Dispose(); _dir.Dispose(); }
@@ -104,6 +106,52 @@ internal static partial class SonarEventChecks
         f.Recorder.PreloadA(102, [route]);
         if (f.A.GetTrainRecords(102).Single().MobID != 1 || f.A.GetAllTrainRecords().Count != 2)
             throw new Exception("arrival did not load second server");
+    }
+
+    private static void ManualASnapshot()
+    {
+        using var f = new LiveFixture();
+        f.Entries.AddRange([f.Row(1, 101, 0, 2), f.Row(1, 102, 0, 3), f.Row(2, 102, 1, 1),
+            f.Row(3, 102, 0, 2) with { TerritoryId = 135 }, f.Row(3, 101, 0, 2) with { TerritoryId = 135 }]);
+        f.Recorder.TickSRecording(0);
+        if (f.Reads != 0) throw new Exception("Sonar queried before confirmation");
+        f.BeginManualA(7, 102);
+        f.Recorder.TickSRecording(10);
+        var row = f.A.GetAllTrainRecords().Single();
+        if (row.WorldID != 102 || row.MobID != 1 || row.Source != HuntRecordSource.Sonar)
+            throw new Exception("Manual snapshot used the player's server or the wrong version");
+        f.A.TrainRemove(row);
+        f.Recorder.TickSRecording(30_000);
+        if (f.Reads != 1 || f.A.GetAllTrainRecords().Count != 0) throw new Exception("Repeated manual snapshot");
+        f.A.RecordTrain = false;
+        f.BeginManualA(6, 101, 102);
+        f.Recorder.TickSRecording(30_001);
+        var rows = f.A.GetAllTrainRecords();
+        if (f.Reads != 2 || rows.Count != 2 || rows.Any(r => r.MobID != 3) || rows.Select(r => r.WorldID).Distinct().Count() != 2)
+            throw new Exception("Second manual scope must replace the first in the same frame");
+    }
+
+    private static void ManualASnapshotRetry()
+    {
+        using var f = new LiveFixture();
+        f.BeginManualA(7, 101);
+        f.Config.HuntTrainCaptureSonar = false;
+        f.Recorder.TickSRecording(0);
+        f.Config.HuntTrainCaptureSonar = true;
+        f.A.RecordingSuppressed = true;
+        f.Recorder.TickSRecording(1);
+        if (f.Reads != 0) throw new Exception("Disabled Sonar read");
+        f.A.RecordingSuppressed = false;
+        f.Fail = true;
+        foreach (var now in new[] { 10, 11, 2510, 5010, 7510, 10010 }) f.Recorder.TickSRecording(now);
+        if (f.Reads != 3) throw new Exception("Sonar retry budget should be three per session");
+        f.A.RecordTrain = false;
+        f.Recorder.TickSRecording(11000);
+        f.BeginManualA(7, 101);
+        f.Fail = false;
+        f.Entries.Add(f.Row(1, 101, 0, 1));
+        f.Recorder.TickSRecording(11001);
+        if (f.Reads != 4 || f.A.GetTrainRecords(101).Single().MobID != 1) throw new Exception("Retry state leaked");
     }
 
     private static void SnapshotUnavailable()

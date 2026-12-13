@@ -113,7 +113,8 @@ public sealed partial class SonarChatRecorder : IDisposable
             }
             var manager = rank == "A" ? _a : _s;
             if (!CanCapture(rank)) return;
-            if (rank == "A" && AcceptPatrolA != null)
+            if (rank == "A" && !_a.AllowsRecording(relay.Mob.WorldID, relay.Mob.MobID, relay.Mob.TerritoryID)) return;
+            if (rank == "A" && !_a.ManualARecording && AcceptPatrolA != null)
             {
                 var species = _hunts.RelaySpecies.FirstOrDefault(h => h.Rank == "A" && h.NameId == relay.Mob.MobID);
                 if (species == null || !AcceptPatrolA(relay.Mob.WorldID, relay.Mob.TerritoryID, relay.Mob.MapID, species.Version - 2))

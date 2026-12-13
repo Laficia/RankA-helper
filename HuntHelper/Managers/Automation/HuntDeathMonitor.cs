@@ -26,7 +26,8 @@ public sealed class HuntDeathMonitor
         _stay = null;
     }
 
-    public bool Update(PatrolContext context, IReadOnlyList<HuntTrainMob> records, IReadOnlyList<HuntObservation> seen, long now, bool allowRevival = true)
+    public bool Update(PatrolContext context, IReadOnlyList<HuntTrainMob> records, IReadOnlyList<HuntObservation> seen, long now, bool allowRevival = true,
+        System.Func<uint, uint, uint, bool>? inScope = null)
     {
         if (!context.LoggedIn) { Reset(); return false; }
         if (!context.Ready)
@@ -108,7 +109,9 @@ public sealed class HuntDeathMonitor
                 if (observation.Hp > 0)
                 {
                     track.SuppressCorpse = false;
-                    if (allowRevival && track.AutomaticDeath && mob.Dead && !mob.HasConfirmedKill) { mob.Dead = false; track.AutomaticDeath = false; changed = true; }
+                    if (allowRevival && track.AutomaticDeath && mob.Dead && !mob.HasConfirmedKill &&
+                        (inScope == null || inScope(mob.WorldID, mob.MobID, mob.TerritoryID)))
+                    { mob.Dead = false; track.AutomaticDeath = false; changed = true; }
                 }
                 else if (!track.SuppressCorpse && !mob.Dead)
                 { mob.Dead = true; track.AutomaticDeath = true; changed = true; }

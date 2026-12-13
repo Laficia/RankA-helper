@@ -122,7 +122,17 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         finder = Button(body, "找怪", () => Send(snapshot?.Rank == "S" ? NativeTrainAction.StopMovement : NativeTrainAction.Finder));
         huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.ToggleHuntMap));
         huntMap.TextTooltip = "单击打开或关闭狩猎地图（/hh）";
-        recording = Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
+        var recordingRightClick = false;
+        recording = Button(body, "开始录制", () =>
+        {
+            if (!recordingRightClick) Send(NativeTrainAction.Recording);
+        });
+        recording.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) =>
+        {
+            recordingRightClick = data != null && data->MouseData.ButtonId == 1;
+            if (recordingRightClick && snapshot is { Rank: "A", Patrol: false, Verifying: false })
+                Send(NativeTrainAction.Recording, value: true);
+        });
         functions = Button(body, "功能", () => Send(NativeTrainAction.Macros));
         more = Button(body, "更多", () =>
         {
@@ -313,6 +323,9 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         recording!.String = snapshot.Verifying ? "暂停录制" : snapshot.Recording ? "停止录制" : "开始录制";
         recording.IsEnabled = !snapshot.Verifying;
         recording.IsChecked = snapshot.Recording;
+        if (snapshot.Rank == "A")
+            recording.TextTooltip = snapshot.Patrol ? "按找怪任务的服务器和地图录制" :
+                snapshot.Recording ? "左键停止录制，右键重选服务器和版本" : "左键录制当前服、当前地图版本的 A 怪，右键自选服务器和版本";
         var leader = snapshot.Leader;
         var expanded = leader is { Enabled: true };
         if (leaderToggle != null)
@@ -460,6 +473,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         content.Size = new(listWidth, MathF.Max(rowY, height)); scroll.RecalculateSizes();
         Place(footer!, 2, y + height + 5, width - 10, 32);
         var state = snapshot.Verifying ? "巡逻中" : snapshot.Patrol ? "找怪中" : snapshot.Recording ? "录制中" : "录制关闭";
+        if (snapshot.Recording && snapshot.RecordingSummary.Length > 0)
+            state += " · " + snapshot.RecordingSummary;
         var showError = snapshot.Status.Contains("无法") || snapshot.Status.Contains("失败") || snapshot.Status.Contains("错误");
         var summary = expanded ? (snapshot.Recording ? "正在录制" : state) : $"{state} · 已录入 {snapshot.Rows.Count(r => !r.Missing)} · v{BuildVersion}";
         footer!.String = showError ? $"{summary}\n{snapshot.Status}" : summary;

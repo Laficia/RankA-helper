@@ -64,6 +64,80 @@ internal static partial class SonarEventChecks
         if (f.A.GetTrainRecords(101).Single().MobID != 1) throw new Exception("Selected Nest A missing");
     }
 
+    private static void ManualAChat()
+    {
+        using var f = new LiveFixture();
+        void Announce(string world, bool killed = false)
+        {
+            var msg = new SeString();
+            msg.Payloads.Add(new TextPayload("Rank A: 女王蜂 "));
+            msg.Payloads.Add(new MapLinkPayload(134, 30, 18.5f, 12.5f));
+            msg.Payloads.Add(new TextPayload($" <{world}>" + (killed ? " was just killed" : "")));
+            f.Chat.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, msg));
+        }
+        f.BeginManualA(6, 102);
+        Announce("水晶塔");
+        f.A.RecordTrain = false;
+        f.BeginManualA(7, 102);
+        Announce("银泪湖");
+        if (f.A.GetAllTrainRecords().Count != 0) throw new Exception("Out-of-scope Sonar chat accepted");
+        Announce("水晶塔");
+        var row = f.A.GetAllTrainRecords().Single();
+        if (row.WorldID != 102 || row.Dead) throw new Exception("Wrong chat world");
+        f.A.RecordTrain = false;
+        f.BeginManualA(6, 101);
+        Announce("水晶塔", killed: true);
+        if (!row.Dead) throw new Exception("Recording filters disabled existing Sonar death monitoring");
+        f.A.TrainRemoveDead();
+        f.A.RecordTrain = false;
+        f.BeginManualA(7, 102);
+        f.Entries.Add(f.Row(1, 102, 0, 5));
+        f.Recorder.TickSRecording(1);
+        if (f.A.GetAllTrainRecords().Count != 0) throw new Exception("Stale snapshot restored a confirmed kill");
+    }
+
+    private static void ManualANest()
+    {
+        using var f = new LiveFixture();
+        f.Config.HuntTrainCaptureSonar = false;
+        f.BeginManualA(7, 102);
+        f.S.RecordTrain = true;
+        var a = NestASample() with { WorldId = 102, WorldName = "水晶塔" };
+        f.Recorder.ReadNest = _ => Task.FromResult<IReadOnlyList<NestLiveEntry>>(
+            [NestASample(), a, a with { Instance = 1, SeenUtc = f.Now.AddSeconds(-121) },
+             a with { MobId = 3, TerritoryId = 135 }, NestSample()]);
+        NestPoll(f, 0);
+        var row = f.A.GetAllTrainRecords().Single();
+        if (row.WorldID != 102 || row.MobID != 1 || row.Source != HuntRecordSource.Nest ||
+            f.S.GetTrainRecords(101).Single().MobID != 2) throw new Exception("Manual Nest filters leaked across ranks");
+        f.A.TrainRemove(row);
+        f.World = 0;
+        f.Recorder.TickSRecording(1500);
+        f.World = 102;
+        NestPoll(f, 31_000);
+        if (f.A.GetAllTrainRecords().Count != 0) throw new Exception("Changing worlds reinserted a deleted stop");
+    }
+
+    private static void ManualANestGeneration()
+    {
+        using var f = new LiveFixture();
+        f.BeginManualA(7, 101);
+        f.S.RecordTrain = true;
+        var pending = new TaskCompletionSource<IReadOnlyList<NestLiveEntry>>();
+        f.Recorder.ReadNest = _ => pending.Task;
+        f.Recorder.TickSRecording(0);
+        f.A.RecordTrain = false;
+        f.BeginManualA(7, 102);
+        var remote = NestASample() with { WorldId = 102, WorldName = "水晶塔" };
+        pending.SetResult([NestASample(), remote, NestSample()]);
+        f.Recorder.TickSRecording(1);
+        if (f.A.GetAllTrainRecords().Count != 0 || f.S.GetAllTrainRecords().Single().MobID != 2)
+            throw new Exception("An old request reached the new A scope or S was interrupted");
+        f.Recorder.ReadNest = _ => Task.FromResult<IReadOnlyList<NestLiveEntry>>([remote with { Instance = 3 }]);
+        NestPoll(f, 32_000);
+        if (f.A.GetTrainRecords(102).Single().Instance != 3) throw new Exception("New A scope failed to load");
+    }
+
     private static void NestSharedRequest()
     {
         using var f = new LiveFixture();

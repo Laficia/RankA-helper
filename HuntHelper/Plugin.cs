@@ -113,7 +113,7 @@ namespace HuntHelper
             PluginLog.Logger = pluginLog;
 
             if (pluginInterface.InstalledPlugins.Any(plugin => plugin.InternalName == "HuntHelperCN" && plugin.IsLoaded))
-                throw new InvalidOperationException("请先在卫月停用旧版 HuntHelperCN，再启用 RankA helper。");
+                throw new InvalidOperationException("请先在卫月停用旧版 HuntHelperCN，再启用 RankA/S Helper。");
 
             PluginDir = pluginInterface.AssemblyLocation.Directory?.FullName!;
 
@@ -219,6 +219,8 @@ namespace HuntHelper
             HuntTrainUI = new HuntTrainUI(TrainManager, Configuration, NavigationManager, Automation, HuntFinderUI.ToggleWindow, MapUi.ToggleWindow, () => Automation.Session.Active,
                 () => Automation.Session.Stop(), mob => HuntManager.GetARankVersion(mob.MobID), HuntManager.ARankRoster,
                 relayStatus: () => SonarRecorder.CombinedAStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
+            HuntTrainUI.StartARecording = custom => HuntFinderUI.RequestRecording(custom,
+                (worlds, version) => TrainManager.StartManualARecording(worlds, version, HuntManager.GetARankVersion));
             SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
                 () => SonarRecorder.CombinedSStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));

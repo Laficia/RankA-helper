@@ -50,7 +50,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly LifestreamWorldTravel _lifestreamTravel;
     private IPatrolWorldTravel? _pendingTravel;
     private IPatrolWorldTravel PatrolTravel => _pendingTravel ??
-        (_config.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream ? (IPatrolWorldTravel)_lifestreamTravel : _drTravel);
+        (_config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR ? (IPatrolWorldTravel)_drTravel : _lifestreamTravel);
     private readonly HuntCrystalTravel _crystalTravel;
     private IReadOnlyDictionary<uint, HuntTrainWorld> _teleportWorlds = new Dictionary<uint, HuntTrainWorld>();
     private uint _teleportCatalogWorld;
@@ -431,7 +431,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
                 IReadOnlyList<HuntObservation> observations = hasInZone
                     ? _objects.OfType<IBattleNpc>().Select(n => new HuntObservation(n.NameId, n.Position, n.CurrentHp, n.MaxHp)).ToList()
                     : Array.Empty<HuntObservation>();
-                if (monitorA && _deaths.Update(context, aRecords, observations, now, _trains.RecordTrain))
+                if (monitorA && _deaths.Update(context, aRecords, observations, now, _trains.CanRecord, _trains.AllowsRecording))
                     _trains.SaveHuntTrainRecord();
                 if (_config.HuntSDeathMonitoring && _sTrains != null && _sDeaths.Update(context, sRecords, observations, now, _sTrains.RecordTrain))
                     _sTrains.SaveHuntTrainRecord();
@@ -745,7 +745,12 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
 
     public void StopNavigation() => _navigation.Stop();
 
-    public void SetPatrolRecording(bool enabled) => _trains.RecordTrain = enabled;
+    public void SetPatrolRecording(bool enabled)
+    {
+        if (!enabled) _trains.RecordTrain = false;
+        else _trains.StartFinderRecording((world, mob, territory) =>
+            Session.AcceptsRecording(world, territory, _hunts.GetARankVersion(mob).HasValue));
+    }
     void IPatrolHost.SuppressRecordingForVerification(bool active)
     {
         _trains.RecordingSuppressed = active;

@@ -1,10 +1,11 @@
 {
   "Author": "img02 / Laficia",
-  "Name": "RankA helper",
+  "Name": "RankA/S Helper",
   "Punchline": "魔改自HUNT HELPER 你开28服A车，S车也开。",
-  "Changelog": "A 车新增一键巡逻，到点未发现时勾选死亡并保留记录。开启录制后可补录雀窝近 2 分钟的当前服存活 A 怪。更新 A车、S车和开发中按钮名称。",
+  "Changelog": "展示名改为 RankA/S Helper，原订阅可直接更新。A 车左键录制当前服和当前地图版本，右键自选服务器和版本。新安装默认使用 DR 巡航、多服找怪和 Lifestream。",
   "Description": "跨服自动找A怪，S车一键报点",
   "Tags": [
+    "RankA helper",
     "hunt",
     "radar",
     "the hunt",
