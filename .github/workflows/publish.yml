@@ -70,7 +70,7 @@ jobs:
           jq --slurpfile ranka "$RUNNER_TEMP/ranka.json" --arg repo "$github_repo" --arg download "$download" '
             [$ranka[0] | .Changelog = "" | .RepoUrl = $repo | .DownloadLinkInstall = $download |
               .DownloadLinkUpdate = $download | .DownloadLinkTesting = $download]
-            + [.[] | select(.InternalName != "RankA helper" and .InternalName != "HuntHelperCN")]
+            + [.[] | select(.InternalName != "RankA helper")]
           ' pluginmaster.json > "$RUNNER_TEMP/pluginmaster.json"
           cp "$RUNNER_TEMP/pluginmaster.json" pluginmaster.json
           git add pluginmaster.json

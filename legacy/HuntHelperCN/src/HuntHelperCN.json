@@ -1,0 +1,12 @@
+{
+  "Author": "Laficia",
+  "Name": "HuntHelperCN（旧版迁移提示）",
+  "InternalName": "HuntHelperCN",
+  "Punchline": "旧版已停更，新安装请搜索 RankA/S Helper。",
+  "Description": "仅供已安装 HuntHelperCN 的玩家查看换装说明。此更新将旧版狩猎功能替换为迁移提示，保留配置和记录。请先停用旧插件，再安装 RankA/S Helper。",
+  "Changelog": "更新后只显示迁移步骤，不再提供旧版找怪和录制。请保留旧配置，在卫月停用本插件后安装 RankA/S Helper。",
+  "RepoUrl": "https://github.com/Laficia/RankA-helper",
+  "ApplicableVersion": "any",
+  "Tags": ["HuntHelperCN"],
+  "LoadPriority": 0
+}

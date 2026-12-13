@@ -697,7 +697,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         var world = _trains.GetCurrentWorld();
         var probe = new HuntTrainMob("找怪扫描点", 0, c.Territory, c.Map, c.Instance, "", Vector2.Zero,
             DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, c.Position);
-        var navigationReason = _navigation.GetDisabledReason(probe);
+        // After a zone transition the UI's cached availability may still describe the old mesh.
+        var navigationReason = _navigation.GetDisabledReason(probe, refresh: Session.RouteMode == PatrolRouteMode.Preset);
         if (navigationReason.Length > 0) { message = $"等待导航就绪：{navigationReason}"; return false; }
         message = "等待坐骑准备";
         if (!mount) return true;

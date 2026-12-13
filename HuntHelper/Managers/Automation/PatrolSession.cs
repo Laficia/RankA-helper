@@ -413,7 +413,7 @@ public sealed class PatrolSession
                     { BeginTeleport(route, plan, true, now); return; }
                 }
                 if (!_host.PrepareMount(_options.Mount, _options.Takeoff, out var prepare)) { Message = prepare; return; }
-                if (_host.ResolvePoint(route, route.Points[PointIndex], out var resolved) && PointConfirmed(resolved))
+                if (_detections.Count != 0 && _host.ResolvePoint(route, route.Points[PointIndex], out var resolved) && PointConfirmed(resolved))
                 { _target = resolved; BeginScan(route, c, now); return; }
                 if (!_host.Move(route, route.Points[PointIndex], out _target, out var moveError))
                 { Stop($"扫描点 {PointIndex + 1} 无法寻路：{moveError}"); return; }

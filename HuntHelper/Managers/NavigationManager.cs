@@ -92,13 +92,13 @@ public sealed class NavigationManager : IDisposable
         _framework.Update += OnFrameworkUpdate;
     }
 
-    public string GetDisabledReason(HuntTrainMob mob)
+    public string GetDisabledReason(HuntTrainMob mob, bool refresh = false)
     {
         lock (_requestLock)
         {
             var contextReason = GetContextReason(mob);
             if (contextReason.Length != 0) return contextReason;
-            RefreshAvailability(false);
+            RefreshAvailability(refresh);
             return _availability;
         }
     }
@@ -282,12 +282,18 @@ public sealed class NavigationManager : IDisposable
             var map = _dataManager.GetExcelSheet<Map>().GetRowOrDefault(mapId);
             if (map == null || map.Value.SizeFactor == 0 || !_pointOnFloor.HasFunction)
                 throw new InvalidOperationException("需要地图数据及国服 vnavmesh 地面查询接口");
+            if (!_ready.HasFunction || !_ready.InvokeFunc())
+                throw new InvalidOperationException("vnavmesh 地图网格尚未就绪");
             var origin = NavigationRules.FromHuntMapCoordinates(coordinates, map.Value.SizeFactor);
-            var point = _pointOnFloor.InvokeFunc(origin, false, 10f);
-            if (point is not { } resolved || !NavigationRules.IsFinite(resolved))
-                throw new InvalidOperationException("预设点无法确定高度，请等待网格加载或更新 vnavmesh 后重试");
-            destination = resolved;
-            return true;
+            foreach (var probe in NavigationRules.PresetFloorProbes(origin))
+            {
+                var point = _pointOnFloor.InvokeFunc(probe, false, 10f);
+                if (point is not { } resolved || !NavigationRules.IsFinite(resolved)) continue;
+                destination = resolved;
+                return true;
+            }
+            error = "预设点无法确定高度，请等待网格加载或更新 vnavmesh 后重试";
+            return false;
         }
         catch (Exception ex) { error = ex.Message; return false; }
     }

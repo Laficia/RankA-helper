@@ -10,6 +10,8 @@
 
 需要固定回退版本时，将清单放在 `source` 分支的 [rollback/](../rollback/) 目录。现有 `main/rollback-*.json` 地址继续可用。
 
+原库 `main` 的 `HuntHelperCN` 条目只用于旧版迁移，保留其独立版本及下载地址。更新正常插件时只替换 `RankA helper`。合集库和独立订阅只提供正常插件。详见[迁移提示工程](../legacy/HuntHelperCN/)。
+
 ## 通过 GitHub Actions 发布
 
 也可从基于最新 `source` 的临时分支运行 [Publish CN release](../.github/workflows/publish.yml)。提交准备好的 `source.zip`、`latest.zip`、`SHA256SUMS.txt` 和暂存的 `pluginmaster.json`，然后在 Actions 下拉列表选中该分支。工作流验证安装包，发布源码和下载附件，最后更新 `main` 中的 `RankA helper` 条目。
