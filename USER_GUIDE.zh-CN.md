@@ -1,6 +1,6 @@
 # RankA/S Helper 国服版使用说明
 
-适用 **RankA/S Helper 1.0.0.71**，更新于 2026-12-13。
+适用 **RankA/S Helper 1.0.0.72**，更新于 2026-12-13。
 
 > 导入无服务器编号的原版分享码时，须先选择点位所属服务器。带区服的多服码按原服务器导入。
 
@@ -33,13 +33,14 @@
 在**国服 XIVLauncherCN 的卫月设置 → 第三方插件库**中添加：
 
 ```text
-https://raw.githubusercontent.com/Laficia/RankA-helper/main/pluginmaster.json
+https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
 保存并刷新插件列表，搜索 **RankA/S Helper**，即可安装或更新。
 
 - 使用本定制版前停用原版 Hunt Helper，避免 `/hh`、`/hht` 等命令冲突。
-- **从 1.0.0.44 或更早版本迁移**：先停用内部名为 `HuntHelperCN` 的旧插件并保留配置，再从原订阅安装并启用内部名为 `RankA helper` 的新版。两者可能显示相同的名称，可用版本号和内部名区分。首次启用会将旧设置、宏、A/S 车记录、操作备份和地图缓存复制到新目录，已有的新文件优先。
+- 旧订阅中的 **HuntHelperCN（旧版迁移提示）** 只显示换装步骤。已使用 **RankA/S Helper** 的玩家直接更新即可，无需安装提示包。
+- **从 1.0.0.44 或更早版本迁移**时，先停用内部名为 `HuntHelperCN` 的旧插件并保留配置，再从上面的主库安装并启用内部名为 `RankA helper` 的新版。两者可能显示相同的名称，可用版本号和内部名区分。首次启用会将旧设置、宏、A/S 车记录、操作备份和地图缓存复制到新目录，已有的新文件优先。
 - [GitHub Release](https://github.com/Laficia/RankA-helper/releases/latest) 可下载最新安装包。第三方库填写上面的 JSON 地址。
 
 ### 1.2 按需要安装的联动插件

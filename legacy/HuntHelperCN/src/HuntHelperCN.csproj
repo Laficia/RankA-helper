@@ -1,0 +1,11 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <AssemblyName>HuntHelperCN</AssemblyName>
+    <RootNamespace>HuntHelperCN.Migration</RootNamespace>
+    <Version>1.0.0.72</Version>
+    <Authors>Laficia</Authors>
+    <Description>帮助旧版 HuntHelperCN 用户迁移到 RankA/S Helper。</Description>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

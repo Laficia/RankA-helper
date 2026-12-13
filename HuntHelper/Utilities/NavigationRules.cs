@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace HuntHelper.Utilities;
@@ -22,6 +23,29 @@ public static class NavigationRules
             throw new ArgumentOutOfRangeException(nameof(position), "地图坐标无效");
         return new Vector3((position.X - 2048f / sizeFactor - 1f) * 50f, 1024f,
             (position.Y - 2048f / sizeFactor - 1f) * 50f);
+    }
+
+    // Map conversion can put a probe just outside a walkable polygon (e.g. 680.99994
+    // in Lakeland). Keep the original hit whenever possible and never guess a height.
+    public static IEnumerable<Vector3> PresetFloorProbes(Vector3 origin)
+    {
+        if (!IsFinite(origin)) yield break;
+        yield return origin;
+        var center = new Vector3(MathF.Round(origin.X, 2), origin.Y, MathF.Round(origin.Z, 2));
+        if (center != origin) yield return center;
+
+        foreach (var radius in new[] { .1f, .5f })
+        {
+            var diagonal = radius / MathF.Sqrt(2);
+            yield return center + new Vector3(radius, 0, 0);
+            yield return center - new Vector3(radius, 0, 0);
+            yield return center + new Vector3(0, 0, radius);
+            yield return center - new Vector3(0, 0, radius);
+            yield return center + new Vector3(diagonal, 0, diagonal);
+            yield return center - new Vector3(diagonal, 0, diagonal);
+            yield return center + new Vector3(diagonal, 0, -diagonal);
+            yield return center - new Vector3(diagonal, 0, -diagonal);
+        }
     }
 
     public static bool IsFinite(Vector3 position) =>

@@ -156,9 +156,8 @@ $utf8NoBom = [Text.UTF8Encoding]::new($false)
 $indexPath = Join-Path $repositoryRoot 'pluginmaster.json'
 $otherPlugins = @()
 if (Test-Path -LiteralPath $indexPath) {
-    $replacedNames = @($InternalName)
-    if ($InternalName -ceq 'RankA helper') { $replacedNames += 'HuntHelperCN' }
-    $otherPlugins = @(([IO.File]::ReadAllText($indexPath) | ConvertFrom-Json) | Where-Object { $_.InternalName -notin $replacedNames })
+    # The legacy migration notice has an independent package and update identity.
+    $otherPlugins = @(([IO.File]::ReadAllText($indexPath) | ConvertFrom-Json) | Where-Object { $_.InternalName -ne $InternalName })
 }
 $indexJson = (ConvertTo-Json -InputObject @(@($releaseManifest) + $otherPlugins) -Depth 30) + "`n"
 $stagedArchivePath = Join-Path $stagingDirectory 'latest.zip'
@@ -170,7 +169,7 @@ $archiveHash = (Get-FileHash -LiteralPath $stagedArchivePath -Algorithm SHA256).
 $releaseNotes = @"
 适用于国服卫月。安装与使用请参阅[使用指南]($repositoryUrl/blob/HEAD/USER_GUIDE.zh-CN.md)。
 
-卫月第三方库：$subscriptionUrl
+卫月第三方库 https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 "@
 [IO.File]::WriteAllText((Join-Path $stagingDirectory 'release-notes.zh-CN.md'), $releaseNotes + "`n", $utf8NoBom)
 # Write the root index only after all package validation and staging succeed.
