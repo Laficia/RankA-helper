@@ -125,7 +125,7 @@ public partial class HuntTrainUI : IDisposable
         _settings = _isS ? (config.SRankTrain ??= new()) : config;
         _relayStatus = relayStatus; _toggleOther = toggleOther; _macros = macros; _toggleMacros = toggleMacros;
         _trainManager = trainManager;
-        if (_isS) _leader = new(trainManager, _settings);
+        if (_isS) _leader = new(trainManager, _settings, macros);
         _trainManager.RecordInserted += OnRecordInserted;
         _navigation = navigation;
         _automation = automation;
@@ -369,15 +369,31 @@ public partial class HuntTrainUI : IDisposable
                 changed = true;
             }
             ImGuiUtil.ImGui_HoveredToolTip("例如：红玉海 (14.4, 13.9)。此设置对 A 车和 S 车共用。");
+            var separateNames = _config.PointMacros.SeparateFilteredHuntNames;
+            if (ImGui.Checkbox("地图和 S 怪名称遇屏蔽词自动加点", ref separateNames))
+            {
+                _config.PointMacros.SeparateFilteredHuntNames = separateNames;
+                changed = true;
+            }
+            ImGuiUtil.ImGui_HoveredToolTip("仅处理车序和宏里的名称，原始记录与地图链接保持不变。");
         }
 
-        if (ImGui.CollapsingHeader("录制与 Sonar"))
+        if (ImGui.CollapsingHeader(_isS ? "录制与情报" : "录制与 Sonar"))
         {
             var capture = _settings.HuntTrainCaptureSonar;
-            if (ImGui.Checkbox($"录制 Sonar 聊天中的 {_rankLabel} 怪", ref capture))
+            if (ImGui.Checkbox($"录制 Sonar 的 {_rankLabel} 怪", ref capture))
             { _settings.HuntTrainCaptureSonar = capture; changed = true; }
-            ImGuiUtil.ImGui_HoveredToolTip($"开始 {_rankLabel} 怪录制后，按 Sonar 消息中的区服和分线保存点位。");
+            ImGuiUtil.ImGui_HoveredToolTip(_isS
+                ? "开启录制时补录 Sonar 列表中存活的 S 怪，同服按发现时间排列。录制中也会接收聊天播报。"
+                : "开始找怪时先查当前服所选地图的存活 A 怪。手动录制只接收现场和聊天播报。");
 
+            if (_isS)
+            {
+                var nest = _settings.HuntTrainCaptureNest;
+                if (ImGui.Checkbox("录制雀窝的存活 S 怪", ref nest))
+                { _settings.HuntTrainCaptureNest = nest; changed = true; }
+                ImGuiUtil.ImGui_HoveredToolTip("开录时读取雀窝全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。");
+            }
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
             if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
             {

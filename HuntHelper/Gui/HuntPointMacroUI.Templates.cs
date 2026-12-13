@@ -27,20 +27,22 @@ public sealed partial class HuntPointMacroUI
         if (!_templateWindow.IsOpen) FinishTemplateLabelEdits();
     }
 
+    internal Func<string, string>? FormatHuntName { private get; set; }
+
     private string? NativeTemplateText(HuntSTrainTemplate template)
     {
         var record = template.RequiresRecord ? _selectedSMob?.Invoke() : null;
-        return template.TryRenderNativeText(record, _currentWorld?.Invoke() ?? 0, out var text) ? text : null;
+        return template.TryRenderNativeText(record, _currentWorld?.Invoke() ?? 0, out var text, FormatHuntName) ? text : null;
     }
 
     private HuntSTrainTemplate? CurrentTemplate(IReadOnlyList<HuntSTrainTemplate> choices) =>
         choices.FirstOrDefault(t => t.Id == _templateId) ?? choices.FirstOrDefault();
 
-    private static string EntryPreview(HuntMacroEntry entry, HuntTrainMob? record, uint currentWorld)
+    private string EntryPreview(HuntMacroEntry entry, HuntTrainMob? record, uint currentWorld)
     {
         if (entry.STrainTemplateId == null) return entry.Text;
         var page = new HuntSTrainTemplate(entry.STrainTemplateId, entry.Name, entry.Text, entry.CopyOnly);
-        return page.TryRenderNativeText(record, currentWorld, out var text) ? text : page.Text;
+        return page.TryRenderNativeText(record, currentWorld, out var text, FormatHuntName) ? text : page.Text;
     }
 
     private string CopyPageText(HuntMacroEntry entry, string body)
@@ -50,7 +52,7 @@ public sealed partial class HuntPointMacroUI
         return NativeTemplateText(page) is { } text ? CopyText(text) : ChooseSRecord;
     }
 
-    private static string PageTooltip(HuntMacroEntry entry, HuntTrainMob? record, uint currentWorld)
+    private string PageTooltip(HuntMacroEntry entry, HuntTrainMob? record, uint currentWorld)
     {
         var hint = entry.BuiltIn ? "右键管理宏集合" : "右键管理宏集合或删除此页";
         return EntryPreview(entry, record, currentWorld) + "\n" + hint;
@@ -80,7 +82,7 @@ public sealed partial class HuntPointMacroUI
         var template = CurrentTemplate(choices);
         if (template == null)
         {
-            ImGui.TextDisabled("暂无 S 车模板。");
+            ImGui.TextDisabled("还没有暂存的宏。");
             return;
         }
         _templateId = template.Id;
@@ -263,15 +265,15 @@ public sealed partial class HuntPointMacroUI
             _templateStatus = CopyText(preview);
         Remember("template-copy");
         ImGui.EndDisabled();
-        SameLineIfRoom("编辑模板");
-        if (ImGui.Button("编辑模板"))
+        SameLineIfRoom("编辑暂存宏");
+        if (ImGui.Button("编辑暂存宏"))
         {
             _editingTemplate = true;
             _templateStatus = "";
         }
         Remember("template-edit");
-        SameLineIfRoom("删除模板");
-        if (ImGui.Button("删除模板"))
+        SameLineIfRoom("删除暂存宏");
+        if (ImGui.Button("删除暂存宏"))
         {
             if (_library.TryDeleteSTrainTemplate(template.Id, _save))
             {
@@ -292,11 +294,11 @@ public sealed partial class HuntPointMacroUI
         var name = draft.Item1;
         var text = draft.Item2;
         ImGui.PushID(id);
-        ImGui.TextUnformatted("模板名称");
+        ImGui.TextUnformatted("宏名称");
         ImGui.SetNextItemWidth(-1);
         bool changed = ImGui.InputText("##TemplateName", ref name, 180);
         Remember("template-name");
-        ImGui.TextUnformatted("模板正文");
+        ImGui.TextUnformatted("宏正文");
         changed |= ImGui.InputTextMultiline("##TemplateText", ref text, 6000,
             new Vector2(-1, 5 * ImGui.GetTextLineHeight() + 2 * ImGui.GetStyle().FramePadding.Y));
         Remember("template-text");
@@ -306,7 +308,7 @@ public sealed partial class HuntPointMacroUI
             else _templateDrafts[id] = (name, text);
             _templateStatus = "";
         }
-        if (ImGui.Button("保存模板"))
+        if (ImGui.Button("保存修改"))
         {
             if (_library.TryPersistSTrainTemplate(id, name, text, _save))
             {
@@ -332,7 +334,7 @@ public sealed partial class HuntPointMacroUI
             {
                 var original = HuntSTrainTemplates.All.First(t => t.Id == id);
                 _templateDrafts[id] = (original.Name, original.Text);
-                _templateStatus = "已载入默认文案，点「保存模板」生效。";
+                _templateStatus = "已载入默认文案，点击「保存修改」生效。";
             }
             Remember("template-reset");
         }

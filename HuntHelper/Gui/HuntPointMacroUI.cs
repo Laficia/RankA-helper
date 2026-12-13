@@ -17,7 +17,6 @@ public sealed partial class HuntPointMacroUI
     private readonly Func<bool> _busy;
     private readonly Func<string> _sendStatus;
     private readonly Action<string, string>? _send;
-    private readonly Func<string, string>? _target;
     private readonly Func<string, bool> _copy;
     private readonly Func<HuntTrainMob?>? _selectedSMob;
     private readonly Func<uint>? _currentWorld;
@@ -28,29 +27,31 @@ public sealed partial class HuntPointMacroUI
     private const string VariableHelpText = "<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）";
     private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
     private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
-    private readonly TrainToolWindow _templateWindow = new("S 车模板###HHTSTrainTemplates", 46);
+    private readonly TrainToolWindow _templateWindow = new("宏暂存###HHTSTrainTemplates", 46);
     private string? _templateId;
     private string _templateStatus = "";
     private readonly TrainToolWindow _etWindow = new("ET 换算###HHTEtConverter", 22);
     private string _etInput = "", _etResult = "";
     private bool _focusEtInput;
     internal const string WindowTitle = "功能窗口###HuntPointMacros";
-    private string _selected = "a", _sourceRank = "A", _openedFromRank = "A", _status = "";
+    private string _selected = "", _sourceRank = "A", _openedFromRank = "A", _status = "";
     private string? _delete;
     internal Dictionary<string, (Vector2 Min, Vector2 Max)> ItemBounds { get; } = new();
 
     public HuntPointMacroUI(HuntPointMacroSettings settings, Action save, Func<bool> busy, Func<string> status,
-        Action cancel, Action<string, string>? send = null, Func<string, string>? target = null, Func<string, bool>? copy = null,
+        Action cancel, Action<string, string>? send = null, Func<string, bool>? copy = null,
         Func<HuntTrainMob?>? selectedSMob = null, Func<uint>? currentWorld = null)
     {
         _library = new(settings); _settings = settings; _save = save; _busy = busy; _sendStatus = status; _cancel = cancel;
-        _send = send; _target = target; _copy = copy ?? WriteClipboard; _selectedSMob = selectedSMob;
+        _send = send; _copy = copy ?? WriteClipboard; _selectedSMob = selectedSMob;
         _currentWorld = currentWorld;
         if (_library.Repair()) _save();
     }
     public void Open(string rank = "A")
     {
-        _openedFromRank = _sourceRank = rank == "S" ? "S" : "A"; _selected = _sourceRank == "S" ? "s" : "a";
+        _openedFromRank = _sourceRank = rank == "S" ? "S" : "A";
+        _delete = null;
+        _hasThanksCatalog = false;
         _status = ""; _open = true; _expandOnOpen = true; _drag.Cancel();
     }
 
@@ -67,11 +68,9 @@ public sealed partial class HuntPointMacroUI
     public void Draw()
     {
         DrawMacroWindow();
-        if (_thanksWindow.IsOpen)
-        {
-            if (_open && _openedFromRank == "S") _thanksWindow.Draw(DrawThanksContents);
-            else _thanksWindow.Toggle();
-        }
+        DrawThanksWindow();
+        DrawThanksChoices();
+        if (_shoutWindow.IsOpen) _shoutWindow.Draw(DrawShoutTemplates);
         if (_etWindow.IsOpen) _etWindow.Draw(DrawEtContents);
         if (_templateWindow.IsOpen)
         {
@@ -85,6 +84,7 @@ public sealed partial class HuntPointMacroUI
         if (!_open) { _drag.Cancel(); return; }
         if (NativePresentation) { _drag.Cancel(); return; }
         var scale = ImGui.GetFontSize() / 14f;
+        using var polish = TrainTheme.Polish(scale);
         // The reference layout measures 507 × 612 pixels at a 20 px font.
         var maximum = HuntTrainWindowLayout.MaximumSize(scale);
         var minimum = Vector2.Min(new(300, 330), maximum);
@@ -101,44 +101,47 @@ public sealed partial class HuntPointMacroUI
         if (ImGui.Begin(WindowTitle, ref _open))
         {
             var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            bool firstHeaderButton = true;
+            var headerCount = (OpenNativeUi == null ? 3 : 4) + (_busy() ? 1 : 0);
+            var headerArea = ImGui.GetContentRegionAvail().X;
+            var gap = ImGui.GetStyle().ItemSpacing.X;
+            var minimumButton = ImGui.CalcTextSize("喊话模板").X + 2 * ImGui.GetStyle().FramePadding.X;
+            var columns = Math.Clamp((int)((headerArea + gap) / (minimumButton + gap)), 1, headerCount);
+            var headerWidth = MathF.Floor((headerArea - (columns - 1) * gap) / columns);
+            var headerIndex = 0;
             if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
             if (HeaderButton("ET 换算")) ToggleEtWindow();
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (HeaderButton("S 车模板")) ToggleTemplates();
+            if (HeaderButton("宏暂存")) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (ImGui.IsItemHovered() && CurrentTemplate(_library.STrainTemplates) is { } current) ShowTemplateTooltip(current);
-            (Vector2 Min, Vector2 Max)? thanksBounds = null;
-            if (_openedFromRank == "S")
-            {
-                if (HeaderButton("感谢触发")) ToggleThanks();
-                thanksBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            }
+            if (HeaderButton("喊话模板")) ToggleShouts();
+            var shoutBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (_busy() && HeaderButton("取消发送")) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
             ItemBounds["et-button"] = etButtonBounds;
             ItemBounds["templates-button"] = templateButtonBounds;
-            if (thanksBounds is { } thanksButton) ItemBounds["thanks-button"] = thanksButton;
+            ItemBounds["shouts-button"] = shoutBounds;
 
             bool HeaderButton(string label)
             {
-                var width = 88 * scale;
-                if (!firstHeaderButton && ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X)
-                    ImGui.SameLine();
-                firstHeaderButton = false;
-                return neutral.Button(label, new Vector2(width, 28 * scale));
+                if (headerIndex++ % columns != 0) ImGui.SameLine();
+                return neutral.Button(label, new Vector2(headerWidth, 28 * scale));
             }
             var entries = _library.Entries;
-            if (FindEntry(entries, _selected) == null) _selected = "a";
+            SelectedCustom(entries);
             _drag.Begin(_sourceRank + ":" + string.Join(",", entries.Select(e => e.Id)) + ":" + string.Join(",", _library.Collection));
             ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
             DrawCollection(entries, scale);
-            ImGui.TextWrapped(_target?.Invoke(FindEntry(entries, _selected)!.SendRank(_sourceRank)) ?? "使用当前选中怪物：请先在 HHT / HHS 选中记录");
             ImGui.Separator();
             DrawTabs(entries, scale);
-            ImGui.Separator();
-            DrawEditor(scale);
+            if (_library.Find(_selected) is { BuiltIn: false } custom)
+            {
+                ImGui.Separator();
+                DrawEditor(custom, scale);
+            }
+            if (_status.Length > 0) ImGui.TextWrapped(_status);
+            var sendStatus = _sendStatus(); if (sendStatus.Length > 0) ImGui.TextWrapped(sendStatus);
             DrawDeleteModal();
             if (_drag.Finish(scale) is { } drop && _library.Pin(drop.Id, drop.Target, drop.After))
             { _save(); _status = "宏集合顺序已保存。"; }
@@ -197,6 +200,42 @@ public sealed partial class HuntPointMacroUI
         return null;
     }
 
+    private HuntMacroEntry? SelectedCustom(IReadOnlyList<HuntMacroEntry> entries)
+    {
+        var entry = FindEntry(entries, _selected);
+        if (entry is { BuiltIn: false }) return entry;
+        entry = entries.FirstOrDefault(e => !e.BuiltIn);
+        _selected = entry?.Id ?? "";
+        return entry;
+    }
+
+    private void EditMacro(string id)
+    {
+        if (id is "a" or "s") OpenShoutEditor(id);
+        else if (_library.Find(id) is { BuiltIn: false }) _selected = id;
+    }
+
+    private void AddCustom()
+    {
+        _selected = _library.Add().Id;
+        _save();
+        _drag.Cancel();
+        _status = "已新增自定义宏";
+    }
+
+    private void DeleteCustom()
+    {
+        if (_delete != null && _library.Delete(_delete))
+        {
+            _drafts.Remove(_delete);
+            if (_selected == _delete) _selected = _settings.Custom.FirstOrDefault()?.Id ?? "";
+            _status = "";
+            _save();
+        }
+        _delete = null;
+        _drag.Cancel();
+    }
+
     private void DrawCollection(IReadOnlyList<HuntMacroEntry> entries, float scale)
     {
         ImGui.TextUnformatted("宏集合");
@@ -224,7 +263,8 @@ public sealed partial class HuntPointMacroUI
                 TextTooltip($"{entry.Name}\n{EntryPreview(entry, entry.STrainTemplateId == null ? null : _selectedSMob?.Invoke(), _currentWorld?.Invoke() ?? 0)}\n{(entry.CopyOnly ? "点击复制" : "点击发送")}；右键编辑或移出集合");
             if (ImGui.BeginPopupContextItem("MacroCollectionMenu-" + id))
             {
-                if (ImGui.MenuItem("编辑")) _selected = id;
+                if (ImGui.MenuItem("编辑")) EditMacro(id);
+                Remember("edit:" + id);
                 if (ImGui.MenuItem("从集合移除") && _library.Unpin(id)) { _save(); _drag.Cancel(); }
                 ImGui.EndPopup();
             }
@@ -235,7 +275,7 @@ public sealed partial class HuntPointMacroUI
         _drag.AppendZone(lo, hi);
         var list = ImGui.GetWindowDrawList();
         list.AddRect(lo, hi, ImGui.GetColorU32(ImGuiCol.Border), 4 * scale);
-        var label = "+ 拖入下方宏标签";
+        var label = _settings.Custom.Count > 0 ? "+ 拖入下方宏标签" : "新增自定义宏后可拖入集合";
         list.AddText((lo + hi - ImGui.CalcTextSize(label)) / 2, ImGui.GetColorU32(ImGuiCol.TextDisabled), label);
         ImGui.Spacing();
     }
@@ -249,6 +289,7 @@ public sealed partial class HuntPointMacroUI
         var first = true;
         foreach (var entry in entries)
         {
+            if (entry.BuiltIn) continue;
             var tabWidth = ImGui.CalcTextSize(entry.Tab).X;
             var width = Math.Min(190 * scale, tabWidth + ImGui.GetStyle().FramePadding.X * 2);
             if (!first && ImGui.GetCursorPosX() + ImGui.GetItemRectSize().X + width + ImGui.GetStyle().ItemSpacing.X <= right)
@@ -265,27 +306,28 @@ public sealed partial class HuntPointMacroUI
             {
                 if (ImGui.MenuItem("加入宏集合", enabled: !_library.Collection.Contains(entry.Id)) && _library.Pin(entry.Id)) _save();
                 if (ImGui.MenuItem("从集合移除", enabled: _library.Collection.Contains(entry.Id)) && _library.Unpin(entry.Id)) _save();
-                if (!entry.BuiltIn && ImGui.MenuItem("删除自定义宏")) _delete = entry.Id;
+                if (ImGui.MenuItem("删除自定义宏")) _delete = entry.Id;
+                Remember("delete:" + entry.Id);
                 ImGui.EndPopup();
             }
             first = false;
         }
-        var addWidth = ImGui.CalcTextSize("+").X + ImGui.GetStyle().FramePadding.X * 2;
-        if (ImGui.GetCursorPosX() + ImGui.GetItemRectSize().X + addWidth + ImGui.GetStyle().ItemSpacing.X <= right) ImGui.SameLine();
-        if (neutral.Button("+##AddMacroPage", new Vector2(28, 28) * scale)) { _selected = _library.Add().Id; _save(); _drag.Cancel(); _status = "已新增自定义宏"; }
+        var addWidth = first ? 0 : 28 * scale;
+        if (!first && ImGui.GetItemRectMax().X + addWidth + ImGui.GetStyle().ItemSpacing.X <= ImGui.GetWindowPos().X + right)
+            ImGui.SameLine();
+        if (neutral.Button(first ? "+ 新增自定义宏###AddMacroPage" : "+###AddMacroPage", new(addWidth, 28 * scale))) AddCustom();
         Remember("add");
     }
 
-    private void DrawEditor(float scale)
+    private void DrawEditor(HuntMacroEntry entry, float scale)
     {
-        var entry = _library.Find(_selected)!;
         var draft = _drafts.GetValueOrDefault(entry.Id, (entry.Name, entry.Text));
         ImGui.TextUnformatted("缩略名称");
         var available = ImGui.GetContentRegionAvail().X;
         ImGui.SameLine(); ImGui.SetNextItemWidth(Math.Min(180 * scale, Math.Max(80 * scale, available - 95 * scale)));
         var name = draft.Item1;
         ImGui.InputText("##MacroShortName", ref name, 180); Remember("name");
-        var binding = entry.CopyOnly ? "文本页 · 快捷按钮复制正文" : entry.Id switch { "a" => "用于 HHT 的“坐标”按钮", "s" => "用于 HHS 的“坐标”按钮", _ => entry.STrainTemplateId is not null ? "S 车模板 · 来源 HHS" : "自定义宏" };
+        var binding = entry.CopyOnly ? "文本页 · 快捷按钮复制正文" : entry.STrainTemplateId is not null ? "宏暂存 · 来源 HHS" : "自定义宏";
         if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(binding).X <
             ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X) ImGui.SameLine();
         MutedWrapped(binding);
@@ -325,8 +367,6 @@ public sealed partial class HuntPointMacroUI
             if (ImGui.GetContentRegionAvail().X > 260 * scale) ImGui.SameLine();
             MutedWrapped("快捷按钮发送已保存内容");
         }
-        if (_status.Length > 0) ImGui.TextWrapped(_status);
-        var sendStatus = _sendStatus(); if (sendStatus.Length > 0) ImGui.TextWrapped(sendStatus);
     }
 
     private void DrawDeleteModal()
@@ -338,10 +378,10 @@ public sealed partial class HuntPointMacroUI
             ImGui.TextUnformatted("删除「" + _library.Find(_delete)?.Name + "」及其集合按钮？");
             if (new TrainTheme(TrainButtonTone.Accent).Button("删除"))
             {
-                if (_library.Delete(_delete)) _save();
-                _drafts.Remove(_delete); if (_selected == _delete) _selected = "a";
-                _delete = null; _drag.Cancel(); ImGui.CloseCurrentPopup();
+                DeleteCustom();
+                ImGui.CloseCurrentPopup();
             }
+            Remember("confirm-delete");
             ImGui.SameLine();
             if (new TrainTheme(TrainButtonTone.Neutral).Button("取消")) { _delete = null; ImGui.CloseCurrentPopup(); }
             ImGui.EndPopup();

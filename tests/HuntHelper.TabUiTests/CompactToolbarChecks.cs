@@ -16,13 +16,15 @@ internal static class CompactToolbarChecks
         var copied = new List<string>();
         bool clipboardAvailable = false;
         int saves = 0;
+        float width = 450, reservedHeight = 0;
 
         void Frame()
         {
             ImGui.NewFrame();
             ImGui.SetNextWindowPos(Vector2.Zero);
-            ImGui.SetNextWindowSize(new(450, 200));
+            ImGui.SetNextWindowSize(new(width, 200));
             ImGui.Begin("CompactToolbar", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);
+            reservedHeight = CompactTrainToolbar.Height(1);
             var selected = toolbar.Draw(order, 1, (action, size) =>
             {
                 var clicked = ImGui.Button(action.ToString(), size);
@@ -61,11 +63,13 @@ internal static class CompactToolbarChecks
 
         Frame(); Frame();
         uint mapId = (uint)NativeTrainAction.ToggleHuntMap;
-        Check(order.SequenceEqual(new uint[] { 19, 20, 17, mapId, 2, 21, 16, 15 }), "stored toolbar action IDs changed");
+        var defaults = new uint[] { 19, 20, 17, mapId, 21, 16, 15, 2 };
+        Check(order.SequenceEqual(defaults), "stored toolbar action IDs changed");
         var record = bounds[NativeTrainAction.Recording];
         var import = bounds[NativeTrainAction.Import];
-        Check(order.Count == 8 && record.Min.Y == bounds[NativeTrainAction.ClearDead].Min.Y &&
-            record.Max.X == import.Max.X && record.Min.Y < import.Min.Y, "recording defaults to the first row on the right");
+        Check(bounds.Count == 8 && bounds.Values.All(box => box.Min.Y == record.Min.Y) &&
+            import.Max.X < record.Min.X && bounds[NativeTrainAction.Clear].Min.X - bounds[NativeTrainAction.ToggleHuntMap].Max.X > 12,
+            "the two groups should share one line with recording on the right");
         Check(bounds[NativeTrainAction.ToggleHuntMap].Min.X > bounds[NativeTrainAction.Backups].Max.X &&
             bounds[NativeTrainAction.ToggleHuntMap].Max.X < record.Min.X, "hunt map fits between backup and recording");
         Aim(NativeTrainAction.Recording); Mouse(true); Mouse(false);
@@ -73,8 +77,13 @@ internal static class CompactToolbarChecks
         Hold(NativeTrainAction.Clear); Mouse(false);
         Check(clicks.Count == 1 && saves == 0, "long hold without moving never dispatches clear");
 
-        Hold(NativeTrainAction.Recording); Aim(NativeTrainAction.Import, 8); Mouse(false); Frame();
-        Check(order[^1] == (uint)NativeTrainAction.Recording && saves == 1 && clicks.Count == 1, "cross-row reorder persists without recording");
+        var singleHeight = reservedHeight;
+        width = 280; Frame(); Frame();
+        Check(bounds[NativeTrainAction.Recording].Min.Y > bounds[NativeTrainAction.ToggleHuntMap].Min.Y &&
+            bounds.Values.All(box => box.Max.X <= width) && reservedHeight > singleHeight,
+            "the narrow toolbar should wrap without clipping");
+        Hold(NativeTrainAction.Recording); Aim(NativeTrainAction.Backups, 8); Mouse(false); Frame();
+        Check(order[3] == (uint)NativeTrainAction.Recording && saves == 1 && clicks.Count == 1, "cross-row reorder persists without recording");
         var saved = order.ToArray();
         Hold(NativeTrainAction.Clear); Aim(NativeTrainAction.Revive, -8);
         ImGui.GetIO().AddKeyEvent(ImGuiKey.Escape, true); Frame();
@@ -84,10 +93,12 @@ internal static class CompactToolbarChecks
 
         toolbar = new CompactTrainToolbar();
         order = saved.ToList();
+        width = 450;
         Frame(); Frame();
-        Check(bounds[NativeTrainAction.Recording].Min.Y > bounds[NativeTrainAction.Revive].Min.Y && saves == 1,
+        Check(bounds[NativeTrainAction.Recording].Min.X < bounds[NativeTrainAction.ToggleHuntMap].Min.X &&
+            bounds[NativeTrainAction.Recording].Min.X > bounds[NativeTrainAction.Backups].Min.X && saves == 1,
             "a recreated toolbar honors the saved order");
-        Console.WriteLine("PASS Compact toolbar keeps original button positions, supports cross-row long-press sorting, and never executes a dragged icon");
+        Console.WriteLine("PASS Compact toolbar groups 4+4, wraps on narrow windows and never executes a dragged icon");
 
         Hold(NativeTrainAction.Export); Mouse(false);
         Check(!exportWindow.IsOpen, "holding the Export icon opened the dialog");
@@ -144,5 +155,12 @@ internal static class CompactToolbarChecks
             NativeTrainAction.ToggleHuntMap, NativeTrainAction.ToggleHuntMap }),
             "two consecutive map clicks must dispatch exactly two toggles using the saved icon ID");
         Console.WriteLine("PASS The compact map icon dispatches one toggle per click and retains its saved toolbar position");
+        toolbar = new CompactTrainToolbar();
+        order = new List<uint> { 19, 20, 17, mapId, 2, 21, 16, 15 };
+        beforeMigration = saves;
+        Frame(); Frame();
+        Check(order.SequenceEqual(defaults) && saves == beforeMigration + 1,
+            "the previous default order should migrate once without changing custom orders");
+        Console.WriteLine("PASS Compact toolbar updates the old default and preserves custom orders");
     }
 }

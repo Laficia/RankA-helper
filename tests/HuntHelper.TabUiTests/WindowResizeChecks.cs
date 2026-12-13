@@ -78,6 +78,8 @@ internal static class WindowResizeChecks
             Require(!window.Collapsed && Vector2.Distance(window.Size, wanted) <= 2, "Incorrect initial function window size");
             io.FontGlobalScale = originalFontScale * 20 / (14 * scale);
             ImGui.SetWindowSize(HuntPointMacroUI.WindowTitle, new(507, 612)); Draw(); Draw();
+            Require(editor.ItemBounds.Keys.Single(k => k.StartsWith("tab:")) == "tab:" + custom.Id,
+                "Only the user's custom macro belongs in the lower editor");
             Require(editor.ItemBounds["templates-button"].Min.Y == editor.ItemBounds["et-button"].Min.Y,
                 "S templates must fit on the existing toolbar at the saved reference size");
             Require(editor.ItemBounds["save"].Max.Y <= window.Pos.Y + window.Size.Y &&

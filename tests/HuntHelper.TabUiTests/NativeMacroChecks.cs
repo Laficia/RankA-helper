@@ -10,32 +10,46 @@ internal static class NativeMacroChecks
         var settings = new HuntPointMacroSettings();
         var saves = 0; var sends = new List<(string Text, string Rank)>(); var legacy = 0;
         var ui = new HuntPointMacroUI(settings, () => saves++, () => false, () => "", () => { },
-            (text, rank) => sends.Add((text, rank)), rank => "来源 " + rank) { NativePresentation = true, OpenLegacyUi = () => legacy++ };
+            (text, rank) => sends.Add((text, rank))) { NativePresentation = true, OpenLegacyUi = () => legacy++ };
         ui.Open("S"); var snapshot = ui.NativeSnapshot();
         CheckNativeTemplates();
         Check(snapshot.Visible && saves == 0 && sends.Count == 0);
-        Console.WriteLine("PASS Native macro snapshot opens without saving or sending and retains HHS context");
+        Check(snapshot.Rows.All(row => row.Key != "target") &&
+              snapshot.Rows.Single(row => row.Key == "source").Value == "S");
+        Check(snapshot.Rows.All(row => row.Kind is not (NativeFormKind.Pages or NativeFormKind.Multiline)) &&
+              snapshot.Rows.Single(row => row.Key == "new-custom").Choices!.Single().Id == "add" &&
+              snapshot.Rows.Single(row => row.Key == "collection").Choices!.Select(c => c.Id).SequenceEqual(["a", "s"]));
+        ui.NativeDispatch(new("edit", "a"));
+        Check(ui.NativeSnapshot().Toolbar.Single(t => t.Id == "shouts").Selected);
+        ui.NativeDispatch(new("edit", "s"));
+        Check(ui.NativeSnapshot().Toolbar.Single(t => t.Id == "shouts").Selected);
+        ui.NativeDispatch(new("shouts"));
+        ui.NativeDispatch(new("text:s", "obsolete input")); ui.NativeDispatch(new("save"));
+        Check(settings.Custom.Count == 0 && settings.S == HuntPointMacroSettings.DefaultSTemplate && saves == 0 && sends.Count == 0);
+        Console.WriteLine("PASS Native empty editor offers Add and routes built-in shortcut edits to shout templates without creating or sending a macro");
+        ui.NativeDispatch(new("add")); var custom = settings.Custom.Single().Id;
+        snapshot = ui.NativeSnapshot();
+        Check(snapshot.Rows.Single(row => row.Key == "pages").Choices!.Single().Id == custom && saves == 1);
         Check(snapshot.Toolbar.All(t => t.Id != "variables"));
         Check(snapshot.Rows.SkipWhile(r => r.Kind != NativeFormKind.Multiline).Take(4).Select(r => r.Key)
-            .SequenceEqual(["text:s", "variables", "game-commands", "save-row"]));
+            .SequenceEqual(["text:" + custom, "variables", "game-commands", "save-row"]));
         Check(snapshot.Rows.Single(r => r.Key == "variables").Label.Contains("<wait.数字>"));
         Check(snapshot.Rows.Where(r => r.Key is "variables" or "game-commands").All(r => r.WrapLabel));
         Check(snapshot.Rows.Single(r => r.Key == "game-commands").Tooltip.Contains("/micon"));
         Console.WriteLine("PASS Native macro editor opens with variable and command help beneath the template and above Save");
-        ui.NativeDispatch(new("text:s", "/sh <name><flag> <wait.2>\n/echo 中文 <sever>"));
+        ui.NativeDispatch(new("text:" + custom, "/sh <name><flag> <wait.2>\n/echo 中文 <sever>"));
         Check(!ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected);
         ui.NativeDispatch(new("et"));
         Check(ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected);
         ui.NativeDispatch(new("et"));
         Check(!ui.NativeSnapshot().Toolbar.Single(t => t.Id == "et").Selected &&
-              ui.NativeSnapshot().Rows.Single(r => r.Key == "text:s").Value.Contains("中文") && saves == 0 && sends.Count == 0);
-        Console.WriteLine("PASS Native ET toolbar toggles its converter and preserves the unsaved S macro");
+              ui.NativeSnapshot().Rows.Single(r => r.Key == "text:" + custom).Value.Contains("中文") && saves == 1 && sends.Count == 0);
+        Console.WriteLine("PASS Native ET toolbar toggles its converter and preserves the unsaved custom macro");
         ui.NativeDispatch(new("send", "s"));
-        Check(sends.Single() == (HuntPointMacroSettings.DefaultSTemplate, "S") && saves == 0);
-        ui.NativeDispatch(new("save")); ui.NativeDispatch(new("send", "s"));
-        Check(sends.Last() == (settings.S, "S") && settings.S.Contains("\n") && settings.S.Contains("<wait.2>"));
+        Check(sends.Single() == (HuntPointMacroSettings.DefaultSTemplate, "S") && saves == 1);
+        ui.NativeDispatch(new("save")); ui.NativeDispatch(new("send", custom));
+        Check(sends.Last() == (settings.Custom.Single().Text, "S") && sends.Last().Text.Contains("\n") && sends.Last().Text.Contains("<wait.2>"));
         Console.WriteLine("PASS Native macro sends saved text only and preserves multiline wait commands and aliases");
-        ui.NativeDispatch(new("add")); var custom = settings.Custom.Single().Id;
         ui.NativeDispatch(new("name:" + custom, "测试宏")); ui.NativeDispatch(new("text:" + custom, "/echo 自定义")); ui.NativeDispatch(new("save"));
         ui.NativeDispatch(new("pin", custom, "a", false));
         Check(settings.Collection[0] == custom && settings.Custom[0].Text == "/echo 自定义" && sends.Count == 2);
@@ -44,10 +58,14 @@ internal static class NativeMacroChecks
         ui.NativeDispatch(new("text:" + custom, "未保存草稿")); ui.NativeDispatch(new("legacy"));
         Check(legacy == 1 && ui.NativeSnapshot().Rows.Single(r => r.Key == "text:" + custom).Value == "未保存草稿");
         Console.WriteLine("PASS Native to legacy presentation switching retains the unsaved editor draft");
-        ui.NativeDispatch(new("pages", "a"));
+        ui.NativeDispatch(new("add"));
+        var second = settings.Custom.Last().Id;
         ui.NativeDispatch(new("edit", custom));
         Check(ui.NativeSnapshot().Rows.Single(r => r.Key == "text:" + custom).Value == "未保存草稿");
-        Check(settings.Custom.Single().Text == "/echo 自定义");
+        Check(settings.Custom.First().Text == "/echo 自定义");
+        ui.NativeDispatch(new("pages", second));
+        ui.NativeDispatch(new("delete", second)); ui.NativeDispatch(new("delete-confirm"));
+        Check(ui.NativeSnapshot().Rows.Single(r => r.Key == "pages").Value == custom);
         Console.WriteLine("PASS Native Edit reopens the correct draft and leaves the saved macro intact");
         ui.NativeDispatch(new("delete", "a")); ui.NativeDispatch(new("delete-confirm")); Check(settings.Collection.Contains("a"));
         ui.NativeDispatch(new("delete", custom)); Check(settings.Custom.Count == 1);
@@ -65,7 +83,7 @@ internal static class NativeMacroChecks
         ui.ToggleWindow("S");
         var switched = ui.NativeSnapshot();
         Check(switched.Visible && switched.Rows.Single(r => r.Key == "source").Value == "S" &&
-            switched.Rows.Single(r => r.Key == "pages").Value == "s");
+            switched.Rows.Any(r => r.Key == "new-custom") && switched.Rows.All(r => r.Kind != NativeFormKind.Multiline));
         ui.ToggleWindow("S");
         Check(!ui.NativeSnapshot().Visible && sends.Count == 2);
         Console.WriteLine("PASS A/S toolbar toggles the macro window, switches rank and reopens after title close without sending");
@@ -87,9 +105,10 @@ internal static class NativeMacroChecks
         var tooltips = editor.NativeSnapshot();
         Check(tooltips.Toolbar.Single(t => t.Id == "templates").Tooltip == library.GetSTrainTemplate("time-unset").Text);
         var pageTips = tooltips.Rows.Single(r => r.Key == "pages").Choices!;
-        Check(pageTips.Single(c => c.Id == recruit.Id).Tooltip.StartsWith(recruit.Text + "\n") &&
-            pageTips.Where(c => c.Id is "a" or "s").All(c => c.Tooltip.StartsWith((c.Id == "s" ? settings.S : settings.A) + "\n") && c.Tooltip.Contains("右键")) &&
-            tooltips.Rows.Single(r => r.Key == "collection").Choices!.Single(c => c.Id == recruit.Id).Tooltip.Contains(recruit.Text));
+        var shortcuts = tooltips.Rows.Single(r => r.Key == "collection").Choices!;
+        Check(pageTips.Single().Id == recruit.Id && pageTips.Single().Tooltip.StartsWith(recruit.Text + "\n") &&
+            shortcuts.Single(c => c.Id == "a").Tooltip.Contains(settings.A) && shortcuts.Single(c => c.Id == "s").Tooltip.Contains(settings.S) &&
+            shortcuts.Single(c => c.Id == recruit.Id).Tooltip.Contains(recruit.Text));
         Console.WriteLine("PASS The native template button, saved template pages and collection chips expose complete macro text for hover");
         editor.NativeDispatch(new("templates"));
         Check(editor.NativeSnapshot().Toolbar.Single(x => x.Id == "templates").Selected);

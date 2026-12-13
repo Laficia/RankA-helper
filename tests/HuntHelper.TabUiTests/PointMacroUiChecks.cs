@@ -20,20 +20,40 @@ internal static class PointMacroUiChecks
         ImGui.GetIO().DisplaySize = new(900, 760); ImGui.GetIO().AddMousePosEvent(-100, -100);
         ImGui.GetIO().AddMouseButtonEvent(0,false);
         Editor = new(Settings, save ?? (() => _saves++), () => _busy, () => "", () => _cancels++,
-            (text,rank) => Sent.Add((text,rank)), rank => "使用当前选中怪物：银泪湖 · 测试怪物（"+rank+"）",
+            (text,rank) => Sent.Add((text,rank)),
             text => { Copied.Add(text); return true; }, selectedSMob: () => SelectedS, currentWorld: () => 17);
         Editor.Open(); Frame(); Frame();
     }
     public static void Run()
     {
-        Reset(); Check(_saves == 0 && _cancels == 0 && Sent.Count == 0);
-        Console.WriteLine("PASS Native compact macro editor opens without saving or sending");
+        Reset(settings: new() { A = "/sh test-a", S = "/sh longer-test-s" });
+        Check(_saves == 0 && _cancels == 0 && Sent.Count == 0);
+        Check(Settings.Custom.Count == 0 && Editor.ItemBounds.ContainsKey("add") &&
+              !Editor.ItemBounds.ContainsKey("text") && !Editor.ItemBounds.Keys.Any(key => key.StartsWith("tab:")));
+        foreach (var rank in new[] { "s", "a" })
+        {
+            Editor.Open(rank == "s" ? "A" : "S"); Frame(); Frame();
+            RightClick("collection:" + rank);
+            Click("edit:" + rank); Frame(); Frame();
+            Check(ImGuiP.FindWindowByName("###HHTShoutTemplates").Active && Editor.ItemBounds.ContainsKey("shout-text"));
+            var preview = Editor.ItemBounds["shout-preview"];
+            Check(Math.Abs(preview.Max.X - preview.Min.X - ImGui.CalcTextSize(rank == "a" ? Settings.A : Settings.S).X) < 1);
+            Click("shouts-button"); Frame();
+            Check(!ImGuiP.FindWindowByName("###HHTShoutTemplates").Active);
+        }
+        Check(Settings.Custom.Count == 0 && _saves == 0 && Sent.Count == 0);
+        Console.WriteLine("PASS Compact empty editor offers Add and opens shout templates from A/S shortcut context menus without saving or sending");
+        var settings = new HuntPointMacroSettings();
+        var personal = new HuntMacroLibrary(settings).Add();
+        Reset(settings: settings);
         var bounds = Editor.ItemBounds;
+        Check(bounds.Keys.Single(id => id.StartsWith("tab:")) == "tab:" + personal.Id);
+        Check(bounds["tab:" + personal.Id].Min.Y - bounds["drop"].Max.Y < 1.6f * ImGui.GetFontSize());
+        Console.WriteLine("PASS Compact custom pages follow the collection directly without a selected-target message");
         Check(bounds["text"].Max.Y <= bounds["variables"].Min.Y && bounds["variables"].Max.Y <= bounds["game-commands"].Min.Y
             && bounds["game-commands"].Max.Y <= bounds["save"].Min.Y);
         Console.WriteLine("PASS Compact macro help is displayed below the editor and above Save on first open");
         TestSTrainTemplates();
-        TestTriggerThanks();
         TestSTrainTemplateEdits();
         TestSingleLineTemplateAlignment();
         TestTemplateColumns();
@@ -81,9 +101,17 @@ internal static class PointMacroUiChecks
         _busy=false; _width=320; Frame(); Frame();
         var all=Editor.ItemBounds; Check(all.Where(p=>p.Key.StartsWith("tab:")||p.Key.StartsWith("collection:")||p.Key=="add").All(p=>p.Value.Max.X<=340.1f));
         Console.WriteLine("PASS Native compact macro tiles and extensible tabs wrap inside a narrow window");
+        _width = 700; Frame(); Frame();
+        RightClick("tab:" + id);
+        Click("delete:" + id); Frame(); Frame();
+        Click("confirm-delete"); Frame();
+        Check(Settings.Custom.Count == 0 && Settings.Collection.SequenceEqual(["a","s"]) &&
+              Editor.ItemBounds.ContainsKey("add") && !Editor.ItemBounds.ContainsKey("text") && Sent.Count == 1);
+        Console.WriteLine("PASS Compact deleting the last custom page leaves Add and both existing A/S shortcuts");
     }
     private static void TestSTrainTemplates()
     {
+        var personal = Settings.Custom.Single();
         SetText("text", "/echo personal draft");
         var library = new HuntMacroLibrary(Settings);
         library.SaveSTrainTemplate("time-unset", "集合测试", "/sh 【<记录服务器>】<flag>\n/y 【<记录服务器>】<flag>");
@@ -102,10 +130,10 @@ internal static class PointMacroUiChecks
         SelectedS = null; Frame(); Click("template-copy"); Check(Copied.Count == 3);
         Console.WriteLine("PASS The A function window reads HHS, refreshes both chant lines on selection changes, supports historical records and preserves the clipboard without a server");
         Click("template-add");
-        Check(_saves == 1 && Settings.Custom.Single().Text == selectedTemplate.Text &&
+        Check(_saves == 1 && Settings.Custom.Single(m => m.Id != personal.Id).Text == selectedTemplate.Text &&
               Settings.Collection.SequenceEqual(new[] { "a", "s" }) && Settings.A == HuntPointMacroSettings.DefaultTemplate);
-        Click("tab:a"); Click("save");
-        Check(Settings.A == "/echo personal draft" && Sent.Count == 0);
+        Click("tab:" + personal.Id); Click("save");
+        Check(personal.Text == "/echo personal draft" && Settings.A == HuntPointMacroSettings.DefaultTemplate && Sent.Count == 0);
         Console.WriteLine("PASS S train picker previews and copies exact game macros or creates a separate page without overwriting a draft or sending");
 
         Click("templates-button"); Frame(); Frame();
@@ -309,7 +337,7 @@ internal static class PointMacroUiChecks
         for (int i = 0; i < 7; i++) Click("template-delete");
         Check(library.STrainTemplates.Count == 0 && _saves == 9 && !Editor.ItemBounds.ContainsKey("template-add"));
         Editor.NativePresentation = true;
-        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Tooltip == "暂无 S 车模板");
+        Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates") is { Label: "宏暂存", Tooltip: "还没有暂存的宏" });
         Editor.NativeDispatch(new("templates")); Editor.NativeDispatch(new("templates"));
         Check(Editor.NativeSnapshot().Toolbar.Single(c => c.Id == "templates").Selected && _saves == 9);
         Editor.NativeDispatch(new("send", prior.Id));
@@ -352,56 +380,6 @@ internal static class PointMacroUiChecks
         Console.WriteLine("PASS A failed template save or reset rolls back just its override and retries the same editable draft");
     }
 
-    private static void TestTriggerThanks()
-    {
-        Reset();
-        var catalog = HuntFinderWorldCatalog.ForTriggerThanks(WorldPickerChecks.Worlds.Worlds, true);
-        var delivered = new List<string>();
-        Editor.ThanksWorlds = () => catalog;
-        Editor.SendThanks = text => { delivered.Add(text); return "已发送"; };
-        Check(!Editor.ItemBounds.ContainsKey("thanks-button"));
-        Editor.Open("S");
-        Frame(); Frame(); Click("thanks-button"); Frame(); Frame();
-        Check(ImGuiP.FindWindowByName("###HHSTriggerThanks").Active);
-        Click("thanks-send");
-        Check(delivered.Count == 0);
-        SetText("thanks-name", "远行旅人");
-        Click("thanks-world");
-        var visibleChoices = catalog.DataCenters.Select(group => catalog.VisibleWorlds(group)[0])
-            .Select(row => Editor.ItemBounds["thanks-world:" + row.WorldID].Min.Y).ToArray();
-        Check(visibleChoices.Length == 4 && visibleChoices.SequenceEqual(visibleChoices.OrderBy(y => y)) &&
-              Editor.ItemBounds.Keys.Count(k => k.StartsWith("thanks-world:")) == 28);
-        uint world = catalog.VisibleWorlds("陆行鸟")[0].WorldID;
-        Click("thanks-world:" + world);
-        Check(delivered.Count == 0);
-        _busy = true; Frame();
-        Click("thanks-send");
-        Check(delivered.Count == 0);
-        _busy = false; Frame();
-        Click("thanks-send");
-        Check(delivered.SequenceEqual(new[] { $"/sh 感谢本S的触发【远行旅人@{catalog.Find(world)!.WorldName}】" }));
-        Click("thanks-edit"); Frame(); Frame();
-        SetText("thanks-template", "/p 谢谢<ID>@<服务器>");
-        Click("thanks-save"); Frame();
-        Check(_saves == 1 && Settings.TriggerThanksTemplate == "/p 谢谢<ID>@<服务器>" && delivered.Count == 1);
-        Click("thanks-send");
-        Check(delivered.Count == 2 && delivered[1] == $"/p 谢谢远行旅人@{catalog.Find(world)!.WorldName}");
-        Click("thanks-button");
-        Frame();
-        Check(!ImGuiP.FindWindowByName("###HHSTriggerThanks").Active && _saves == 1);
-        Editor.NativePresentation = true;
-        Check(Editor.NativeSnapshot().Toolbar.Any(button => button.Id == "thanks"));
-        Editor.NativeDispatch(new("thanks"));
-        Frame(); Frame();
-        Check(Editor.NativeSnapshot().Toolbar.Single(button => button.Id == "thanks").Selected);
-        SetText("thanks-name", "未发送");
-        Editor.Open("A");
-        Frame();
-        Check(!ImGuiP.FindWindowByName("###HHSTriggerThanks").Active &&
-              Editor.NativeSnapshot().Toolbar.All(button => button.Id != "thanks") && delivered.Count == 2);
-        Console.WriteLine("PASS S thanks toolbar and shared native form require a name, a world and explicit send; busy, close and rank changes send nothing");
-    }
-
     private static void Check(bool ok){if(!ok)throw new Exception("Native macro UI assertion failed; saves="+_saves+" sent="+Sent.Count);}
     private static void Frame()
     {
@@ -436,6 +414,12 @@ internal static class PointMacroUiChecks
     private static void Point(Vector2 p){ImGui.GetIO().AddMousePosEvent(p.X,p.Y);Frame();}
     private static void Mouse(bool down){ImGui.GetIO().AddMouseButtonEvent(0,down);Frame();}
     private static void Click(string key){Point(Center(key));Mouse(true);Mouse(false);Frame();}
+    private static void RightClick(string key)
+    {
+        Point(Center(key));
+        ImGui.GetIO().AddMouseButtonEvent(1, true); Frame();
+        ImGui.GetIO().AddMouseButtonEvent(1, false); Frame(); Frame();
+    }
     private static void Start(string key){var p=Center(key);Point(p);Mouse(true);Point(p+new Vector2(9,0));}
     private static void Drop(string key,bool after=true)
     {var b=Editor.ItemBounds[key];Point(new(after?b.Max.X-3:b.Min.X+3,(b.Min.Y+b.Max.Y)/2));Mouse(false);Frame();}

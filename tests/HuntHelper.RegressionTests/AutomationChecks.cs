@@ -114,6 +114,9 @@ internal static class AutomationChecks
         Check(d.Update(C, new[] { m }, new[] { Seen(0) }, 0, allowRevival: false) && m.Dead);
         Check(!d.Update(C, new[] { m }, new[] { Seen() }, 1, allowRevival: false) && m.Dead);
         Check(d.Update(C, new[] { m }, new[] { Seen() }, 2, allowRevival: true) && !m.Dead);
+        Check(d.Update(C, new[] { m }, new[] { Seen(0) }, 3) && m.Dead);
+        m.SonarKilledUtc = m.LastSeenUTC.AddSeconds(1);
+        Check(!d.Update(C, new[] { m }, new[] { Seen() }, 4) && m.Dead);
     }
     private static void ManualDeath()
     { var m=Mob(); m.Dead=true; var d=new HuntDeathMonitor(); d.ManualChange(m); d.Update(C,new[]{m},new[]{Seen()},0); Check(m.Dead); }

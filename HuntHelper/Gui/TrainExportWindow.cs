@@ -25,6 +25,8 @@ internal sealed class TrainExportWindow(string rank)
     {
         _window.Draw(() =>
         {
+            var accent = new TrainTheme(TrainButtonTone.Accent);
+            var neutral = new TrainTheme(TrainButtonTone.Neutral);
             DrawScope($"当前标签（{version}）###ExportVersion", TrainExportScope.Version);
             ImGui.BeginDisabled(!singleServerSelected);
             DrawScope(singleServerSelected ? "当前服务器###ExportServer" : "请先选择服务器标签###ExportServer", TrainExportScope.Server);
@@ -45,7 +47,8 @@ internal sealed class TrainExportWindow(string rank)
 
             void DrawScope(string label, TrainExportScope scope)
             {
-                if (!ImGui.Button(label, new Vector2(-1, 0))) return;
+                var style = scope == TrainExportScope.Version ? accent : neutral;
+                if (!style.Button(label, new Vector2(-1, 0))) return;
                 _code = createCode(scope);
                 if (_code is { } result) Copy(result);
                 else _status = "这个范围没有可导出的记录。";

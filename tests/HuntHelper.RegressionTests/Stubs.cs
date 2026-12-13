@@ -60,6 +60,14 @@ namespace Dalamud.Game.Text.SeStringHandling
     }
 }
 
+namespace Dalamud.Utility
+{
+    internal static class SeStringExtensions
+    {
+        internal static SeString ToDalamudString(this SeString sender) => sender;
+    }
+}
+
 namespace Dalamud.Game.Text.SeStringHandling.Payloads
 {
     public enum BitmapFontIcon { ExclamationRectangle }
@@ -71,6 +79,7 @@ namespace Dalamud.Game.Text.SeStringHandling.Payloads
     }
     public sealed record TestRow(uint RowId);
     public sealed record TextPayload(string Text);
+    public sealed record PlayerPayload(string PlayerName);
     public sealed record DalamudLinkPayload(string Plugin);
 }
 
@@ -118,6 +127,8 @@ namespace Dalamud.Game.Chat
     public interface IHandleableChatMessage
     {
         SeString Sender { get; }
+        SeString OriginalSender => Sender;
+        Dalamud.Game.Text.XivChatRelationKind SourceKind => default;
         SeString Message { get; set; }
         SeString OriginalMessage => Message;
         Dalamud.Game.Text.XivChatType LogKind => default;
@@ -128,6 +139,7 @@ namespace Dalamud.Game.Chat
 
 namespace Dalamud.Game.Text
 {
+    public enum XivChatRelationKind { None, LocalPlayer, PartyMember, AllianceMember, OtherPlayer, EngagedEnemy, UnengagedEnemy, FriendlyNpc }
     public enum XivChatType
     {
         Say = 10, Shout = 11, TellOutgoing = 12, TellIncoming = 13, Party = 14, Alliance = 15,

@@ -9,9 +9,14 @@ internal sealed record NativeTrainTab(uint Id, string Text, bool Selected);
 internal sealed record NativeTrainRow(string Key, uint Territory, uint Instance, string Map, string Name,
     bool Missing, bool Dead, bool Selected, bool CanTeleport, bool CanMove, string MoveReason, string Tooltip,
     string TeleportTooltip = "", uint WorldId = 0, string WorldName = "",
-    bool IsLeaderCurrent = false, bool IsLeaderLater = false);
+    bool IsLeaderCurrent = false, string Trigger = "");
 internal sealed record TrainLeaderView(bool Enabled, string CurrentKey, string Current, string Next,
-    string Clock, string Countdown, string Progress, bool HasLater, bool CanUndo, string Feedback, bool CanReport);
+    string Clock, string Countdown, string Progress, bool CanUndo, string Feedback, bool CanReport,
+    bool CanNext = false, string CurrentTrigger = "", string NextTrigger = "", string RoutePreview = "", bool StartsCountdown = false,
+    bool CanThank = false, string ReportPreview = "", string NextPreview = "", string ThanksPreview = "", string CurrentCallPreview = "")
+{
+    internal const string CurrentCall = HuntHelper.Utilities.HuntPointMacroSettings.DefaultCurrentCall;
+}
 internal sealed record NativeTrainGroup(uint WorldId, string Title, IReadOnlyList<NativeTrainRow> Rows);
 internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World, string CurrentWorld, string NearbyPlayersText,
     bool Recording, bool Patrol, bool Moving, string Status,
@@ -19,10 +24,14 @@ internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World
     NativeClearSnapshot? Clear = null, bool AllWorlds = false, TrainLeaderView? Leader = null)
 {
     internal uint? SelectedVersion => Versions.FirstOrDefault(tab => tab.Selected)?.Id;
-    internal IReadOnlyList<NativeTrainGroup> DisplayGroups => AllWorlds
+    internal bool InlineWorlds => AllWorlds && Rank == "S";
+    internal IReadOnlyList<NativeTrainGroup> DisplayGroups => AllWorlds && !InlineWorlds
         ? Rows.GroupBy(row => row.WorldId)
             .Select(server => new NativeTrainGroup(server.Key, server.First().WorldName, server.ToList())).ToList()
         : new[] { new NativeTrainGroup(World, "", Rows) };
+
+    internal bool CanDrop(NativeTrainRow source, NativeTrainRow target) =>
+        !source.Missing && !target.Missing && (InlineWorlds || source.WorldId == target.WorldId);
 
     internal bool SameRowOrder(NativeTrainSnapshot other) =>
         Visible && other.Visible && World == other.World && SelectedVersion == other.SelectedVersion &&
@@ -39,7 +48,9 @@ internal enum NativeTrainAction
     ClearDead, Revive, Clear, ReorderRow, ReorderWorld, ReorderVersion,
     SelectOnly, RowUp, RowDown, RemoveRow, ShiftWorld, DeleteWorld, ShiftVersion, ClearVersion,
     ClearAll, ConfirmClear, CancelClear, ToggleHuntMap, AllWorlds, StopMovement, NarrowRift,
-    LeaderToggle, LeaderTime, LeaderCopy, LeaderReport, LeaderSkip, LeaderAdvance, LeaderResume, LeaderUndo,
+    LeaderToggle, LeaderTime, LeaderCopy, LeaderCall, LeaderReport, LeaderNext, LeaderAdvance, LeaderThank, LeaderUndo,
+    EditTrigger,
+    ThankTrigger,
 }
 
 internal sealed record NativeClearSnapshot(string Token, string Rank, string Scope, int Count, int WorldCount, bool AllWorlds);

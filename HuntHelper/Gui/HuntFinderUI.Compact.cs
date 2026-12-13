@@ -15,11 +15,11 @@ public sealed partial class HuntFinderUI
     {
         if (!_open || NativePresentation) return;
         var scale = ImGuiHelpers.GlobalScale;
+        using var polish = TrainTheme.Polish(scale);
         ImGui.SetNextWindowSize(new Vector2(600, 540) * scale, ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowSizeConstraints(new Vector2(360, 300) * scale, new Vector2(float.MaxValue));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 6) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
         if (ImGui.Begin("A 怪找怪##HuntFinder", ref _open, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
@@ -44,10 +44,16 @@ public sealed partial class HuntFinderUI
                 else
                     status += $" · 已发现 A {_automation.Session.FoundA}" + (_automation.Session.IsReviewPass ? " · 复核中" : "");
             }
+            ImGui.Separator();
             ImGui.TextUnformatted(status);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(status);
+            if (ImGui.IsItemHovered() && status.Length > 0)
+            {
+                ImGui.BeginTooltip();
+                ImGui.TextUnformatted(status);
+                ImGui.EndTooltip();
+            }
         }
-        ImGui.End(); ImGui.PopStyleVar(3);
+        ImGui.End(); ImGui.PopStyleVar(2);
     }
 
     private void DrawCompactFinder(float scale)

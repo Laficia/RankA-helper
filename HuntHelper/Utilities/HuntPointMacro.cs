@@ -23,6 +23,17 @@ public static class HuntPointMacro
     private static readonly Regex WaitCommand = new(@"^/wait\s+([0-9]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MacroOnly = new(@"^/(?:micon|macroicon|merror|macroerror|mlock|macrolock|mcancel|macrocancel)(?:\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // Use examples only for editing. Never resolve a draft against a live chat target or change a map flag.
+    internal static string ExampleText(string template, string rank) => RecordTokens.Replace(template, match =>
+        match.Value.ToLowerInvariant() switch
+        {
+            "<名字>" or "<name>" => rank == "A" ? "女王蜂" : "虚无探索者",
+            "<等级>" or "<lv>" or "<rank>" => rank,
+            "<地图>" or "<map>" => rank == "A" ? "基拉巴尼亚边区" : "西萨纳兰",
+            "<分线>" or "<ins>" or "<instance>" => "1线",
+            _ => "银泪湖",
+        });
+
     public static bool IsChatCommand(string command) => Channel.IsMatch(command + " ");
     private static int WaitSeconds(string digits)
     {
@@ -34,21 +45,21 @@ public static class HuntPointMacro
     internal static bool ContainsWaitMarker(string text) => WaitMarkers.IsMatch(text);
     internal static bool RequiresRecordForNativeText(string text) => RecordTokens.IsMatch(text);
 
-    private static string? RecordValue(string key, HuntTrainMob target, string rank, uint currentWorld) =>
+    private static string? RecordValue(string key, HuntTrainMob target, string rank, uint currentWorld, Func<string, string>? formatName) =>
         key switch
         {
             "<服务器>" or "<sever>" or "<world>" => target.WorldID == currentWorld ? "本地" : target.WorldName,
             "<记录服务器>" => HuntMacroWorldName.IsValid(target.WorldID, target.WorldName) ? target.WorldName : null,
-            "<名字>" or "<name>" => target.Name,
+            "<名字>" or "<name>" => rank == "S" ? formatName?.Invoke(target.Name) ?? target.Name : target.Name,
             "<等级>" or "<lv>" or "<rank>" => rank,
-            "<地图>" or "<map>" => target.MapName,
+            "<地图>" or "<map>" => formatName?.Invoke(target.MapName) ?? target.MapName,
             "<分线>" or "<ins>" or "<instance>" => target.Instance == 0 ? "" : $"{target.Instance}线",
             _ => null
         };
 
     // Native copies can be plain recruitment text or game macros. Substitute only HHT
     // record fields; preserve native commands, placeholders, waits, whitespace and glyphs.
-    internal static bool TryRenderNativeText(string raw, HuntTrainMob? record, string rank, uint currentWorld, out string text)
+    internal static bool TryRenderNativeText(string raw, HuntTrainMob? record, string rank, uint currentWorld, out string text, Func<string, string>? formatName = null)
     {
         var match = RecordTokens.Match(raw);
         if (!match.Success) { text = raw; return true; }
@@ -59,7 +70,7 @@ public static class HuntPointMacro
         var start = 0;
         for (; match.Success; match = match.NextMatch())
         {
-            var value = RecordValue(match.Value.ToLowerInvariant(), record, rank, currentWorld);
+            var value = RecordValue(match.Value.ToLowerInvariant(), record, rank, currentWorld, formatName);
             if (value == null || value.Any(c => char.IsControl(c) || c is '<' or '>' or '\u2028' or '\u2029')) return false;
             result.Append(raw, start, match.Index - start).Append(value);
             start = match.Index + match.Length;
@@ -68,7 +79,7 @@ public static class HuntPointMacro
         return true;
     }
 
-    public static IReadOnlyList<IReadOnlyList<HuntMacroPart>> Expand(string template, HuntTrainMob? mob, string rank, uint currentWorld)
+    public static IReadOnlyList<IReadOnlyList<HuntMacroPart>> Expand(string template, HuntTrainMob? mob, string rank, uint currentWorld, Func<string, string>? formatName = null)
     {
         if (string.IsNullOrWhiteSpace(template)) throw new ArgumentException("请先保存坐标宏");
         if (RemovedCoordinates.IsMatch(template)) throw new ArgumentException("已取消 <x>、<y> 变量，请改用 <flag> 点位链接");
@@ -112,7 +123,7 @@ public static class HuntPointMacro
                 if (token.Index > start) parts.Add(new(line[start..token.Index]));
                 var key = token.Value.ToLowerInvariant();
                 var flag = key == "<flag>";
-                var value = flag ? "" : RecordValue(key, target, rank, currentWorld)
+                var value = flag ? "" : RecordValue(key, target, rank, currentWorld, IsChatCommand(line) ? formatName : null)
                     ?? throw new ArgumentException("所选记录的服务器或怪物字段无效，请重新选择记录");
                 if (value.Any(char.IsControl)) throw new ArgumentException("记录包含无效控制字符");
                 parts.Add(new(value, flag, IsRecordValue: !flag));

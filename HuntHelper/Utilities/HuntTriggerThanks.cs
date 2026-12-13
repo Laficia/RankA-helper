@@ -1,4 +1,6 @@
+using HuntHelper.Managers.Hunts.Models;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -12,12 +14,46 @@ internal static class HuntTriggerThanks
         out string command, out string error)
     {
         command = "";
+        return TryValidateRecipient(playerName, catalog, worldId, out var world, out error) &&
+            TryFormat(template, playerName.Trim(), world, out command, out error);
+    }
+
+    internal static bool TryRenderStandard(IReadOnlyList<HuntTrigger> people, HuntFinderWorldCatalog catalog,
+        out string command, out string error) => TryRenderStandard(DefaultTemplate, people, catalog, out command, out error);
+
+    internal static bool TryRenderJoint(IReadOnlyList<HuntTrigger> people, HuntFinderWorldCatalog catalog,
+        out string command, out string error) =>
+        TryRenderStandard(HuntPointMacroSettings.DefaultJointThanksTemplate, people, catalog, out command, out error);
+
+    internal static bool TryRenderStandard(string template, IReadOnlyList<HuntTrigger> people, HuntFinderWorldCatalog catalog,
+        out string command, out string error)
+    {
+        command = "";
+        if (people.Count == 0) { error = "请先填写触发人。"; return false; }
+        var names = new List<string>(people.Count);
+        foreach (var person in people)
+        {
+            if (!TryValidateRecipient(person.Name, catalog, person.WorldId, out var world, out error)) return false;
+            if (world != person.WorldName) { error = "触发人服务器信息有变，请重新选择。"; return false; }
+            var label = $"{person.Name.Trim()}@{world}";
+            if (names.Contains(label, StringComparer.OrdinalIgnoreCase)) { error = "触发人重复，请核对名单。"; return false; }
+            names.Add(label);
+        }
+        return TryFormatList(template, names, out command, out error);
+    }
+
+    internal static bool TryValidateRecipient(string playerName, HuntFinderWorldCatalog catalog, uint worldId,
+        out string worldName, out string error)
+    {
+        worldName = "";
         if (string.IsNullOrWhiteSpace(playerName)) { error = "请输入触发者的角色名。"; return false; }
-        if (playerName.Any(c => IsUnsafeText(c) || c is '<' or '>' or '@' or '＠' or '【' or '】' or '/'))
+        if (!HuntTrigger.IsValidName(playerName))
         { error = "角色名中含有无效字符，请只输入角色名。"; return false; }
         var world = catalog.Find(worldId);
         if (worldId == 0 || world == null) { error = "请选择触发者所在的服务器。"; return false; }
-        return TryFormat(template, playerName.Trim(), world.WorldName, out command, out error);
+        worldName = world.WorldName;
+        error = "";
+        return true;
     }
 
     internal static bool TryValidateTemplate(string template, out string error) =>
@@ -26,14 +62,46 @@ internal static class HuntTriggerThanks
     private static bool IsUnsafeText(char ch) => char.IsControl(ch)
         || char.GetUnicodeCategory(ch) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
-    private static bool TryFormat(string template, string id, string world, out string command, out string error)
+    private static bool TryFormat(string template, string id, string world, out string command, out string error) =>
+        TryFormatList(template, [$"{id}@{world}"], out command, out error);
+
+    internal static bool TryFormatList(string template, IReadOnlyList<string> labels, out string command, out string error)
     {
         command = "";
         if (string.IsNullOrWhiteSpace(template) || template.Any(IsUnsafeText))
         { error = "请填写单行聊天宏。"; return false; }
-        if (!template.Contains("<ID>", StringComparison.OrdinalIgnoreCase) || !template.Contains("<服务器>", StringComparison.Ordinal))
-        { error = "模板中需要包含 <ID> 和 <服务器>。"; return false; }
-        var text = template.Trim().Replace("<ID>", id, StringComparison.OrdinalIgnoreCase).Replace("<服务器>", world, StringComparison.Ordinal);
+        // Expand the whole player fragment for each entry, preserving older templates such as <ID>（<服务器>）.
+        var text = template.Trim();
+        if (text.Contains("<名单>", StringComparison.Ordinal))
+            text = text.Replace("<名单>", string.Join("、", labels), StringComparison.Ordinal);
+        else
+        {
+            var id = text.IndexOf("<ID>", StringComparison.OrdinalIgnoreCase);
+            var world = text.IndexOf("<服务器>", StringComparison.Ordinal);
+            if (id < 0 || world < 0) { error = "请用 <名单> 或 <ID>@<服务器> 表示触发人。"; return false; }
+            int from = Math.Min(id, world), to = Math.Max(id + "<ID>".Length, world + "<服务器>".Length);
+            if (to < text.Length && text[to] is ')' or '）' or ']' or '】')
+            {
+                var opening = text[to] switch { ')' => '(', '）' => '（', ']' => '[', _ => '【' };
+                if (text.AsSpan(from, to - from).Contains(opening)) to++;
+            }
+            var fragment = text[from..to];
+            var expanded = labels.Select(label =>
+            {
+                var at = label.LastIndexOf('@');
+                return fragment.Replace("<ID>", label[..at], StringComparison.OrdinalIgnoreCase)
+                    .Replace("<服务器>", label[(at + 1)..], StringComparison.Ordinal);
+            });
+            text = text[..from] + string.Join("、", expanded) + text[to..];
+        }
+        if (text.Contains("<ID>", StringComparison.OrdinalIgnoreCase) || text.Contains("<服务器>", StringComparison.Ordinal))
+        { error = "请只填写一处触发人名单。"; return false; }
+        return TryCommand(text, out command, out error);
+    }
+
+    private static bool TryCommand(string text, out string command, out string error)
+    {
+        command = "";
         try
         {
             var line = HuntPointChatDelivery.Build(HuntPointMacro.Expand(text, null, "S", 0))[0];

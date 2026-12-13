@@ -21,6 +21,9 @@ internal static class EorzeaChatTimeChecks
         ("A standalone ET glyph reports the current ET and local clock at the message timestamp", StandaloneIcon),
         ("ET annotates the original CWLS row locally with its map payload and supports a private Echo test", SameChatLine),
         ("ET1200 and boxed clock messages annotate the original row exactly once", AnnotateGameClocks),
+        ("Public ET accepts one definite time including marked, full-width and default S shout clocks", DefiniteAnnouncements),
+        ("Public ET rejects uncertain, negated, local, incomplete and multiple time proposals", UncertainAnnouncements),
+        ("Only original player Say, Shout, and Yell rows including self raise one public ET event", PublicChannelAndSender),
     ];
 
     private static void ManualInput()
@@ -126,16 +129,18 @@ internal static class EorzeaChatTimeChecks
             throw new Exception("Wrong clocks for a standalone ET glyph");
     }
 
-    private sealed class ChatHost : IChatGui
+    internal sealed class ChatHost : IChatGui
     {
         public event Action<IHandleableChatMessage>? CheckMessageHandled;
         public void Show(IHandleableChatMessage message) => CheckMessageHandled?.Invoke(message);
         public void Print(SeString _) => throw new Exception("ET output must stay on the original chat line");
     }
 
-    private sealed class ChatLine(XivChatType kind, SeString body) : IHandleableChatMessage
+    internal sealed class ChatLine(XivChatType kind, SeString body) : IHandleableChatMessage
     {
         public XivChatType LogKind => kind;
+        public XivChatRelationKind SourceKind { get; init; }
+        public bool IsHandled { get; init; }
         public SeString Sender { get; } = new();
         public SeString OriginalMessage => body;
         public SeString Message { get; set; } = body;
@@ -190,5 +195,94 @@ internal static class EorzeaChatTimeChecks
             if (line.Message.TextValue != expected || line.OriginalMessage.TextValue != input)
                 throw new Exception($"Wrong chat annotation for {input}");
         }
+    }
+
+    private static void DefiniteAnnouncements()
+    {
+        var host = new ChatHost();
+        using var clock = new EorzeaChatClock(host);
+        var received = new List<int>();
+        clock.PublicEtAnnounced += received.Add;
+        foreach (var (text, minute) in new[] {
+            ("ET 12:34", 754), ("ET1234", 754), ("ET 9 ： 08 开怪", 548), ("ＥＴ：２３：５９", 1439),
+            ("开怪 \uE0DB 0000", 0), ("\uE0D5【0:05】", 5), ("\uE0D8【 23：59 】", 1439),
+            ("ET【１２３４】", 754), ("\uE0D2【12:34】", 754), ("ET 12:34 不要抢开！", 754),
+            (HuntSTrainTemplates.PullShout("12:34"), 754),
+            ("\uE0C0 》迷津 (15.1, 22.8) 恶名精英》\uE083级【 测试 】，当前HP》100%《， \uE0D2【12:34】", 754)
+        })
+        {
+            var body = new SeStringBuilder().AddText(text).BuiltString;
+            var row = new ChatLine(XivChatType.Shout, body) { SourceKind = XivChatRelationKind.LocalPlayer };
+            var before = received.Count;
+            host.Show(row); host.Show(row);
+            if (received.Count != before + 1 || received[^1] != minute)
+                throw new Exception($"Missing or repeated public ET for {text}");
+            var mapped = EorzeaChatTime.ParseMinutes(text);
+            var annotation = mapped.Count == 0 ? "" : $" 〔{EorzeaChatTime.Format(mapped, DateTimeOffset.FromUnixTimeSeconds(4200 * 321), TimeZoneInfo.Local)}〕";
+            if (row.Message.TextValue != text + annotation || row.OriginalMessage.TextValue != text)
+                throw new Exception($"Changed annotation grammar on {text}");
+        }
+    }
+
+    private static void UncertainAnnouncements()
+    {
+        foreach (var text in new[] {
+            "ET12:34?", "请问 ET1234 开吗", "ET12:34？", "ET12:34 还是 13:00", "ET12:34 或 ET13:00",
+            "ET12:34 / 13:00", "ET12:34、1330", "ET12:34 ～ \uE0DB【12:36】", "12:36 改成 ET12:34",
+            "ET12:34 未定", "不是 ET1234", "ET1234 不开", "暂定 ET12:34", "ET12:34 取消", "ET12:34 待定",
+            "LT12:34", "LT【12:34】ET12:35", "\uE0D0【12:34】", "ET12:34 本地15:05", "ET12:34 LT 13:00",
+            "ET", "12:34", "ET24:01", "ET12:60", "NET12:34", "ET12:34:30", "ET12:34pm", "\uE0DB", "ET【12:34",
+            "ET12:34\nET13:00", "ET 12345", HuntSTrainTemplates.PullShout(null), HuntSTrainTemplates.PullShout("12:34", true)
+        })
+            if (EorzeaChatTime.TryReadPublicAnnouncement(text, out _))
+                throw new Exception($"Ambiguous or invalid public ET accepted for {text}");
+    }
+
+    private static void PublicChannelAndSender()
+    {
+        var host = new ChatHost();
+        var received = new List<int>();
+        static ChatLine Line(XivChatType type, XivChatRelationKind source = XivChatRelationKind.OtherPlayer,
+            bool handled = false) => new(type, new SeStringBuilder().AddText("ET12:34").BuiltString)
+            { SourceKind = source, IsHandled = handled };
+        using (var clock = new EorzeaChatClock(host))
+        {
+            clock.PublicEtAnnounced += received.Add;
+            host.Show(Line(XivChatType.Say, XivChatRelationKind.LocalPlayer));
+            host.Show(Line(XivChatType.Shout));
+            host.Show(Line(XivChatType.Yell, XivChatRelationKind.PartyMember));
+            var linked = Line(XivChatType.Shout, XivChatRelationKind.None);
+            linked.Sender.Payloads.Add(new PlayerPayload("Player"));
+            host.Show(linked);
+            if (!received.SequenceEqual(new[] {754, 754, 754, 754})) throw new Exception("Real public sender was ignored");
+            foreach (var channel in new[] { XivChatType.Echo, XivChatType.TellIncoming, XivChatType.TellOutgoing,
+                XivChatType.Party, XivChatType.Alliance, XivChatType.CrossParty, XivChatType.CrossLinkShell1,
+                XivChatType.Ls1, XivChatType.FreeCompany, XivChatType.ErrorMessage })
+                host.Show(Line(channel, XivChatRelationKind.LocalPlayer));
+            host.Show(Line(XivChatType.Say, handled: true));
+            host.Show(Line(XivChatType.Shout, XivChatRelationKind.FriendlyNpc));
+            host.Show(Line(XivChatType.Yell, XivChatRelationKind.None));
+            var plugin = Line(XivChatType.Shout, XivChatRelationKind.None);
+            plugin.Sender.Payloads.Add(new TextPayload("Plugin"));
+            host.Show(plugin);
+            foreach (var label in new[] { "[Sonar]", "Sonar", "[插件]", "目标:银河", "  " })
+            {
+                var synthetic = Line(XivChatType.Shout, XivChatRelationKind.None);
+                synthetic.Sender.Payloads.Add(new TextPayload(label));
+                host.Show(synthetic);
+            }
+            var linkedPlugin = Line(XivChatType.Yell, XivChatRelationKind.None);
+            linkedPlugin.Sender.Payloads.Add(new TextPayload("银河"));
+            linkedPlugin.Sender.Payloads.Add(new DalamudLinkPayload("Plugin"));
+            host.Show(linkedPlugin);
+            var modified = new ChatLine(XivChatType.Say, new SeStringBuilder().AddText("ordinary").BuiltString)
+            {
+                SourceKind = XivChatRelationKind.OtherPlayer,
+                Message = new SeStringBuilder().AddText("ET1234").BuiltString
+            };
+            host.Show(modified);
+        }
+        host.Show(Line(XivChatType.Shout));
+        if (received.Count != 4) throw new Exception("Non-public, modified, synthetic, handled, or disposed message was scheduled");
     }
 }

@@ -21,6 +21,7 @@ internal static partial class Program
         (string Name, Func<Task> Run)[] tests =
         [
             .. LeaderChecks.Select(t => (t.Name, Sync(t.Run))),
+            ("Leader previews and submission share custom shout templates after edits in the same frame", Sync(SharedShoutTemplates)),
             .. PluginIdentityChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeTrainChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. NativeWindowChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -34,6 +35,8 @@ internal static partial class Program
             .. MacroAliasChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. PointChatDeliveryChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. SonarEventChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            ("Nest snapshot only accepts current, live, unambiguous S reports", Sync(NestLiveChecks)),
+            ("S public ET binds to the current station through chat, reporting and manual advancement", Sync(PublicEtIntegration)),
             .. EorzeaChatTimeChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. ChatCoordinateChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. TextCoordinateChatChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
@@ -734,6 +737,30 @@ internal static partial class Program
     {
         try { await action(); } catch (T) { return; }
         throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private static void SharedShoutTemplates()
+    {
+        using var f = new TrainFixture();
+        f.Manager.AddMob(Mob(1, 1));
+        using var chat = new MacroQueueChecks.Fixture();
+        var settings = chat.Config.PointMacros;
+        var leader = new STrainLeader(f.Manager, new HuntTrainSettings { STrainLeaderEnabled = true }, chat.Sender);
+        var before = leader.View(Seen, true);
+        settings.CurrentCallTemplate = "/sh 集合 <pos> <t> <targethpp>";
+        settings.ReportTemplates["unset"] = "/sh 等待 <t>";
+        settings.ReportTemplates["et"] = "/sh 【<时间>】开怪";
+        settings.ShoutRevision++;
+        var after = leader.View(Seen, true);
+        Equal(before.CurrentKey, after.CurrentKey);
+        Equal(settings.CurrentCallTemplate, after.CurrentCallPreview);
+        Equal("/sh 等待 <t>", after.ReportPreview);
+        True(leader.SetTime(after.CurrentKey, 545, Seen));
+        Equal("/sh 【09:05】开怪", leader.View(Seen, true).ReportPreview);
+        var text = leader.Announcement(after.CurrentKey)!;
+        chat.Sender.SendTemplate(text, leader.Current, "S");
+        chat.Framework.Tick();
+        Equal("/sh 【09:05】开怪", chat.Host.Submitted.Single().Text);
     }
 
     private sealed class TrainFixture : IDisposable

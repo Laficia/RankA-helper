@@ -11,8 +11,8 @@ using System.Numerics;
 
 namespace HuntHelper.Managers;
 
-/// <summary>Consumes displayed map announcements. No Sonar assembly reference or network subscription.</summary>
-public sealed class SonarChatRecorder : IDisposable
+/// <summary>Combines local hunt announcements, Sonar snapshots and public Nest reports for active recordings.</summary>
+public sealed partial class SonarChatRecorder : IDisposable
 {
     private readonly IChatGui _chat;
     private readonly IClientState _client;
@@ -34,6 +34,8 @@ public sealed class SonarChatRecorder : IDisposable
         for(uint i=1;i<=9;i++) foreach(var glyph in i.GetInstanceGlyph()) _glyphs[glyph]=i;
         _chat.ChatMessage += OnChat;
     }
+
+    internal Func<uint, uint, uint, int, bool>? AcceptPatrolA { get; set; }
 
     private void OnChat(IHandleableChatMessage message)
     {
@@ -101,12 +103,23 @@ public sealed class SonarChatRecorder : IDisposable
                 var targetManager = rank == "A" ? _a : _s;
                 if (relay.Mob.Instance == 0 && _mapInstances(relay.Mob.WorldID, relay.Mob.TerritoryID)[0] != 0)
                 { Report(rank, "未标记死亡：击杀播报未指定分线"); return; }
-                var marked = targetManager.MarkSonarKilled(relay.Mob, DateTime.UtcNow, out var reason);
+                // A pending public snapshot can predate this kill even when the train has no row yet.
+                var received = DateTime.UtcNow;
+                if (rank == "S") RememberSKill(relay.Mob, received);
+                var marked = targetManager.MarkSonarKilled(relay.Mob, received, out var reason);
                 Report(rank, marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);
                 return;
             }
             var manager = rank == "A" ? _a : _s;
             if (!CanCapture(rank)) return;
+            if (rank == "A" && AcceptPatrolA != null)
+            {
+                var species = _hunts.RelaySpecies.FirstOrDefault(h => h.Rank == "A" && h.NameId == relay.Mob.MobID);
+                if (species == null || !AcceptPatrolA(relay.Mob.WorldID, relay.Mob.TerritoryID, relay.Mob.MapID, species.Version - 2))
+                    return;
+            }
+            if (rank == "S" && StaleSReport(relay.Mob.WorldID, relay.Mob.MobID, relay.Mob.Instance, relay.Mob.LastSeenUTC))
+            { Report(rank, "已跳过近期击杀的 S 怪"); return; }
             var outcome = manager.RecordRelay(relay.Mob);
             if (outcome == RelayRecordResult.Ignored) { Report(rank, "未录入：记录区服或目标无效"); return; }
             var action = outcome == RelayRecordResult.Added ? "已录入" : "已更新";
@@ -135,5 +148,10 @@ public sealed class SonarChatRecorder : IDisposable
         if (rank == "S" || rank == null && _s.RecordTrain) SStatus = text;
     }
 
-    public void Dispose()=>_chat.ChatMessage-=OnChat;
+    public void Dispose()
+    {
+        _chat.ChatMessage -= OnChat;
+        StopNest();
+        NestReader?.Dispose();
+    }
 }

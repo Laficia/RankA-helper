@@ -1,4 +1,7 @@
+using HuntHelper.Managers.Hunts.Models;
 using Newtonsoft.Json;
+using System.Collections.Generic;
+using System.Linq;
 using System;
 using System.IO;
 using System.IO.Compression;
@@ -10,7 +13,13 @@ public static class ExportImport
 {
     public static string Export<T>(T objectToSerialise)
     {
-        var byteArr = Compress(JsonConvert.SerializeObject(objectToSerialise));
+        object? payload = objectToSerialise switch
+        {
+            IEnumerable<HuntTrainMob> train => train.Select(row => row?.ForSharing()),
+            HuntTrainMob row => row.ForSharing(),
+            _ => objectToSerialise
+        };
+        var byteArr = Compress(JsonConvert.SerializeObject(payload));
         return Convert.ToBase64String(byteArr);
     }
 

@@ -77,9 +77,9 @@ public partial class HuntTrainUI
             var teleportProblem = _automation.GetHuntTeleportProblem(mob);
             return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, mapName,
                 mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
-                reason, $"{mob.WorldName} · {mapName} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}\n单击查看地图，长按怪名 0.35 秒后上下拖动排序",
+                reason, $"{mob.WorldName} · {mapName} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}",
                 TeleportTooltip(mob, teleportProblem), mob.WorldID, mob.WorldName,
-                IsLeaderCurrent(mob), IsLeaderLater(mob));
+                IsLeaderCurrent(mob), TriggerLabel(mob));
         }).ToList();
         if (!AllWorldsSelected && rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
         {
@@ -142,6 +142,8 @@ public partial class HuntTrainUI
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);
                 _trainActionMessage = ""; break;
+            case NativeTrainAction.EditTrigger when _isS && mob != null: OpenTriggerEditor(mob); break;
+            case NativeTrainAction.ThankTrigger when _isS && mob != null: OpenTriggerThanks(mob); break;
             case NativeTrainAction.Select when mob != null:
                 SelectRecordAndOpenMap(index); break;
             case NativeTrainAction.SelectOnly when mob != null: _selectedIndex = index; break;
@@ -181,7 +183,15 @@ public partial class HuntTrainUI
                 var rowPosition = indices.IndexOf(index);
                 if (rowPosition < 0) break;
                 var offset = rowPosition + (request.Action == NativeTrainAction.RowUp ? -1 : 1);
-                if (offset >= 0 && offset < indices.Count && _mobList[indices[offset]].WorldID == mob.WorldID)
+                if (offset < 0 || offset >= indices.Count) break;
+                if (_isS && AllWorldsSelected)
+                {
+                    var original = VisibleMobs;
+                    var moved = original.ToList();
+                    (moved[rowPosition], moved[offset]) = (moved[offset], moved[rowPosition]);
+                    ApplyTrainChange(() => ReorderSAll(original, moved));
+                }
+                else if (_mobList[indices[offset]].WorldID == mob.WorldID)
                     ApplyTrainChange(() => _trainManager.SwapTrainMobs(mob, _mobList[indices[offset]]));
                 break;
             case NativeTrainAction.RemoveRow when mob != null:
@@ -212,12 +222,15 @@ public partial class HuntTrainUI
                 var currentVersion = _versions.Selected(request.World, _mobList);
                 if (request.VersionTab != (currentVersion.HasValue ? (uint)currentVersion.Value : uint.MaxValue)) break;
                 var target = _mobList.FirstOrDefault(m => NativeKey(m) == request.Target);
-                if (target == null || target == mob || target.WorldID != mob.WorldID) break;
-                var visible = VisibleMobs.Where(row => row.WorldID == mob.WorldID).ToList();
+                var acrossS = _isS && AllWorldsSelected;
+                if (target == null || target == mob || (!acrossS && target.WorldID != mob.WorldID)) break;
+                var visible = acrossS ? VisibleMobs : VisibleMobs.Where(row => row.WorldID == mob.WorldID).ToList();
                 if (!visible.Contains(target)) break;
                 var reordered = visible.ToList(); reordered.Remove(mob);
                 reordered.Insert(reordered.IndexOf(target) + (request.Value ? 1 : 0), mob);
-                ApplyTrainChange(() => _trainManager.ReorderTrainMobs(visible, reordered, AllWorldsSelected)); break;
+                if (acrossS) ApplyTrainChange(() => ReorderSAll(visible, reordered));
+                else ApplyTrainChange(() => _trainManager.ReorderTrainMobs(visible, reordered, AllWorldsSelected));
+                break;
             case NativeTrainAction.ReorderWorld:
             case NativeTrainAction.ReorderVersion:
                 if (uint.TryParse(request.Key, out var sourceId) && uint.TryParse(request.Target, out var targetId))
@@ -281,6 +294,7 @@ public partial class HuntTrainUI
             _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup";
         }
         if (_nativePanel == null) return;
+        using var polish = TrainTheme.Polish(ImGui.GetFontSize() / 14f);
         var open = true;
         if (_focusTrainSettings)
         {

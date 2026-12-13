@@ -11,12 +11,50 @@ internal sealed partial class NativeTrainWindow
     private TextButtonNode? leaderToggle;
     private LeaderPanel? leaderPanel;
 
+    private TextNode? sProgress;
+    private SColumns? sColumns;
+
+    private sealed class SColumns
+    {
+        private readonly ResNode root = new();
+        private readonly TextNode name, world, map, actions, dead;
+
+        internal SColumns(ResNode parent)
+        {
+            root.AttachNode(parent);
+            name = Label(root, "怪物", 12);
+            world = Label(root, "区服", 12);
+            map = Label(root, "地点", 12);
+            actions = Label(root, "操作", 12);
+            dead = Label(root, "死亡", 12);
+            name.AlignmentType = world.AlignmentType = map.AlignmentType = actions.AlignmentType = dead.AlignmentType =
+                AlignmentType.Left;
+        }
+
+        internal float Arrange(NativeTrainRowLayout row, bool visible)
+        {
+            root.IsVisible = visible;
+            if (!visible) return 0;
+            root.Size = new(row.Width, 24);
+            world.IsVisible = row.ShowWorld;
+            map.IsVisible = !row.Stacked;
+            Place(name, 10, 0, row.NameWidth - 8, 22);
+            if (row.ShowWorld) Place(world, row.WorldX, 0, row.WorldWidth, 22);
+            if (!row.Stacked) Place(map, row.MapX + 6, 0, row.MapWidth, 22);
+            Place(actions, row.ActionX, 0, 46, 22);
+            Place(dead, row.Width - 30, 0, 30, 22);
+            return root.Height;
+        }
+    }
+
     private sealed class LeaderPanel
     {
         private readonly ResNode root = new();
         private readonly ColorImageNode background = new(), divider = new(), timerRule = new();
-        private readonly TextNode currentLabel, current, nextLabel, next, timerLabel, countdown, feedback;
-        private readonly TextButtonNode clock, copy, report, skip, advance, resume, undo;
+        private readonly TextNode current, nextLabel, next, timerLabel, countdown, feedback;
+        private readonly TextNode currentTrigger, nextTrigger;
+        private readonly TextButtonNode currentLabel, clock, report, copy, sendNext, advance, thanks, undo;
+        private TrainLeaderView? shown;
         private readonly NativeLeaderPress press = new();
         private string currentKey = "";
 
@@ -26,15 +64,21 @@ internal sealed partial class NativeTrainWindow
             background.AttachNode(root);
             divider.AttachNode(root);
             timerRule.AttachNode(root);
-            currentLabel = Label(root, "当前站", 13);
             current = Label(root, "");
             nextLabel = Label(root, "下一站", 13);
             next = Label(root, "", 13);
+            currentTrigger = Label(root, "", 13);
+            nextTrigger = Label(root, "", 13);
+            foreach (var field in new[] { current, next, currentTrigger, nextTrigger })
+            {
+                field.TextFlags = (field.TextFlags & ~TextFlags.Ellipsis) | TextFlags.MultiLine | TextFlags.WordWrap;
+                field.AlignmentType = AlignmentType.Left;
+            }
             timerLabel = Label(root, "距开怪", 12);
             countdown = Label(root, "", 20);
             countdown.AlignmentType = timerLabel.AlignmentType = AlignmentType.Center;
             feedback = Label(root, "", 12);
-            currentLabel.AlignmentType = nextLabel.AlignmentType = current.AlignmentType = next.AlignmentType =
+            nextLabel.AlignmentType =
                 feedback.AlignmentType = AlignmentType.Left;
 
             TextButtonNode ActionButton(string text, NativeTrainAction action, string hint)
@@ -57,12 +101,14 @@ internal sealed partial class NativeTrainWindow
                 }
                 return button;
             }
-            clock = ActionButton("设置开怪时间", NativeTrainAction.LeaderTime, "编辑当前站的开怪时间");
-            copy = ActionButton("复制车序", NativeTrainAction.LeaderCopy, "按车序复制未击杀站点");
+            currentLabel = ActionButton("当前站", NativeTrainAction.LeaderCall, TrainLeaderView.CurrentCall);
+            currentLabel.LabelNode.FontSize = 12;
+            clock = ActionButton("设置开怪时间", NativeTrainAction.LeaderTime, "设置当前站的 ET、LT 或 LT 倒计时时间");
+            copy = ActionButton("复制车序", NativeTrainAction.LeaderCopy, "复制剩余车序");
             report = ActionButton("报时", NativeTrainAction.LeaderReport, "播报当前站开怪时间");
-            skip = ActionButton("跳站", NativeTrainAction.LeaderSkip, "暂跳当前站，保留存活标记");
+            sendNext = ActionButton("下一站", NativeTrainAction.LeaderNext, "发送下一站 S 车宏，不标记死亡");
             advance = ActionButton("击杀并推进", NativeTrainAction.LeaderAdvance, "标记当前怪物死亡并切换下一站");
-            resume = ActionButton("继续暂跳", NativeTrainAction.LeaderResume, "继续暂跳的站点");
+            thanks = ActionButton("感谢触发", NativeTrainAction.LeaderThank, "感谢当前站的触发人");
             undo = ActionButton("撤回", NativeTrainAction.LeaderUndo, "撤回上一次带车操作");
         }
 
@@ -74,63 +120,118 @@ internal sealed partial class NativeTrainWindow
             root.IsVisible = false;
         }
 
+        // Fit the contributor after the station if possible. On narrow windows it
+        // gets a dedicated line rather than competing with the countdown.
+        private static float Station(TextNode station, TextNode trigger,
+            string text, string contributor, float y, float width, TextButtonNode? thanks = null)
+        {
+            const float start = NativeLeaderLayout.StationX;
+            Place(station, start, y, width, 24);
+            station.String = station.TextTooltip = text;
+            station.TextColor = ColorHelper.GetColor(8);
+            var size = station.GetTextDrawSize(considerScale: false);
+            var height = MathF.Max(24, size.Y + 4);
+            station.Height = height;
+            trigger.IsVisible = contributor.Length != 0;
+            if (!trigger.IsVisible) return height;
+
+            var hasButton = thanks != null;
+            Place(trigger, start, y, NativeLeaderTriggerLayout.Available(width, hasButton), 24);
+            trigger.String = "触发人 " + contributor;
+            trigger.TextTooltip = "触发人：" + contributor;
+            trigger.TextColor = Accent();
+            var person = trigger.GetTextDrawSize(considerScale: false);
+            var layout = new NativeLeaderTriggerLayout(width, size.X, height, person.X, person.Y + 4, hasButton);
+            if (layout.Inline)
+            {
+                station.Width = size.X + 4;
+                station.Height = layout.LineHeight;
+            }
+            Place(trigger, start + layout.X, y + layout.Y, layout.TextWidth, layout.LineHeight);
+            if (thanks != null)
+                Place(thanks, start + layout.ButtonX, y + layout.ButtonY, NativeLeaderTriggerLayout.ButtonWidth);
+            return layout.Height;
+        }
+
+        private void SetHints(TrainLeaderView view)
+        {
+            if (shown?.CurrentCallPreview != view.CurrentCallPreview)
+                currentLabel.TextTooltip = NativeLeaderHints.CurrentCall(view);
+            if (shown?.RoutePreview != view.RoutePreview)
+                copy.TextTooltip = NativeLeaderHints.Route(view.RoutePreview);
+            if (shown?.ReportPreview != view.ReportPreview)
+                report.TextTooltip = view.ReportPreview.Length > 0 ? view.ReportPreview : "暂无可发送的报时信息";
+            if (shown?.NextPreview != view.NextPreview)
+                sendNext.TextTooltip = view.NextPreview.Length > 0 ? view.NextPreview : "暂无下一站";
+            if (shown?.ThanksPreview != view.ThanksPreview)
+                thanks.TextTooltip = view.ThanksPreview.Length > 0 ? view.ThanksPreview : "暂无可发送的感谢信息";
+            shown = view;
+        }
+
         internal float Arrange(TrainLeaderView view, float y, float width)
         {
-            if (currentKey != view.CurrentKey) CancelPress();
+            if (currentKey != view.CurrentKey || (view.CurrentKey.Length > 0 && shown?.CurrentTrigger != view.CurrentTrigger))
+                CancelPress();
             currentKey = view.CurrentKey;
             var hasCurrent = currentKey.Length != 0;
-            var bounds = new NativeLeaderLayout(width, hasCurrent, view.HasLater, view.CanUndo || view.Feedback.Length > 0);
+            var labelWidth = width - (hasCurrent ? 144 : 66);
+            Place(currentLabel, NativeLeaderLayout.CallX, 4, NativeLeaderLayout.CallWidth, NativeLeaderLayout.CallHeight);
+            currentLabel.IsEnabled = hasCurrent && view.CanReport;
+            currentLabel.LabelNode.TextColor = currentLabel.IsEnabled ? Accent(true) : Muted(true);
+            nextLabel.TextColor = Muted();
+            thanks.IsVisible = hasCurrent && view.CurrentTrigger.Length > 0;
+            if (thanks.IsVisible)
+            {
+                thanks.IsEnabled = view.CanThank;
+                thanks.LabelNode.TextColor = Accent(true);
+            }
+            var stopsHeight = Station(current, currentTrigger,
+                view.Current.Length == 0 ? "本轮已结束" : view.Current, view.CurrentTrigger, 4, labelWidth,
+                thanks.IsVisible ? thanks : null);
+            nextLabel.IsVisible = next.IsVisible = hasCurrent;
+            if (hasCurrent)
+            {
+                Place(nextLabel, 8, 4 + stopsHeight, 46, 24);
+                stopsHeight += Station(next, nextTrigger, view.Next, view.NextTrigger, 4 + stopsHeight, labelWidth);
+            }
+            else nextTrigger.IsVisible = false;
+
+            var bounds = new NativeLeaderLayout(width, hasCurrent, view.CanUndo || view.Feedback.Length > 0, stopsHeight);
             Place(root, 0, y, width, bounds.Height);
             background.Size = root.Size;
             background.Color = DarkText() ? new(.21f, .16f, .09f, .09f) : new(0, 0, 0, .14f);
             timerRule.Color = divider.Color = ColorHelper.GetColor(8) with { W = .18f };
-            var line = bounds.TextHeight;
-            var labelWidth = hasCurrent ? width - 144 : width - 66;
-            Place(currentLabel, 8, 4, 46, line);
-            Place(nextLabel, 8, 4 + line, 46, line);
-            currentLabel.TextColor = Accent();
-            nextLabel.TextColor = Muted();
-            Place(current, 58, 4, labelWidth, line);
-            Place(next, 58, 4 + line, labelWidth, line);
-            current.TextColor = next.TextColor = ColorHelper.GetColor(8);
-            current.String = view.Current.Length == 0 ? "本轮已结束" : view.Current;
-            next.String = view.Next;
-            current.TextTooltip = current.String;
-            next.TextTooltip = next.String;
-            var wrap = TextFlags.MultiLine | TextFlags.WordWrap;
-            current.TextFlags = next.TextFlags = line > 24
-                ? (current.TextFlags & ~TextFlags.Ellipsis) | wrap
-                : (current.TextFlags & ~wrap) | TextFlags.Ellipsis;
             timerRule.IsVisible = timerLabel.IsVisible = countdown.IsVisible = hasCurrent;
-            clock.IsVisible = copy.IsVisible = report.IsVisible = skip.IsVisible = advance.IsVisible = hasCurrent;
-            divider.IsVisible = hasCurrent || view.HasLater || bounds.HasNotice;
-            if (divider.IsVisible) Place(divider, 6, bounds.ClockY - 4, width - 12, 1);
+            clock.IsVisible = copy.IsVisible = report.IsVisible = sendNext.IsVisible = advance.IsVisible = hasCurrent;
+            divider.IsVisible = hasCurrent || bounds.HasNotice;
+            if (divider.IsVisible) Place(divider, 6, bounds.ActionY - 4, width - 12, 1);
             if (hasCurrent)
             {
-                Place(timerRule, width - 81, 7, 1, line * 2 - 6);
-                Place(timerLabel, width - 80, line - 18, 78, 18);
-                Place(countdown, width - 80, line, 78, 26);
+                var middle = stopsHeight / 2;
+                Place(timerRule, width - 81, 7, 1, stopsHeight - 6);
+                Place(timerLabel, width - 80, middle - 18, 78, 18);
+                Place(countdown, width - 80, middle, 78, 26);
+                timerLabel.String = view.StartsCountdown ? "距倒计时" : "距开怪";
                 timerLabel.TextColor = Muted();
                 countdown.TextColor = Accent();
-                countdown.String = view.Countdown;
-                Place(clock, NativeLeaderLayout.Padding, bounds.ClockY,
-                    bounds.Wrapped ? width - 2 * NativeLeaderLayout.Padding : NativeLeaderLayout.ClockWidth);
-                clock.String = view.Clock;
-                var x = bounds.ActionX;
-                void Action(TextButtonNode button, float size)
-                {
-                    Place(button, x, bounds.ActionY, size);
-                    x += size + NativeLeaderLayout.Gap;
-                }
-                Action(copy, NativeLeaderLayout.CopyWidth);
-                Action(report, NativeLeaderLayout.ReportWidth);
-                Action(skip, NativeLeaderLayout.SkipWidth);
-                Action(advance, NativeLeaderLayout.AdvanceWidth);
+                countdown.FontSize = view.Countdown.Length > 5 ? 15u : 20u;
+                countdown.String = countdown.TextTooltip = view.Countdown;
+                var buttons = NativeLeaderButtons.Arrange(width, view.Clock);
+                Place(clock, buttons.Padding, bounds.ActionY, buttons.ClockWidth);
+                Place(report, buttons.ReportX, bounds.ActionY, buttons.ReportWidth);
+                Place(copy, buttons.CopyX, bounds.ActionY, buttons.CopyWidth);
+                Place(sendNext, buttons.NextX, bounds.ActionY, buttons.NextWidth);
+                Place(advance, buttons.AdvanceX, bounds.ActionY, buttons.AdvanceWidth);
+                clock.String = buttons.Clock;
+                clock.TextTooltip = view.Clock + "\n设置 ET、LT 或 LT 倒计时时间";
+                copy.String = buttons.Copy;
+                sendNext.String = buttons.Next;
+                advance.String = buttons.Advance;
                 advance.LabelNode.TextColor = Accent(true);
                 report.IsEnabled = view.CanReport;
+                sendNext.IsEnabled = view.CanNext;
+                SetHints(view);
             }
-            resume.IsVisible = !hasCurrent && view.HasLater;
-            if (resume.IsVisible) Place(resume, 6, bounds.ActionY, 96);
             undo.IsVisible = view.CanUndo;
             if (view.CanUndo) Place(undo, width - 66, bounds.NoticeY, 60);
             feedback.IsVisible = view.Feedback.Length > 0;

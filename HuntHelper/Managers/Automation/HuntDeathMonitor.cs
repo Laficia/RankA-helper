@@ -101,7 +101,7 @@ public sealed class HuntDeathMonitor
                 if (observation.Hp > 0)
                 {
                     track.SuppressCorpse = false;
-                    if (allowRevival && track.AutomaticDeath && mob.Dead) { mob.Dead = false; track.AutomaticDeath = false; changed = true; }
+                    if (allowRevival && track.AutomaticDeath && mob.Dead && !mob.HasConfirmedKill) { mob.Dead = false; track.AutomaticDeath = false; changed = true; }
                 }
                 else if (!track.SuppressCorpse && !mob.Dead)
                 { mob.Dead = true; track.AutomaticDeath = true; changed = true; }

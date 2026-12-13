@@ -725,6 +725,22 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public void StopNavigation() => _navigation.Stop();
 
     public void SetPatrolRecording(bool enabled) => _trains.RecordTrain = enabled;
+    bool IPatrolHost.PatrolRecording => _trains.RecordTrain;
+    internal Action<uint, IReadOnlyList<PatrolRoute>>? PreloadSonarA { get; set; }
+
+    void IPatrolHost.PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes)
+    {
+        if (_disposed || !_trains.RecordTrain || PreloadSonarA == null) return;
+        try
+        {
+            if (_trains.CurrentWorldId == worldId) PreloadSonarA(worldId, routes);
+        }
+        catch (Exception ex)
+        {
+            // Sonar is optional. A missing or incompatible provider must not cancel a live patrol.
+            PluginLog.Warning(ex, "Could not preload Sonar A ranks for world {World}", worldId);
+        }
+    }
 
     public IReadOnlyList<PatrolDetection> Scan(bool rankA, bool rankB)
     {
@@ -757,6 +773,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        PreloadSonarA = null;
         _framework.Update -= ObserveCurrentInstance;
         _preview = null;
         Session.Stop("插件已卸载");

@@ -20,6 +20,18 @@ internal static unsafe class TrainThemeChecks
             ImGui.PushStyleColor(ImGuiCol.Text, text);
             ImGui.PushStyleColor(ImGuiCol.FrameBg, frame);
             ImGui.PushStyleColor(ImGuiCol.Button, accent);
+            var previous = ImGui.GetStyle().FrameRounding;
+            var separator = TrainTheme.Color(ImGuiCol.Separator);
+            var header = TrainTheme.Color(ImGuiCol.TableHeaderBg);
+            using (TrainTheme.Polish(1.5f))
+            {
+                Check(ImGui.GetStyle().FrameRounding == 6 && TrainTheme.Color(ImGuiCol.Separator).W <= separator.W,
+                    "scaled train rounding and separators follow the style scope");
+                Check(TrainTheme.Color(ImGuiCol.TableHeaderBg) == Vector4.Lerp(header, frame, .36f),
+                    "train table header follows the selected frame color");
+            }
+            Check(ImGui.GetStyle().FrameRounding == previous && TrainTheme.Color(ImGuiCol.Separator) == separator &&
+                TrainTheme.Color(ImGuiCol.TableHeaderBg) == header, "the train leaked a host style override");
             ImGui.SetNextWindowPos(new Vector2(32, 35));
             ImGui.SetNextWindowSize(new Vector2(450, 200));
             ImGui.Begin("ThemeSwitch", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);

@@ -19,8 +19,27 @@ internal static partial class EorzeaChatTime
     [GeneratedRegex(Marker + Clock + @"(?![A-Za-z0-9_]|[\p{Zs}\t]*:[\p{Zs}\t]*[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex EtTimePattern();
 
+    // Station scheduling accepts the in-game bracketed shout, independently of the chat annotation grammar.
+    [GeneratedRegex(Marker + @"(?:【\s*" + Clock + @"\s*】|\[\s*" + Clock + @"\s*\]|" + Clock +
+        @")(?![A-Za-z0-9_]|[\p{Zs}\t]*:[\p{Zs}\t]*[0-9])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex PublicEtPattern();
+
+    [GeneratedRegex(@"[?\r\n吗嗎么麼呢嘛]|多少|几点|幾點|何时|什么时候|请问|誰知|谁知|是不是|还是|或者|要不|能否|可否|" +
+        @"暂定|待定|未定|没定|未确定|未确认|没确定|未安排|未知|不确定|尚未|可能|大概|也许|估计|左右|预计|如果|假如|" +
+        @"不(?!要抢开)|别(?!抢开)|取消|作废|无效|错误|错了|改期|延后|推迟|暂停|撤回|勿开|未开|没开|当地时间|本地|现实时间|北京时间|" +
+        @"[\uE0D0\uE0D3\uE0D6\uE0D9]|(?<![A-Za-z])(?:LT|not|no|never|cancel(?:led|ed)?|maybe|tbd|when|what|or)(?![A-Za-z])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex UncertainOrLocalTimePattern();
+
+    [GeneratedRegex(Marker + @"|(?<![0-9])(?:[0-9]{1,2}\s*:\s*[0-9]{2}|[0-9]{3,4})(?![0-9.%])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex AdditionalClockPattern();
+
     [GeneratedRegex(@"\A(?:" + Marker + ")?" + Clock + @"\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SingleEtTimePattern();
+
+    [GeneratedRegex(@"\A(?:(?:LT|\uE0D0)\s*:?\s*)?" + Clock + @"\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SingleLocalTimePattern();
 
     internal static string FormatInput(string input, DateTimeOffset now, TimeZoneInfo zone)
     {
@@ -29,9 +48,10 @@ internal static partial class EorzeaChatTime
         return FormattableString.Invariant($"ET {minute / 60:00}:{minute % 60:00} → ") + Format([minute], now, zone);
     }
 
-    internal static bool TryParseInput(string input, out int minute)
+    internal static bool TryParseInput(string input, out int minute, bool local = false)
     {
-        var match = SingleEtTimePattern().Match(input.Normalize(NormalizationForm.FormKC).Trim());
+        var pattern = local ? SingleLocalTimePattern() : SingleEtTimePattern();
+        var match = pattern.Match(input.Normalize(NormalizationForm.FormKC).Trim());
         minute = match.Success ? ReadMinute(match) : 0;
         return match.Success;
     }
@@ -40,13 +60,30 @@ internal static partial class EorzeaChatTime
         int.Parse(match.Groups["hour"].ValueSpan, CultureInfo.InvariantCulture) * 60 +
         int.Parse(match.Groups["minute"].ValueSpan, CultureInfo.InvariantCulture);
 
-    internal static IReadOnlyList<int> ParseMinutes(string text)
+    private static bool HasEtMarker(ref string text)
     {
         // Avoid normalizing ordinary chat. NFKC folds full-width ET, numerals, colon and spaces.
         if (text.AsSpan().IndexOfAnyInRange('！', '～') >= 0 || text.Contains('　'))
             text = text.Normalize(NormalizationForm.FormKC);
-        if (!text.Contains("ET", StringComparison.OrdinalIgnoreCase) && text.AsSpan().IndexOfAny(EtIcons) < 0)
-            return Array.Empty<int>();
+        return text.Contains("ET", StringComparison.OrdinalIgnoreCase) || text.AsSpan().IndexOfAny(EtIcons) >= 0;
+    }
+
+    internal static bool TryReadPublicAnnouncement(string text, out int minute)
+    {
+        minute = 0;
+        if (!HasEtMarker(ref text)) return false;
+        var match = PublicEtPattern().Match(text);
+        if (!match.Success || UncertainOrLocalTimePattern().IsMatch(text)) return false;
+        var other = AdditionalClockPattern();
+        if (other.IsMatch(text.AsSpan(0, match.Index)) || other.IsMatch(text.AsSpan(match.Index + match.Length)))
+            return false;
+        minute = ReadMinute(match);
+        return true;
+    }
+
+    internal static IReadOnlyList<int> ParseMinutes(string text)
+    {
+        if (!HasEtMarker(ref text)) return Array.Empty<int>();
 
         var times = new List<int>();
         foreach (Match match in EtTimePattern().Matches(text))

@@ -9,14 +9,16 @@ internal static class MacroQueueChecks
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("Actual S macro manager submits shout input and the foreign record flag through the native boundary", Shout),
+        ("Saved shout formats preserve timed modes, world-bound names and exact chat text", CustomShouts),
         ("Trigger thanks uses the public 28-world roster in bird, moogle, dog, cat order", ThanksCatalog),
         ("Trigger thanks sends its preview to game chat without a record or flag", ThanksSubmission),
         ("Trigger thanks rejects invalid sender data or non-chat templates before submission", ThanksValidation),
+        ("Bound thanks rejects stale clicks and can send again once the queue drains", BoundThanks),
         ("A coordinate submission uses its independent saved template", ARank),
         ("Queued lines retain their record and template snapshots with paced submission", Snapshots),
         ("rift eligibility is checked before queueing and again after a macro wait", RiftEligibility),
         ("rift point shouts use the clicked local or foreign world's name, game glyph and coordinates", RiftRowShouts),
-        ("rift defaults migrate once without overwriting personal macro text", RiftMacroMigration),
+        ("Missing rift macros use the current default and saved text stays exact across upgrades", RiftMacroMigration),
         ("An unavailable map flag cancels outgoing chat rather than emitting a local substitute", FailedFlag),
         ("Plain custom reminders send with no selected record while variable macros refuse", Plain),
         ("Busy repeated clicks do not create a second outgoing batch", Busy),
@@ -41,6 +43,29 @@ internal static class MacroQueueChecks
         ("invalid slash waits and macro-only context commands reject the whole batch", NativeValidation),
         ("native commands advance on separate frames without imposing a chat delay", NativePacing),
     ];
+    private static void BoundThanks()
+    {
+        using var f = new Fixture();
+        var bound = true;
+        const string text = "/sh 感谢本S的触发【银河@水晶塔】";
+        void Queue() => f.Sender.SendTemplate(text, null, "S", () => bound);
+        Queue();
+        bound = false;
+        f.Framework.Tick();
+        Check(!f.Sender.Busy && f.Host.Submitted.Count == 0);
+        bound = true;
+        Queue();
+        f.Sender.Cancel();
+        f.Framework.Tick();
+        Check(f.Host.Submitted.Count == 0);
+        Queue();
+        f.Framework.Tick();
+        f.Now += 1500;
+        Queue();
+        f.Framework.Tick();
+        Check(f.Host.Submitted.Count == 2 && f.Host.Submitted.All(m => m.Text == text));
+    }
+
     private static void RiftEligibility()
     {
         using var f = new Fixture();
@@ -98,13 +123,17 @@ internal static class MacroQueueChecks
         const string expected = "/sh 请有小异亚的玩家携带小异亚前往\uE0DA<记录服务器><flag>触发";
         const string personal = "/p 下一站【<记录服务器>】<flag><分线>，跟队。";
         Check(new Configuration().RiftMacro == expected);
-        var config = new Configuration { RiftMacro = old };
-        Check(config.UpgradeRiftMacroDefault() && config.RiftMacro == expected);
-        config.RiftMacro = old;
-        Check(!config.UpgradeRiftMacroDefault() && config.RiftMacro == old);
-        config = new Configuration { RiftMacro = personal };
-        config.UpgradeRiftMacroDefault();
-        Check(config.RiftMacro == personal && !config.UpgradeRiftMacroDefault());
+        var missing = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>("{}")!;
+        Check(missing.UpgradeRiftMacroDefault() && missing.RiftMacro == expected);
+        foreach (var text in new[] { old, expected, personal, "", " \t ", personal + "\r\n/y \uE0DA<flag>" })
+        foreach (var migrated in new[] { false, true })
+        {
+            var config = new Configuration { RiftMacro = text, RiftMacroDefaultMigrated = migrated };
+            Check(config.UpgradeRiftMacroDefault() == !migrated && config.RiftMacro == text);
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(config);
+            var reopened = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>(json)!;
+            Check(!reopened.UpgradeRiftMacroDefault() && reopened.RiftMacro == text);
+        }
     }
 
     private static void STrainNativeChannels()
@@ -192,12 +221,12 @@ internal static class MacroQueueChecks
         f.Framework.Tick(); Check(f.Host.Submitted.Count == 2 && f.Sender.Busy);
         f.Framework.Tick(); Check(f.Host.Submitted.Count == 3 && !f.Sender.Busy);
     }
-    private sealed class Framework : IFramework
+    internal sealed class Framework : IFramework
     { public event Action<IFramework>? Update; public void Tick() => Update?.Invoke(this); }
-    private sealed class Client : IClientState { public bool IsLoggedIn { get; set; } = true; }
-    private sealed class Player : IPlayerState
+    internal sealed class Client : IClientState { public bool IsLoggedIn { get; set; } = true; }
+    internal sealed class Player : IPlayerState
     { public bool IsLoaded { get; set; } = true; public TestWorldReference CurrentWorld { get; set; } = new(101, null); }
-    private sealed class Host : IHuntPointChatHost
+    internal sealed class Host : IHuntPointChatHost
     {
         public readonly List<(string Text, HuntPointChatFlag? Flag)> Submitted = new();
         public HuntPointChatFlag? Flag; public bool FailFlag;
@@ -206,7 +235,7 @@ internal static class MacroQueueChecks
         public void SendText(string text) => Submitted.Add((text, Flag));
         private sealed class Restore(Action restore) : IDisposable { public void Dispose() => restore(); }
     }
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         public readonly Configuration Config = new(); public readonly Framework Framework = new();
         public readonly Client Client = new(); public readonly Player Player = new(); public readonly Host Host = new();
@@ -236,6 +265,44 @@ internal static class MacroQueueChecks
         Check(catalog.Worlds.Count == 28 && catalog.Worlds.All(w => ReferenceEquals(worlds.Single(s => s.WorldID == w.WorldID), w)));
         Check(HuntFinderWorldCatalog.ForTriggerThanks(worlds, false).Worlds.Count == 0);
         Check(HuntFinderWorldCatalog.ForNarrowRift(worlds, true).DataCenters.SequenceEqual(["陆行鸟", "莫古力", "猫小胖", "豆豆柴"]));
+    }
+
+    private static void CustomShouts()
+    {
+        var settings = new HuntPointMacroSettings
+        {
+            CurrentCallTemplate = "/sh 当前 <t> <pos> <targethpp>",
+            TriggerThanksTemplate = "/sh 感谢【<名单>】",
+            JointThanksTemplate = "/sh 携手触发【<名单>】",
+            ReportTemplates = new()
+            {
+                ["unset"] = "/sh 未定 <t>",
+                ["et"] = "/sh 【<时间>】",
+                ["lt"] = "/sh LT <时间>",
+                ["countdown"] = "/sh LT <时间> 读秒",
+            },
+        };
+        settings = Newtonsoft.Json.JsonConvert.DeserializeObject<HuntPointMacroSettings>(
+            Newtonsoft.Json.JsonConvert.SerializeObject(settings))!;
+        Check(HuntSTrainTemplates.RenderReport(settings, null) == "/sh 未定 <t>");
+        Check(HuntSTrainTemplates.RenderReport(settings, "00:09") == "/sh 【00:09】");
+        Check(HuntSTrainTemplates.RenderReport(settings, "12:35", true) == "/sh LT 12:35");
+        Check(HuntSTrainTemplates.RenderReport(settings, "23:58", true, true) == "/sh LT 23:58 读秒");
+        var catalog = HuntFinderWorldCatalog.ForTriggerThanks([new(101, "银泪湖", "", 0), new(102, "水晶塔", "", 0)], true);
+        HuntTrigger[] players = [new("甲", 101, "银泪湖"), new("乙", 102, "水晶塔")];
+        foreach (var (template, expected) in new[]
+        {
+            (settings.TriggerThanksTemplate, "/sh 感谢【甲@银泪湖、乙@水晶塔】"),
+            (settings.JointThanksTemplate, "/sh 携手触发【甲@银泪湖、乙@水晶塔】"),
+            ("/y 谢谢 <id>（<服务器>）", "/y 谢谢 甲（银泪湖）、乙（水晶塔）"),
+        })
+        {
+            Check(HuntTriggerThanks.TryRenderStandard(template, players, catalog, out var text, out _) && text == expected);
+            using var chat = new Fixture();
+            chat.Sender.SendTemplate(text, null, "S");
+            chat.Framework.Tick();
+            Check(chat.Host.Submitted.Single().Text == expected);
+        }
     }
 
     private static void ThanksSubmission()

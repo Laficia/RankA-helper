@@ -170,7 +170,7 @@ internal sealed class NativeTrainRuntime : IDisposable
                 requests.Enqueue((rank, request));
             }, changed => sizes.Enqueue((rank, changed)), InteractiveWorld) {
                 InternalName = rank == "A" ? "HHTNativeTrain" : "HHSNativeTrain",
-                Title = rank == "A" ? "狩猎车" : "S怪记录",
+                Title = rank == "A" ? "A车" : "S车",
                 Size = Vector2.Clamp(size, new(350, 300), new(1500, 1400)) };
         if (slot.Window == null) return;
         slot.Window.SetPatrolInput(rank == "A" && patrolActive());

@@ -29,6 +29,7 @@ internal sealed class TrainToolWindow(string title, float widthInEm)
         var viewport = ImGui.GetMainViewport();
         var style = ImGui.GetStyle();
         var font = ImGui.GetFontSize();
+        using var polish = TrainTheme.Polish(font / 14f);
         var frame = ImGui.GetFrameHeight();
         var margin = new Vector2(MathF.Ceiling(font * .5f));
         var available = viewport.WorkSize - 2 * margin;

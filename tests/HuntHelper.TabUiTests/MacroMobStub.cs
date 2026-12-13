@@ -1,7 +1,7 @@
 // The UI runner uses the selected record's fields without a game client or an object table.
 namespace HuntHelper.Managers.Hunts.Models;
 
-public sealed class HuntTrainMob
+public sealed partial class HuntTrainMob
 {
     public uint WorldID { get; init; }
     public string WorldName { get; init; } = "";

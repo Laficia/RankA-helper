@@ -23,6 +23,8 @@ public sealed class PatrolSession
 
     private readonly IPatrolHost _host;
     private List<PatrolRoute> _allRoutes = new();
+    private PatrolRoute[] _sonarRoutes = Array.Empty<PatrolRoute>();
+    private uint _sonarWorld;
     private List<PatrolRoute> _routes = new();
     private List<List<PatrolRecordedTarget>> _patrolTargetsByRoute = new();
     private PatrolOptions _options = new();
@@ -100,6 +102,28 @@ public sealed class PatrolSession
         };
     }
 
+    // Only admit live Sonar A records for the same visit as the preload. The UI may
+    // have selected routes across multiple expansions, so match each route's version.
+    internal bool AcceptsSonarA(uint worldId, uint territoryId, uint mapId, int expansion)
+    {
+        if (!Active || !_host.PatrolRecording || State == PatrolState.ChangingWorld ||
+            worldId == 0 || worldId != _sonarWorld || worldId != (TargetWorld?.WorldID ?? _world)) return false;
+        var context = _host.Context;
+        return context.LoggedIn && context.Ready && !context.Dead && context.World == worldId &&
+            _sonarRoutes.Any(r => r.TerritoryId == territoryId && r.MapId == mapId && r.Expansion == expansion);
+    }
+
+    private void PreloadCurrentWorld(PatrolContext context)
+    {
+        // Never preload a remote server from its tab or the transient world ID
+        // seen during travel. Reviews reuse the same world visit.
+        if (_sonarRoutes.Length == 0 || !context.LoggedIn || !context.Ready || context.Dead ||
+            context.World == 0 || context.World == _sonarWorld ||
+            context.World != (TargetWorld?.WorldID ?? _world)) return;
+        _sonarWorld = context.World;
+        if (_host.PatrolRecording) _host.PreloadSonarA(_sonarWorld, _sonarRoutes);
+    }
+
     public bool Start(IEnumerable<PatrolRoute> routes, PatrolOptions options, long now)
     {
         if (Active) return false;
@@ -161,8 +185,12 @@ public sealed class PatrolSession
         _resumeCoverage = false; _resumeState = PatrolState.Stopped;
         PatrolTotal = PatrolChecked = PatrolAlive = PatrolMarkedDead = 0;
         ResetMap();
+        _sonarWorld = 0;
+        _sonarRoutes = _options.RankA
+            ? _allRoutes.Where(r => r.Points.Any(p => p.ForA)).ToArray() : Array.Empty<PatrolRoute>();
         State = worlds.Count == 0 ? PatrolState.PreparingMap : PatrolState.PreparingWorld; _deadline = now + 120000;
         Message = "准备开始找怪，自动跳过已收录齐全的地图";
+        PreloadCurrentWorld(context);
         return true;
     }
 
@@ -193,6 +221,8 @@ public sealed class PatrolSession
             WaitMs = Math.Clamp(options.WaitMs, 3000, 30000),
         };
         _allRoutes = new();
+        _sonarRoutes = Array.Empty<PatrolRoute>();
+        _sonarWorld = 0;
         _routes = new();
         _patrolTargetsByRoute = new();
         _world = context.World; _route = 0; PointIndex = 0; _ownsNavigation = false; _lastTeleportAt = now - 60000;
@@ -836,6 +866,7 @@ public sealed class PatrolSession
         {
             if (!c.LoggedIn) { Stop("角色已退出登录，已停止找怪"); return; }
             if (!c.Ready || c.World == 0) return;
+            PreloadCurrentWorld(c);
             if (IsWorldAlreadyComplete(target.WorldID, c))
             {
                 AdvanceWorldOrComplete(now, _options.RouteMode == PatrolRouteMode.RecordedPatrol
@@ -872,6 +903,7 @@ public sealed class PatrolSession
             _ownsWorldTravel = false; _world = c.World;
             if (_options.RouteMode == PatrolRouteMode.RecordedPatrol) BuildRecordedPatrolRoutes(_world, c);
             State = PatrolState.PreparingMap; _deadline = now + 120000;
+            PreloadCurrentWorld(c);
             Message = _options.RouteMode == PatrolRouteMode.RecordedPatrol
                 ? $"已确认到达 {target.WorldName}，开始巡逻已记录点位"
                 : $"已确认到达 {target.WorldName}，开始所选地图找怪";

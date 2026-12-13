@@ -63,13 +63,18 @@ internal static unsafe class Program
             TrainThemeChecks.Run();
             TrainTabStripChecks.Run();
             PointMacroUiChecks.Run();
+            TriggerBindingChecks.Run();
             NativeMacroChecks.Run();
+            ShoutTemplateChecks.Run();
             if (args.Contains("--render-point-macros")) PointMacroUiChecks.RenderPreview();
+            if (args.Contains("--render-shouts")) ShoutTemplateChecks.RenderPreview();
+            if (args.Contains("--render-triggers")) TriggerBindingChecks.RenderTriggerRoster();
             WorldPickerChecks.Run();
             FinderPreviewChecks.Run();
             if (args.Contains("--render-dr-preview")) FinderPreviewChecks.RenderPreview();
             if (args.Contains("--render-world-picker")) WorldPickerPreview.Render();
             if (args.Contains("--render-roster")) RosterPreviewRenderer.Render(args.Contains("--show-missing"));
+            CompactLeaderGlyphChecks.Run();
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }

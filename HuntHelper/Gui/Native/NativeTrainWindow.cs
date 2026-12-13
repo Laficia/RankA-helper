@@ -16,6 +16,37 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     {
         internal required NativeTrainText Name;
         internal required NativeTrainText Map;
+        internal NativeTrainText? Trigger;
+        private ColorImageNode[]? triggerIcon;
+
+        // Use the same native tinted shapes as the title lock, so the person
+        // marker is available even with fonts that have no matching glyph.
+        private static readonly (int Width, int Top, int Height)[] IconParts =
+            [(4, 0, 1), (6, 1, 4), (4, 5, 1), (8, 8, 1), (12, 9, 1), (14, 10, 4)];
+        internal void ShowTriggerIcon(Vector4 color)
+        {
+            if (Trigger == null) return;
+            if (triggerIcon == null)
+            {
+                triggerIcon = new ColorImageNode[IconParts.Length];
+                for (var i = 0; i < triggerIcon.Length; i++)
+                {
+                    var part = IconParts[i];
+                    var node = new ColorImageNode { Size = new(part.Width, part.Height) };
+                    node.AttachNode(Trigger);
+                    triggerIcon[i] = node;
+                }
+            }
+            var top = MathF.Floor((Trigger.Height - 14) / 2);
+            for (var i = 0; i < triggerIcon.Length; i++)
+            {
+                var part = IconParts[i];
+                triggerIcon[i].Position = new((Trigger.Width - part.Width) / 2, top + part.Top);
+                triggerIcon[i].Color = color;
+            }
+        }
+
+        internal TextNode? World;
         internal required TextButtonNode Teleport;
         internal required TextButtonNode Move;
         internal required TextButtonNode Coordinates;
@@ -25,7 +56,12 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         internal bool Header;
         internal bool Binding;
         internal void Hide()
-        { Name.IsVisible = Map.IsVisible = Teleport.IsVisible = Move.IsVisible = Coordinates.IsVisible = Dead.IsVisible = false; Row = null; GroupKey = null; }
+        {
+            Name.IsVisible = Map.IsVisible = Teleport.IsVisible = Move.IsVisible = Coordinates.IsVisible = Dead.IsVisible = false;
+            if (Trigger != null) Trigger.IsVisible = false;
+            if (World != null) World.IsVisible = false;
+            Row = null; GroupKey = null;
+        }
     }
     private readonly Action<NativeTrainRequest> dispatch;
     private readonly Action<Vector2> saveSize;
@@ -107,7 +143,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         nearbyPlayers = Label(header, snapshot?.NearbyPlayersText ?? "");
         nearbyPlayers.AlignmentType = AlignmentType.Right;
         allWorlds = Button(header, "全部", () => Send(NativeTrainAction.AllWorlds));
-        allWorlds.TextTooltip = "按服务器标签顺序查看全部已录入的怪物";
+        allWorlds.TextTooltip = sRank ? "查看全部 S 怪，长按怪名可跨服调整车序" : "按服务器标签顺序查看全部已录入的怪物";
         foreach (var (label, action) in new[] {
             ("导入", NativeTrainAction.Import), ("导出", NativeTrainAction.Export),
             ("备份撤销", NativeTrainAction.Backups), ("设置", NativeTrainAction.Settings),
@@ -128,6 +164,9 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
             tools.Add(Button(header, "狭缝点位", () => Send(NativeTrainAction.NarrowRift)));
             foreach (var tool in tools) tool.AddLinkedEvent(sHeader.ScrollBarNode, 5, AtkEventType.MouseWheel);
             allWorlds.AddLinkedEvent(sHeader.ScrollBarNode, 5, AtkEventType.MouseWheel);
+            sColumns = new SColumns(scroll.ContentNode);
+            sProgress = Label(body, "", 12);
+            sProgress.AlignmentType = AlignmentType.Right;
             currentStation = new ColorImageNode { IsVisible = false };
             currentStation.AttachNode(scroll.ContentNode);
         }
@@ -219,6 +258,18 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         item.Dead.AttachNode(root);
         item.Name.AttachNode(root); item.Map.AttachNode(root);
         item.Map.LabelNode.FontSize = 12;
+        if (sHeader != null)
+        {
+            item.World = Label(root, "", 12);
+            item.World.AlignmentType = AlignmentType.Left;
+            item.Trigger = new NativeTrainText();
+            item.Trigger.AttachNode(root);
+            item.Trigger.OnClick = () =>
+            {
+                if (item.Row is { Trigger.Length: > 0 } row) Send(NativeTrainAction.ThankTrigger, row.Key);
+            };
+            unsafe { item.Trigger.Hitbox.AddLinkedEvent(scroll.ScrollBarNode, 5, AtkEventType.MouseWheel); }
+        }
         item.Map.OnClick = () => { if (item.Row is { Missing: false } row) Send(NativeTrainAction.Map, row.Key); };
         item.Name.OnClick = () => {
             if (Environment.TickCount64 < suppressClickUntil) return;
@@ -232,7 +283,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         unsafe { item.Name.Hitbox.AddEvent(AtkEventType.MouseDown, (_, _, _, evt, data) => {
             if (data == null || snapshot == null || item.Header || item.Row is not { Missing: false } row) return;
             if (data->MouseData.ButtonId == 1)
-                ShowContext(new(data->MouseData.PosX, data->MouseData.PosY), NativeTrainMenus.Row(snapshot.World, row.Key));
+                ShowContext(new(data->MouseData.PosX, data->MouseData.PosY), NativeTrainMenus.Row(
+                    snapshot.World, row.Key, snapshot.Rank == "S", row.Trigger.Length != 0));
             else if (data->MouseData.ButtonId == 0)
             {
                 BeginPointer("row", row.Key, item.Name.Hitbox, evt, data);
@@ -317,16 +369,17 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         scroll.Position = new(0, y); scroll.Size = new(width, height);
         var listWidth = width - 16;
         var content = scroll.ContentNode;
-        var rowLayout = new NativeTrainRowLayout(listWidth, expanded);
+        var rowLayout = new NativeTrainRowLayout(listWidth, expanded, snapshot.InlineWorlds);
         var actionX = rowLayout.ActionX;
         var coordinateHint = $"发送 {snapshot.Rank} 类预设宏";
         var grouped = snapshot.DisplayGroups;
         if (currentStation != null) currentStation.IsVisible = false;
-        int used = 0; float rowY = 0;
+        int used = 0;
+        var rowY = sColumns?.Arrange(rowLayout, snapshot.Rows.Count > 0) ?? 0f;
         foreach (var group in grouped)
         {
             Item item;
-            if (snapshot.AllWorlds)
+            if (snapshot.AllWorlds && !snapshot.InlineWorlds)
             {
                 var key = $"server/{group.WorldId}";
                 item = used < items.Count ? items[used] : CreateItem(); used++;
@@ -346,23 +399,38 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                 item = used < items.Count ? items[used] : CreateItem(); used++;
                 item.Hide(); item.Header = false; item.Row = row;
                 var current = expanded && row.IsLeaderCurrent;
-                var later = expanded && row.IsLeaderLater;
                 if (current && currentStation != null)
                 {
                     Place(currentStation, 0, rowY, listWidth, rowLayout.Height - 4);
                     currentStation.Color = Accent() with { W = .14f };
                 }
-                Place(item.Name, 4, rowY, rowLayout.NameWidth, rowLayout.TextHeight);
-                var marker = current ? "▶ " : later ? "稍后 · " : "";
+                var showTrigger = item.Trigger != null && row.Trigger.Length != 0;
+                Place(item.Name, 4, rowY, rowLayout.NameWidth - (showTrigger ? 26 : 0), rowLayout.TextHeight);
+                var marker = current ? "▶ " : snapshot.InlineWorlds ? "∷ " : "";
                 item.Name.String = marker + row.Name + (row.Missing ? " · 未发现" : row.Dead ? " · 已死亡" : "");
-                item.Name.TextTooltip = (current ? "当前站\n" : later ? "已暂跳\n" : "") + row.Tooltip;
+                item.Name.TextTooltip = (current ? "当前站\n" : "") +
+                    (showTrigger ? $"触发人：{row.Trigger}\n" : "") + row.Tooltip;
+                if (showTrigger)
+                {
+                    var markerX = MathF.Min(rowLayout.NameWidth - 22, item.Name.LabelNode.GetTextDrawSize(considerScale: false).X + 12);
+                    Place(item.Trigger!, markerX, rowY, 26, rowLayout.TextHeight);
+                    item.Trigger!.TextTooltip = $"触发人：{row.Trigger}\n点击选择感谢方式";
+                    item.ShowTriggerIcon(row.Dead ? Muted() : Accent());
+                    item.Trigger.Paint(row.Dead ? Muted() : Accent(), Accent());
+                }
+                if (rowLayout.ShowWorld && item.World != null)
+                {
+                    Place(item.World, rowLayout.WorldX, rowY, rowLayout.WorldWidth, rowLayout.TextHeight);
+                    item.World.String = item.World.TextTooltip = row.WorldName;
+                    item.World.TextColor = row.Dead ? Muted() : ColorHelper.GetColor(8);
+                }
                 item.Name.IsChecked = row.Selected; item.Name.IsEnabled = !row.Missing;
                 item.Name.LabelNode.AlignmentType = AlignmentType.Left;
                 item.Name.Paint(row.Missing ? Semantic(false) : row.Dead ? Muted() : current ? Accent() : ColorHelper.GetColor(8), Accent());
                 Place(item.Map, rowLayout.MapX, rowY + rowLayout.MapOffset, rowLayout.MapWidth, rowLayout.TextHeight);
-                item.Map.String = row.Map + (row.Instance == 0 ? "" : $" · {row.Instance}线");
+                item.Map.String = (snapshot.InlineWorlds && rowLayout.Stacked ? row.WorldName + " · " : "") + row.Map + (row.Instance == 0 ? "" : $" · {row.Instance}线");
                 item.Map.IsChecked = false; item.Map.IsEnabled = !row.Missing;
-                item.Map.TextTooltip = row.Map + "\n点击在游戏地图中查看此记录的点位";
+                item.Map.TextTooltip = (snapshot.InlineWorlds ? row.WorldName + " · " : "") + row.Map;
                 item.Map.Paint(Muted(), Accent());
                 if (!row.Missing)
                 {
@@ -373,7 +441,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                     item.Move.TextTooltip = row.MoveReason.Length == 0 ? "通过 vnavmesh 前往该点位" : row.MoveReason;
                     Place(item.Coordinates, actionX + 2 * rowLayout.ActionStep, actionY, rowLayout.ActionWidth);
                     item.Coordinates.TextTooltip = coordinateHint;
-                    Place(item.Dead, listWidth - (expanded ? 28 : 24), actionY, 28, 28);
+                    Place(item.Dead, listWidth - (expanded || snapshot.InlineWorlds ? 28 : 24), actionY, 28, 28);
                     item.Binding = true; item.Dead.IsChecked = row.Dead; item.Binding = false;
                     item.Dead.TextTooltip = "标记已死亡";
                 }
@@ -392,9 +460,18 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         Place(footer!, 2, y + height + 5, width - 10, 32);
         var state = snapshot.Patrol ? "找怪中" : snapshot.Recording ? "录制中" : "录制关闭";
         var showError = snapshot.Status.Contains("无法") || snapshot.Status.Contains("失败") || snapshot.Status.Contains("错误");
-        var summary = leader is { Enabled: true } ? $"{state} · {leader.Progress}"
-            : $"{state} · 已录入 {snapshot.Rows.Count(r => !r.Missing)} · v{BuildVersion}";
+        var summary = expanded ? (snapshot.Recording ? "正在录制" : state) : $"{state} · 已录入 {snapshot.Rows.Count(r => !r.Missing)} · v{BuildVersion}";
         footer!.String = showError ? $"{summary}\n{snapshot.Status}" : summary;
+        if (sProgress != null)
+        {
+            sProgress.IsVisible = expanded;
+            if (leader is { Enabled: true })
+            {
+                Place(sProgress, 82, y + height + (showError ? 5 : 11), width - 110, 18);
+                sProgress.String = sProgress.TextTooltip = leader.Progress;
+                sProgress.TextColor = Accent();
+            }
+        }
         footer.TextTooltip = snapshot.Status.Length == 0 ? "扫描和 Sonar 录制保存到记录对应的服务器" : snapshot.Status;
         resize!.Position = Size - new Vector2(23, 23);
         lastSize = Size;
@@ -408,8 +485,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         {
             contextPanel = new ResNode(); contextPanel.AttachNode(this);
             contextBackground = new ColorImageNode(); contextBackground.AttachNode(contextPanel);
-            for (int i = 0; i < 4; i++) contextButtons.Add(Button(contextPanel, "", () => { }));
         }
+        while (contextButtons.Count < choices.Count) contextButtons.Add(Button(contextPanel, "", () => { }));
         contextPanel.IsVisible = true; contextClosePending = false; contextOpenedAt = Environment.TickCount64;
         contextPanel.Size = new(174, choices.Count * 32 + 12);
         var scale = InternalAddon == null ? 1 : MathF.Max(.1f, InternalAddon->Scale);
@@ -498,13 +575,13 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         if (dragKind is "world" or "version" && sHeader != null &&
             !NativeDragGeometry.Contains(mouse, sHeader.ScreenPosition, sHeader.Size, nativeScale)) return;
         IEnumerable<(NodeBase Node, string Key)> targets = dragKind == "row"
-            ? items.Where(i => !i.Header && i.Row is { Missing: false } row && row.WorldId == pressedRow?.Row?.WorldId &&
-                i.Name.IsVisible).Select(i => ((NodeBase)i.Name, i.Row!.Key))
+            ? items.Where(i => !i.Header && i.Row != null && pressedRow?.Row is { } source &&
+                snapshot.CanDrop(source, i.Row) && i.Name.IsVisible).Select(i => ((NodeBase)i.Name, i.Row!.Key))
             : (dragKind == "world" ? worldButtons : versionButtons).Where(n => n.IsVisible).Select(n => ((NodeBase)n, tabKeys[n]));
         foreach (var (node, key) in targets)
         {
             var targetSize = dragKind == "row" && scroll != null ? new Vector2(scroll.ContentNode.Width - 4,
-                new NativeTrainRowLayout(scroll.ContentNode.Width, snapshot.Leader?.Enabled == true).Height) : node.Size;
+                new NativeTrainRowLayout(scroll.ContentNode.Width, snapshot.Leader?.Enabled == true, snapshot.InlineWorlds).Height) : node.Size;
             if (!NativeDragGeometry.Contains(mouse, node.ScreenPosition, targetSize, nativeScale)) continue;
             var after = NativeDragGeometry.After(mouse, node.ScreenPosition, targetSize, nativeScale, dragKind == "row");
             if (key == dragKey) break;
@@ -535,7 +612,11 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         if (pointer != null) press.Move(pointerPosition);
         if (pressedRow != null && press.Held) pressedRow.Name.IsChecked = true;
         if (contextClosePending) { if (contextPanel != null) contextPanel.IsVisible = false; contextPointer?.Dispose(); contextPointer = null; contextClosePending = false; }
-        if (setup) foreach (var item in items) { item.Name.Animate(); item.Map.Animate(); }
+        if (setup) foreach (var item in items)
+        {
+            item.Name.Animate(); item.Map.Animate();
+            if (item.Trigger is { IsVisible: true }) item.Trigger.Animate();
+        }
         if (pointer != null && press.Dragging && InternalAddon != null)
         {
             NodeBase? viewport = dragKind switch { "row" => scroll, "world" or "version" => sHeader, _ => null };
@@ -558,6 +639,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     {
         setup = false; EndPointer(); worldButtons.Clear(); versionButtons.Clear(); tools.Clear(); items.Clear(); tabKeys.Clear();
         contextPointer?.Dispose(); contextPointer = null; contextButtons.Clear(); contextPanel = null; contextBackground = null; dropCue = null;
+        sColumns = null; sProgress = null;
         sHeader = null; leaderToggle = null; leaderPanel = null; currentStation = null;
         body = null; scroll = null; resize = null; emptyTitle = null; emptyHint = null; base.OnFinalize(addon);
     }

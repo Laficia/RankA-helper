@@ -44,4 +44,5 @@ public class HuntTrainSettings
 
         #endregion
     public bool HuntTrainCaptureSonar { get; set; } = true;
+    public bool HuntTrainCaptureNest { get; set; } = true;
 }

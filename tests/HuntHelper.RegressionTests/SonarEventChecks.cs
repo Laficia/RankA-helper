@@ -8,10 +8,18 @@ using HuntHelper.Managers.Hunts;
 using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 
-internal static class SonarEventChecks
+internal static partial class SonarEventChecks
 {
     public static readonly (string Name, Action Run)[] Tests =
     [
+        ("S snapshot requires active S recording, groups worlds by first discovery and reads just once", SnapshotS),
+        ("Nest polling requires active S recording and preserves map links across sharing", NestSRecording),
+        ("Nest never overwrites Sonar, restores a deleted row or ignores a matching death", NestDeduplication),
+        ("Stopping S recording cancels and discards an in-flight Nest request", NestStop),
+        ("Confirmed S kill wins over stale scans and both feeds while a fresh line or other server remains independent", OldSKill),
+        ("Manual S restoration persists through reload and a subsequent kill takes precedence again", RestoredS),
+        ("A snapshot is limited to patrol maps, version, rank and the visited server", SnapshotA),
+        ("Sonar snapshot errors do not block recording, and closed gates never mutate a train", SnapshotUnavailable),
         ("Actual Sonar chat event marks A dead without requiring A recording", () => Test()),
         ("Unnumbered Sonar kills respect only evidence for the target world and map", TestDetectedInstances),
         ("Disabled Sonar kill setting leaves existing records alive", () => Test(enabled: false)),

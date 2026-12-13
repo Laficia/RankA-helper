@@ -37,12 +37,33 @@ internal static class CompactTrainLeader
         var draw = ImGui.GetWindowDrawList();
         draw.AddLine(point - tip - arm * scale, point + tip, theme.LabelColor, 1.5f * scale);
         draw.AddLine(point - tip + arm * scale, point + tip, theme.LabelColor, 1.5f * scale);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(enabled ? "关闭带车模式" : "按服务器标签与车序带车");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(enabled ? "关闭带车模式" : "按 S 怪车序带车");
         return clicked;
     }
 
+    // The clock editor is shared by the compact and native train windows.
+    internal static void DrawTimeMode(ref bool local, ref bool countdown, Action<string, Vector2>? observe = null)
+    {
+        if (ImGui.RadioButton("ET", !local)) local = false;
+        Observe("ET");
+        ImGui.SameLine();
+        if (ImGui.RadioButton("LT", local)) local = true;
+        Observe("LT");
+        if (!local)
+        {
+            countdown = false;
+            return;
+        }
+        ImGui.SameLine();
+        ImGui.Checkbox("倒计时", ref countdown);
+        Observe("倒计时");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("报时附加「开始倒计时」，不会启动游戏倒计时");
+
+        void Observe(string id) => observe?.Invoke(id, (ImGui.GetItemRectMin() + ImGui.GetItemRectMax()) / 2);
+    }
+
     internal static NativeTrainAction? Draw(TrainLeaderView view, float scale,
-        Action<NativeTrainAction, Vector2, Vector2>? observe = null)
+        Action<NativeTrainAction, Vector2, Vector2>? observe = null, Func<IDisposable>? copyFont = null)
     {
         if (!view.Enabled) return null;
         // If Sonar advances the train while the mouse is held, the release belongs to the old stop.
@@ -58,15 +79,11 @@ internal static class CompactTrainLeader
             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg, .52f));
             if (view.CurrentKey.Length > 0)
             {
-                DrawStops(view, scale);
+                action = DrawStops(view, scale, observe);
                 ImGui.Separator();
                 DrawActions();
             }
-            else
-            {
-                ImGui.TextUnformatted(view.Current);
-                if (view.HasLater) Button(NativeTrainAction.LeaderResume, "继续暂跳", "继续查找本轮暂跳的站点", accent: true);
-            }
+            else ImGui.TextUnformatted(view.Current);
             if (view.Feedback.Length > 0)
             {
                 ImGui.PushTextWrapPos(0);
@@ -78,7 +95,7 @@ internal static class CompactTrainLeader
                 var gap = ImGui.GetStyle().ItemSpacing.X;
                 if (view.Feedback.Length > 0 && ImGui.GetItemRectSize().X + gap + Width("撤回") <= ImGui.GetContentRegionAvail().X)
                     ImGui.SameLine();
-                Button(NativeTrainAction.LeaderUndo, "撤回", "撤回上次跳站或击杀推进");
+                Button(NativeTrainAction.LeaderUndo, "撤回", "撤回上次推进");
             }
             ImGui.EndTable();
         }
@@ -88,61 +105,140 @@ internal static class CompactTrainLeader
 
         static float Width(string text) => MathF.Ceiling(ImGui.CalcTextSize(text).X + 2 * ImGui.GetStyle().FramePadding.X);
 
-        void Button(NativeTrainAction id, string label, string hint, float width = 0, bool accent = false, bool enabled = true)
+        void Button(NativeTrainAction id, string label, string hint, float width = 0, bool accent = false,
+            bool enabled = true, float textScale = 1)
         {
             var theme = new TrainTheme(accent ? TrainButtonTone.Accent : TrainButtonTone.Neutral);
             if (!enabled) ImGui.BeginDisabled();
-            if (theme.Button(label, new(width, MathF.Max(27 * scale, ImGui.GetFrameHeight())))) action = id;
+            var size = new Vector2(width, MathF.Max(27 * scale, ImGui.GetFrameHeight()));
+            if (textScale >= 1 && id != NativeTrainAction.LeaderCopy)
+            {
+                if (theme.Button(label, size)) action = id;
+            }
+            else
+            {
+                // Do not use Button's inner text clip for 复制车序. At fractional font sizes
+                // Chinese strokes may extend beyond the nominal advance of the first glyph.
+                ImGui.PushID((int)id);
+                if (theme.Button("##Action", size)) action = id;
+                var box = ImGui.GetItemRectSize();
+                using var glyphs = id == NativeTrainAction.LeaderCopy ? copyFont?.Invoke() : null;
+                var measured = ImGui.CalcTextSize(label);
+                var fit = MathF.Min(textScale, MathF.Max(1, box.X - 4) / MathF.Max(1, measured.X));
+                fit = MathF.Min(fit, MathF.Max(1, box.Y - 4) / MathF.Max(1, measured.Y));
+                var origin = ImGui.GetItemRectMin() + (box - measured * fit) * .5f;
+                var pos = new Vector2(MathF.Round(origin.X), MathF.Round(origin.Y));
+                ImGui.GetWindowDrawList().AddText(ImGui.GetFont(), ImGui.GetFontSize() * fit,
+                    pos, theme.LabelColor, label, 0);
+                ImGui.PopID();
+            }
             if (!enabled) ImGui.EndDisabled();
             observe?.Invoke(id, ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip(hint);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ShowTooltip(Preview(view, id, hint));
         }
 
         void DrawActions()
         {
-            float gap = ImGui.GetStyle().ItemSpacing.X;
-            float width = ImGui.GetContentRegionAvail().X;
-            float right = ImGui.GetCursorPosX() + width;
-            float copy = Width("复制车序"), report = Width("报时"), skip = Width("跳站"), advance = Width("击杀并推进");
-            float actions = copy + report + skip + advance + 3 * gap;
-            float clock = Width(view.Clock);
-            var single = clock + gap + actions <= width;
-            var split = actions > width;
-            var extra = split || single ? 0 : MathF.Floor((width - actions) / 4);
-            if (clock > width)
+            var width = MathF.Floor(ImGui.GetContentRegionAvail().X);
+            var right = ImGui.GetCursorPosX() + width;
+            var clock = view.Clock;
+            const string copy = "复制车序";
+            var next = "下一站";
+            var advance = "击杀并推进";
+            static float Measure(string label) => MathF.Ceiling(ImGui.CalcTextSize(label).X);
+            var clockWidth = Measure(clock);
+            var reportWidth = Measure("报时");
+            var copyWidth = Measure(copy) + 2;
+            var nextWidth = Measure(next);
+            var advanceWidth = Measure(advance);
+            float Total() => clockWidth + reportWidth + copyWidth + nextWidth + advanceWidth;
+
+            // Five pairs of horizontal insets and four gaps. Keep the full labels whenever
+            // tighter spacing is sufficient. Leave any extra space between the groups.
+            var minimum = Math.Clamp(MathF.Floor(3 * scale), 2, 4);
+            float budget = width - 14 * minimum;
+            if (Total() > budget)
             {
-                ImGui.PushTextWrapPos(0);
-                ImGui.TextUnformatted(view.Clock);
-                ImGui.PopTextWrapPos();
+                clock = ShortClock(clock);
+                clockWidth = Measure(clock);
             }
-            Button(NativeTrainAction.LeaderTime, clock <= width ? view.Clock : "编辑时间", "编辑当前站开怪时间");
-            if (single) { ImGui.SameLine(); ImGui.SetCursorPosX(right - actions); }
-            Button(NativeTrainAction.LeaderCopy, "复制车序", "复制未击杀的 S 怪车序", copy + extra);
-            if (copy + gap + report <= width) ImGui.SameLine();
-            Button(NativeTrainAction.LeaderReport, "报时", view.CanReport ? "发送当前站开怪时间" : "暂时无法报时",
-                report + extra, enabled: view.CanReport);
-            if (!split) ImGui.SameLine();
-            Button(NativeTrainAction.LeaderSkip, "跳站", "本轮暂时跳过，保留存活标记", skip + extra);
-            if (skip + gap + advance <= width) ImGui.SameLine();
-            Button(NativeTrainAction.LeaderAdvance, "击杀并推进", "标记当前站死亡并切换到下一站", advance + extra, accent: true);
+            if (Total() > budget) advanceWidth = Measure(advance = "击杀推进");
+            if (Total() > budget) clockWidth = Measure(clock = "时间");
+            if (Total() > budget) advanceWidth = Measure(advance = "推进");
+            if (Total() > budget) nextWidth = Measure(next = "下站");
+
+            var spacing = Math.Clamp(MathF.Floor((width - Total()) / 14), minimum,
+                MathF.Max(minimum, MathF.Floor(ImGui.GetStyle().ItemSpacing.X)));
+            var factor = Math.Clamp((width - 14 * spacing) / Total(), 0, 1);
+            float Fit(float textWidth) => MathF.Floor(textWidth * factor) + 2 * spacing;
+            var groupWidth = Fit(copyWidth) + Fit(nextWidth) + Fit(advanceWidth) + 2 * spacing;
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(spacing, ImGui.GetStyle().FramePadding.Y));
+            Button(NativeTrainAction.LeaderTime, clock, view.Clock + "\n设置 ET 或 LT 开怪时间，可附 LT 倒计时",
+                Fit(clockWidth), textScale: factor);
+            ImGui.SameLine(0, spacing);
+            Button(NativeTrainAction.LeaderReport, "报时", view.CanReport ? "发送本站报时" : "暂时无法报时",
+                Fit(reportWidth), enabled: view.CanReport, textScale: factor);
+            ImGui.SameLine(0, spacing);
+            ImGui.SetCursorPosX(right - groupWidth);
+            Button(NativeTrainAction.LeaderCopy, copy, "复制剩余车序", Fit(copyWidth), textScale: factor);
+            ImGui.SameLine(0, spacing);
+            Button(NativeTrainAction.LeaderNext, next, view.CanNext ? "发送下一站的 S 预设宏，保留当前站" : "暂时无法发送下一站",
+                Fit(nextWidth), enabled: view.CanNext, textScale: factor);
+            ImGui.SameLine(0, spacing);
+            Button(NativeTrainAction.LeaderAdvance, advance, "标记当前站死亡并切换到下一站",
+                Fit(advanceWidth), accent: true, textScale: factor);
+            ImGui.PopStyleVar();
         }
     }
 
-    private static void DrawStops(TrainLeaderView view, float scale)
+    internal static string ShortClock(string clock)
     {
+        // Even when the date / converted time no longer fits, keep the chosen time zone.
+        var colon = clock.IndexOf(':');
+        if (colon < 5 || colon + 2 >= clock.Length) return "开怪时间";
+        return string.Concat(clock.AsSpan(0, 3), clock.AsSpan(colon - 2, 5));
+    }
+
+    internal static string Preview(TrainLeaderView view, NativeTrainAction action, string hint) => action switch
+    {
+        NativeTrainAction.LeaderCall => view.CurrentCallPreview.Length > 0 ? view.CurrentCallPreview : TrainLeaderView.CurrentCall,
+        NativeTrainAction.LeaderCopy when view.RoutePreview.Length > 0 => view.RoutePreview,
+        NativeTrainAction.LeaderReport when view.ReportPreview.Length > 0 => view.ReportPreview,
+        NativeTrainAction.LeaderNext when view.NextPreview.Length > 0 => view.NextPreview,
+        NativeTrainAction.LeaderThank when view.ThanksPreview.Length > 0 => view.ThanksPreview,
+        _ => hint,
+    };
+
+    private static void ShowTooltip(string text)
+    {
+        ImGui.BeginTooltip();
+        var viewport = ImGui.GetMainViewport().WorkSize - 2 * ImGui.GetStyle().WindowPadding - new Vector2(16);
+        var width = Math.Max(1, Math.Min(ImGui.GetFontSize() * 34, viewport.X));
+        if (width < viewport.X && ImGui.CalcTextSize(text, wrapWidth: width).Y > viewport.Y)
+            width = viewport.X;
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + width);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
+        ImGui.EndTooltip();
+    }
+
+    private static NativeTrainAction? DrawStops(TrainLeaderView view, float scale, Action<NativeTrainAction, Vector2, Vector2>? observe)
+    {
+        NativeTrainAction? clicked = null;
         var text = TrainTheme.Color(ImGuiCol.Text);
         var secondary = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.TextDisabled), .36f);
         var accent = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.CheckMark), .5f);
         var gap = ImGui.GetStyle().ItemSpacing;
         var line = ImGui.GetTextLineHeight();
-        var timerWidth = MathF.Max(ImGui.CalcTextSize("距开怪").X, ImGui.CalcTextSize(view.Countdown).X * 1.36f) + 15 * scale;
+        var timerLabel = view.StartsCountdown ? "距倒计时" : "距开怪";
+        var timerWidth = MathF.Max(ImGui.CalcTextSize(timerLabel).X, ImGui.CalcTextSize(view.Countdown).X * 1.36f) + 15 * scale;
         var width = ImGui.GetContentRegionAvail().X;
         var side = width >= timerWidth + 11 * ImGui.GetFontSize();
         var end = ImGui.GetCursorPosX() + width;
         var stopEnd = side ? end - timerWidth - gap.X : end;
         ImGui.BeginGroup();
-        Station("当前站", view.Current, accent, text);
-        Station("下一站", view.Next, secondary, secondary);
+        Station("当前站", view.Current, view.CurrentTrigger, accent, text, true);
+        Station("下一站", view.Next, view.NextTrigger, secondary, secondary);
         ImGui.EndGroup();
         if (side)
         {
@@ -153,22 +249,71 @@ internal static class CompactTrainLeader
         var draw = ImGui.GetWindowDrawList();
         if (side) draw.AddLine(origin, origin + new Vector2(0, line * 2 + gap.Y), ImGui.GetColorU32(ImGuiCol.Separator));
         var center = origin.X + timerWidth / 2 + (side ? 3 * scale : 0);
-        draw.AddText(new(center - ImGui.CalcTextSize("距开怪").X / 2, origin.Y), ImGui.GetColorU32(secondary), "距开怪");
+        draw.AddText(new(center - ImGui.CalcTextSize(timerLabel).X / 2, origin.Y), ImGui.GetColorU32(secondary), timerLabel);
         var countdownColor = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.PlotHistogram), .65f);
         draw.AddText(ImGui.GetFont(), ImGui.GetFontSize() * 1.36f,
             new(center - ImGui.CalcTextSize(view.Countdown).X * .68f, origin.Y + line + scale),
             ImGui.GetColorU32(countdownColor), view.Countdown, 0);
         ImGui.Dummy(new(timerWidth, 2.36f * line + scale));
+        return clicked;
 
-        void Station(string label, string value, Vector4 labelColor, Vector4 valueColor)
+        void Station(string label, string value, string trigger, Vector4 labelColor, Vector4 valueColor, bool current = false)
         {
-            ImGui.TextColored(labelColor, label);
-            ImGui.SameLine();
+            var left = ImGui.GetCursorPosX();
+            if (current)
+            {
+                ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 1) * scale);
+                ImGui.BeginDisabled(!view.CanReport);
+                if (new TrainTheme(TrainButtonTone.Row).Button(label, new(0, line + 2 * scale)))
+                    clicked = NativeTrainAction.LeaderCall;
+                ImGui.EndDisabled();
+                ImGui.PopStyleVar();
+                observe?.Invoke(NativeTrainAction.LeaderCall, ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ShowTooltip(Preview(view, NativeTrainAction.LeaderCall, TrainLeaderView.CurrentCall));
+            }
+            else
+            {
+                ImGui.SetCursorPosX(left + 4 * scale);
+                ImGui.TextColored(labelColor, label);
+            }
+            ImGui.SameLine(0, gap.X + (current ? 0 : 4 * scale));
+            var start = ImGui.GetCursorPosX();
             ImGui.PushStyleColor(ImGuiCol.Text, valueColor);
             ImGui.PushTextWrapPos(stopEnd);
             ImGui.TextUnformatted(value);
+            ImGui.PopStyleColor();
+            ImGui.PopTextWrapPos();
+            if (trigger.Length == 0) return;
+
+            var iconSpace = line + 3 * scale;
+            var thankWidth = MathF.Ceiling(ImGui.CalcTextSize("感谢触发").X + 10 * scale);
+            var required = iconSpace + ImGui.CalcTextSize(trigger).X + (current ? gap.X + thankWidth : 0);
+            if (start + ImGui.GetItemRectSize().X + gap.X + required <= stopEnd) ImGui.SameLine();
+            else ImGui.SetCursorPosX(start + required <= stopEnd ? start : left);
+            var triggerX = ImGui.GetCursorPosX();
+            CompactTrainTable.TriggerIcon(ImGui.GetCursorScreenPos(), line, ImGui.GetColorU32(accent));
+            ImGui.SetCursorPosX(triggerX + iconSpace);
+            ImGui.PushStyleColor(ImGuiCol.Text, accent);
+            ImGui.PushTextWrapPos(stopEnd);
+            ImGui.TextUnformatted(trigger);
             ImGui.PopTextWrapPos();
             ImGui.PopStyleColor();
+            if (!current) return;
+
+            if (triggerX + required <= stopEnd) ImGui.SameLine();
+            else ImGui.SetCursorPosX(triggerX);
+            var theme = new TrainTheme(view.CanThank ? TrainButtonTone.Row : TrainButtonTone.Neutral);
+            // A trigger can be edited while a click is held without changing the station.
+            ImGui.PushID(trigger);
+            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(5, 1) * scale);
+            ImGui.BeginDisabled(!view.CanThank);
+            if (theme.Button("感谢触发", new(thankWidth, line + 2 * scale))) clicked = NativeTrainAction.LeaderThank;
+            ImGui.EndDisabled();
+            ImGui.PopStyleVar();
+            ImGui.PopID();
+            observe?.Invoke(NativeTrainAction.LeaderThank, ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ShowTooltip(Preview(view, NativeTrainAction.LeaderThank, "感谢当前站触发人"));
         }
     }
 }

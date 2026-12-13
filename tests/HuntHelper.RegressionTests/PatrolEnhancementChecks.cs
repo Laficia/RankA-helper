@@ -14,6 +14,10 @@ internal static class PatrolEnhancementChecks
     public static readonly (string Name, Action Run)[] Tests =
     [
         ("finder owns A recording from successful start through stop and failure", FinderRecordingLifecycle),
+        ("Sonar preload follows selected A maps and versions after recording starts", SonarScope),
+        ("Sonar preloads once per actual world arrival before map completion checks", SonarWorldArrival),
+        ("Sonar preload respects disabled recording and B-only sessions", SonarDisabled),
+        ("Sonar multi-instance records cannot jointly complete a map", SonarInstances),
         ("recorded living hunts skip complete maps before teleporting regardless of source or age", SkipCompleteMapsBeforeTeleport),
         ("dead records do not count as complete and multi-world skips completely recorded servers", DeadRecordsAndWorldSkip),
         ("recorded living hunt rule respects instance isolation when inside vs outside a zone", RecordedHuntInstanceRule),
@@ -91,6 +95,135 @@ internal static class PatrolEnhancementChecks
         session.Tick(4);
         session.Stop();
         Check(host.Recording && host.RecordingChanges.SequenceEqual([true, false]));
+    }
+
+    private static void SonarScope()
+    {
+        var host = new Host();
+        var session = new PatrolSession(host);
+        var other = Route(11);
+        other.Expansion = 4;
+        var bOnly = Route(12);
+        bOnly.Points[0].ForA = false;
+        bOnly.Points[0].ForB = true;
+        var options = PresetOptions();
+        options.RankB = true;
+        options.ExpansionFilter = 5; // currently displayed tab, not a filter on the selected maps
+        Check(!session.Start([], options, 0) && host.Preloaded.Count == 0);
+        Check(session.Start([Route(10), other, bOnly], options, 0));
+        Check(host.Preloaded.Count == 1 && host.Preloaded[0].Routes.Select(r => r.TerritoryId).SequenceEqual([10u, 11u]));
+        Check(session.AcceptsSonarA(101, 10, 110, 5));
+        Check(session.AcceptsSonarA(101, 11, 111, 4));
+        Check(!session.AcceptsSonarA(102, 10, 110, 5));
+        Check(!session.AcceptsSonarA(101, 11, 111, 5));
+        Check(!session.AcceptsSonarA(101, 10, 111, 5));
+        Check(!session.AcceptsSonarA(101, 12, 112, 5));
+        host.Recording = false;
+        Check(!session.AcceptsSonarA(101, 10, 110, 5));
+        host.Recording = true;
+        host.Context = host.Context with { Ready = false };
+        Check(!session.AcceptsSonarA(101, 10, 110, 5));
+        host.Context = host.Context with { Ready = true };
+        session.Stop();
+        Check(!session.AcceptsSonarA(101, 10, 110, 5) && !host.Recording);
+
+        host.OnPreload = (world, routes) => host.RecordedByMap[(world, routes.Single().TerritoryId)] =
+            [new(1, true), new(2, true)];
+        foreach (var useRecords in new[] { false, true })
+        {
+            var selected = PresetOptions(recheck: false);
+            selected.UseRecordedHunts = useRecords;
+            host.RecordedByMap.Clear();
+            Check(session.Start([Route(10)], selected, 1));
+            session.Tick(2);
+            Check(session.Active != useRecords, "Prefetch must not change the skip-complete setting");
+            session.Stop();
+        }
+        Check(host.Preloaded.Count == 3);
+    }
+
+    private static void SonarWorldArrival()
+    {
+        var host = new Host();
+        var session = new PatrolSession(host);
+        var options = PresetOptions();
+        options.Worlds = [new(101, "甲", "", 0), new(102, "乙", "", 0), new(103, "丙", "", 0)];
+        host.RecordedByMap[(103, 10)] = [new(1, true), new(2, true)];
+        host.OnPreload = (world, routes) =>
+        {
+            Check(session.AcceptsSonarA(world, 10, 110, 5));
+            host.RecordedByMap[(world, routes.Single().TerritoryId)] = [new(1, true), new(2, true)];
+        };
+        Check(session.Start([Route(10)], options, 0));
+        Check(host.Preloaded.Count == 1);
+        session.Tick(1);
+        Check(session.TargetWorld?.WorldID == 102 && host.ChangedWorlds.Count == 0);
+        Check(!session.AcceptsSonarA(101, 10, 110, 5));
+        session.Tick(2);
+        Check(session.State == PatrolState.ChangingWorld && host.ChangedWorlds.SequenceEqual([102u]));
+        host.Context = host.Context with { World = 0, LoggedIn = false, Ready = false };
+        session.Tick(3);
+        host.Context = host.Context with { World = 102, LoggedIn = true, Ready = true };
+        session.Tick(4);
+        Check(host.Preloaded.Count == 1 && !session.AcceptsSonarA(102, 10, 110, 5), "Provider still busy");
+        host.ArriveWorld(102);
+        session.Tick(5);
+        Check(session.AcceptsSonarA(102, 10, 110, 5));
+        session.Tick(6);
+        session.Tick(7);
+        Check(session.State == PatrolState.Completed && !host.Recording);
+        Check(host.Preloaded.Select(p => p.World).SequenceEqual([101u, 102u]));
+        Check(host.MovedTerritories.Count == 0 && host.TeleportedTerritories.Count == 0);
+        Check(host.ChangedWorlds.SequenceEqual([102u]), "Already complete remote worlds are not visited or preloaded");
+    }
+
+    private static void SonarDisabled()
+    {
+        var host = new Host();
+        var session = new PatrolSession(host);
+        var options = PresetOptions();
+        options.Worlds = [new(102, "乙", "", 0)];
+        Check(session.Start([Route(10)], options, 0) && host.Preloaded.Count == 0);
+        session.Tick(1);
+        host.Recording = false;
+        host.ArriveWorld(102);
+        session.Tick(2);
+        Check(!session.AcceptsSonarA(102, 10, 110, 5) && !host.Recording && host.Preloaded.Count == 0);
+        session.Stop();
+        var b = Route(10);
+        b.Points[0].ForB = true;
+        options.Worlds.Clear();
+        options.RankA = false;
+        options.RankB = true;
+        Check(session.Start([b], options, 3));
+        Check(!session.AcceptsSonarA(102, 10, 110, 5) && host.Preloaded.Count == 0);
+    }
+
+    private static void SonarInstances()
+    {
+        foreach (var pair in new[] { (0u, 0u), (1u, 2u), (0u, 2u), (2u, 2u), (1u, 1u) })
+        {
+            var host = new Host();
+            var session = new PatrolSession(host);
+            host.OnPreload = (world, _) =>
+            {
+                foreach (var (id, line) in new[] { (1u, pair.Item1), (2u, pair.Item2) })
+                    host.InstanceRecords.Add(new HuntTrainMob("A", id, 11, 111, line, "地图11", new(12, 12),
+                        DateTime.UtcNow, false, world, "甲服") { Source = HuntRecordSource.Sonar });
+            };
+            Check(session.Start([Route(11)], PresetOptions(recheck: false), 0));
+            session.Tick(1);
+            if (pair == (0u, 0u))
+            {
+                Check(!session.Active && host.TeleportedTerritories.Count == 0);
+                continue;
+            }
+            Check(session.State == PatrolState.Teleporting, "Only uninstanced records can skip a remote map");
+            host.Context = host.Context with { Instance = 2 };
+            session.Tick(2);
+            session.Tick(3);
+            Check((session.State == PatrolState.Completed) == (pair == (2u, 2u)));
+        }
     }
 
     private static void SkipCompleteMapsBeforeTeleport()
@@ -222,6 +355,7 @@ internal static class PatrolEnhancementChecks
         }
         Check(session.State == PatrolState.Completed);
         Check(host.RecordingChanges.SequenceEqual([true, false]), "World travel and review must share one recording session");
+        Check(host.Preloaded.Select(p => p.World).SequenceEqual([101u, 102u]));
         Check(host.MovesByWorld.GetValueOrDefault(101u) == 2 && host.MovesByWorld.GetValueOrDefault(102u) == 2,
             $"Each server must run initial + 1 recheck: A={host.MovesByWorld.GetValueOrDefault(101u)}, B={host.MovesByWorld.GetValueOrDefault(102u)}");
     }
@@ -251,6 +385,7 @@ internal static class PatrolEnhancementChecks
         }
         Check(session.State == PatrolState.Completed && reviewSeen > 0 && host.Ends == 1);
         Check(host.RecordingChanges.SequenceEqual([true, false]), "Completing a DR map must keep recording through the review pass");
+        Check(host.Preloaded.Count == 1, "DR review must not repeat the Sonar preload");
     }
 
     private static void RecordedPatrolMarksMissingWithoutDeleting()
@@ -278,6 +413,7 @@ internal static class PatrolEnhancementChecks
         Check(session.State == PatrolState.Completed);
         Check(session.PatrolAlive == 1 && session.PatrolMarkedDead == 2 && session.PatrolChecked == 3);
         Check(host.RecordingChanges.SequenceEqual([true, false]), "Recorded-point patrol must close recording after its final map");
+        Check(host.Preloaded.Count == 0, "Do not import new Sonar records during recorded patrol");
         Check(host.AliveConfirmed.SequenceEqual(new uint[] { 1001 }));
         Check(host.MarkedDead.Order().SequenceEqual(new uint[] { 1002, 1004 }));
         Check(!host.MarkedDead.Contains(1003), "Monster on a different instance must never be marked dead");
@@ -469,6 +605,16 @@ internal static class PatrolEnhancementChecks
         public string WorldTravelError => string.Empty;
         public bool WorldTravelBusy { get; set; }
         public bool Recording;
+        public bool PatrolRecording => Recording;
+        public List<(uint World, IReadOnlyList<PatrolRoute> Routes)> Preloaded { get; } = new();
+        public Action<uint, IReadOnlyList<PatrolRoute>>? OnPreload;
+        public List<HuntTrainMob> InstanceRecords { get; } = new();
+        public void PreloadSonarA(uint worldId, IReadOnlyList<PatrolRoute> routes)
+        {
+            Check(Recording && Context.LoggedIn && Context.Ready && Context.World == worldId && !WorldTravelBusy);
+            Preloaded.Add((worldId, routes));
+            OnPreload?.Invoke(worldId, routes);
+        }
         public List<bool> RecordingChanges { get; } = new();
         public void SetPatrolRecording(bool enabled)
         {
@@ -526,7 +672,9 @@ internal static class PatrolEnhancementChecks
         public IReadOnlyList<PatrolDetection> ScanCorpses(bool rankA) =>
             CorpsesByMap.GetValueOrDefault(Context.Territory) ?? Array.Empty<PatrolDetection>();
         public IReadOnlyList<PatrolDetection> RecordedDetections(uint worldId, PatrolRoute route, uint? instance, bool rankA, bool rankB) =>
-            RecordedByMap.GetValueOrDefault((worldId, route.TerritoryId)) ?? Array.Empty<PatrolDetection>();
+            RecordedByMap.GetValueOrDefault((worldId, route.TerritoryId)) ?? InstanceRecords
+                .Where(m => PatrolTravelPlanner.RecordedLivingHunt(m, worldId, route.TerritoryId, route.MapId, instance))
+                .Select(m => new PatrolDetection(m.MobID, true)).ToArray();
         public IReadOnlyList<PatrolRecordedTarget> RecordedPatrolTargets(uint worldId, int expansionFilter) =>
             PatrolTargets.GetValueOrDefault(worldId) ?? Array.Empty<PatrolRecordedTarget>();
         public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) { AliveConfirmed.Add(target.MobId); return true; }

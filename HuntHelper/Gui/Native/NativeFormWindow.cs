@@ -36,6 +36,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
         internal StringDropDownNode? Choice;
         internal FormInput? Input;
         internal string? InputKey;
+        internal string? PressedTrigger;
         internal string LastInput = "";
         internal NativeScrollViewport? List;
         internal NativeTrainText? DropZone;
@@ -264,7 +265,25 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 field.List.RecalculateSizes(); height = listHeight + 30; break;
             case NativeFormKind.Buttons: case NativeFormKind.Collection: case NativeFormKind.Pages:
                 var buttonCount = choices.Count + (row.Kind == NativeFormKind.Pages ? 1 : 0);
-                while (field.Buttons.Count < buttonCount) field.Buttons.Add(Button(field.Root));
+                while (field.Buttons.Count < buttonCount)
+                {
+                    var index = field.Buttons.Count;
+                    var action = Button(field.Root);
+                    field.Buttons.Add(action);
+                    if (row.Key == "trigger-actions")
+                    {
+                        // The selected S record can change while the mouse is down, before the next snapshot.
+                        unsafe
+                        {
+                            action.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) =>
+                            {
+                                var bound = field.Row.Choices;
+                                field.PressedTrigger = data != null && data->MouseData.ButtonId == 0 &&
+                                    bound != null && index < bound.Count && bound[index].Enabled ? bound[index].Id : null;
+                            });
+                        }
+                    }
+                }
                 float x = 0, y = row.Label.Length > 0 ? 24 : 0;
                 for (int i = 0; i < field.Buttons.Count; i++)
                 {
@@ -275,7 +294,16 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                     if (x > 0 && x + w > width) { x = 0; y += 32; }
                     Place(button, x, y, w); button.String = choice.Label; button.IsChecked = choice.Selected;
                     button.IsEnabled = row.Enabled && choice.Enabled; button.TextTooltip = choice.Tooltip;
-                    button.OnClick = () => Send(row.Kind == NativeFormKind.Collection ? "send" : row.Kind == NativeFormKind.Pages ? choice.Id == "+" ? "add" : "pages" : choice.Id, choice.Id);
+                    if (row.Key == "trigger-actions")
+                    {
+                        button.OnClick = () =>
+                        {
+                            var pressed = field.PressedTrigger;
+                            field.PressedTrigger = null;
+                            if (choice.Id == pressed && choice.Enabled) Send(choice.Id);
+                        };
+                    }
+                    else button.OnClick = () => Send(row.Kind == NativeFormKind.Collection ? "send" : row.Kind == NativeFormKind.Pages ? choice.Id == "+" ? "add" : "pages" : choice.Id, choice.Id);
                     if (macro && choice.Id != "+")
                     {
                         dragTargets.Add((button, choice.Id, row.Kind == NativeFormKind.Collection));
