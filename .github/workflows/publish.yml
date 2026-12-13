@@ -9,7 +9,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      SOURCE_BRANCH: ${{ github.event.repository.default_branch }}
+      SOURCE_BRANCH: source
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -19,10 +19,30 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           cp latest.zip SHA256SUMS.txt source.zip "$RUNNER_TEMP/"
-          jq -e '[.[] | select(.InternalName == "RankA helper")] | select(length == 1) | .[0]' \
-            pluginmaster.json > "$RUNNER_TEMP/ranka.json"
-          version=$(jq -er '.AssemblyVersion | select(test("^[0-9]+(\\.[0-9]+){3}$"))' "$RUNNER_TEMP/ranka.json")
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          entry = json.loads(Path("manifest.json").read_text(encoding="utf-8-sig"))
+          if not isinstance(entry, dict) or entry.get("InternalName") != "RankA helper" or entry.get("DalamudApiLevel") != 15:
+              raise ValueError("Expected one RankA helper manifest for API 15")
+          version = entry["AssemblyVersion"]
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version):
+              raise ValueError("Invalid version")
+          repo = os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"]
+          download = f"{repo}/releases/download/v{version}/latest.zip"
+          if entry.get("RepoUrl") != repo or any(entry.get("DownloadLink" + field) != download for field in ("Install", "Update", "Testing")):
+              raise ValueError("Download links do not match the release")
+          with ZipFile("latest.zip") as archive:
+              package = json.loads(archive.read("RankA helper.json"))
+              if archive.getinfo("RankA helper.dll").file_size == 0 or any(
+                  entry[key] != package[key] for key in ("InternalName", "AssemblyVersion", "DalamudApiLevel", "Name")
+              ):
+                  raise ValueError("Release package and staged manifest differ")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"VERSION={version}\n")
+          PY
       - name: Publish reviewed source
         run: |
           git config user.name 'github-actions[bot]'
@@ -44,7 +64,7 @@ jobs:
                   if path.parts[0] in source_paths:
                       archive.extract(entry)
           PY
-          git add -A
+          git add -A -- Directory.Build.props HuntHelper.sln HuntHelper Images lib tests Translate
           if ! git diff --cached --quiet; then
             git merge-base --is-ancestor HEAD "$staged_commit"
             git commit -m 'Update RankA helper source'
@@ -61,20 +81,6 @@ jobs:
               --notes "[安装与使用指南]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/HEAD/USER_GUIDE.zh-CN.md)" \
               --target "$(git rev-parse HEAD)"
           fi
-      - name: Update the existing Dalamud subscription
+      - name: Show main catalog handoff
         run: |
-          git fetch origin main
-          git switch --detach FETCH_HEAD
-          github_repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          download="$github_repo/releases/download/v$VERSION/latest.zip"
-          jq --slurpfile ranka "$RUNNER_TEMP/ranka.json" --arg repo "$github_repo" --arg download "$download" '
-            [$ranka[0] | .Changelog = "" | .RepoUrl = $repo | .DownloadLinkInstall = $download |
-              .DownloadLinkUpdate = $download | .DownloadLinkTesting = $download]
-            + [.[] | select(.InternalName != "RankA helper")]
-          ' pluginmaster.json > "$RUNNER_TEMP/pluginmaster.json"
-          cp "$RUNNER_TEMP/pluginmaster.json" pluginmaster.json
-          git add pluginmaster.json
-          if ! git diff --cached --quiet; then
-            git commit -m 'Update the RankA helper subscription'
-            git push origin HEAD:main
-          fi
+          echo '核对 Release 附件后，将暂存的 `manifest.json` 交给 Laficia/DalamudPlugins 的 main 分支，更新 `plugins/RankA-helper/manifest.json` 并运行 `scripts/Sync-Feeds.ps1`。' >> "$GITHUB_STEP_SUMMARY"

@@ -1,17 +1,24 @@
 # 发布 RankA/S Helper
 
-卫月显示名为 `RankA/S Helper`。更新匹配使用内部名 `RankA helper`，请保留这个值以及同名的 DLL、JSON 文件和原有订阅路径。
+卫月显示名为 `RankA/S Helper`，内部名为 `RankA helper`。保留内部名以及同名的 DLL 和 JSON 文件。源码在默认分支 `source`，安装包继续通过本仓库的 GitHub Release 发布。
 
-源码在默认分支 `source`。卫月一直从 `main/pluginmaster.json` 读取订阅清单，其中也有其他插件。现有根目录回退链接留在 `main`，供已保存旧地址的用户使用。
+唯一正式订阅为 [Laficia/DalamudPlugins 主库](https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json)。旧订阅只保留迁移提示。发布时保留本仓库 `main/pluginmaster.json`、迁移包 `HuntHelperCN-migration.zip` 和已有的回退快照，详见[旧版迁移说明](../legacy/HuntHelperCN/)。
 
-1. 本地开发和游戏测试沿用当前版本号。维护者确认推送后，将累计改动作为一次更新，使用比最近正式发布版高一号的版本号。已分配给本次更新的未发布版本号可以继续使用。按[编译说明](../README-CN.md)验证后，运行 `pwsh -File ./scripts/Prepare-Release.ps1 -Repository 'Laficia/RankA-helper'` 准备产物。
-2. 用暂存目录的 `latest.zip`、插件 JSON 清单和 `SHA256SUMS.txt` 创建与源码提交对应的 GitHub Release。版本标签为 `v<版本号>`，公开说明只放安装入口和必要的用户提示。完整开发记录保存在本地。
-3. 确认附件可匿名下载后，用暂存清单中的 `RankA helper` 条目同步原库、合集库及合集的单插件分支。合并时保留各分支最新的其他插件条目。从公开订阅核对版本、安装包校验值，以及 `Punchline` 和 `Description` 是否与新包一致。
+## 准备安装包
 
-需要固定回退版本时，将清单放在 `source` 分支的 [rollback/](../rollback/) 目录。现有 `main/rollback-*.json` 地址继续可用。
-
-原库 `main` 的 `HuntHelperCN` 条目只用于旧版迁移，保留其独立版本及下载地址。更新正常插件时只替换 `RankA helper`。合集库和独立订阅只提供正常插件。详见[迁移提示工程](../legacy/HuntHelperCN/)。
+1. 本地开发和游戏测试沿用当前版本号。维护者确认推送后统一升版一次。备份上一版附件和清单，按[编译说明](../README-CN.md)构建并验证。
+2. 在仓库根目录运行 `pwsh -File ./scripts/Prepare-Release.ps1 -Repository 'Laficia/RankA-helper'`。若产物位于 `HuntHelper/bin/Release/RankA helper` 或自定义目录，加上 `-PackageDirectory` 并指向同时包含 `latest.zip` 和 `RankA helper.json` 的目录。
+3. 在 `obj/release-staging/v<版本号>/` 核对 `latest.zip`、`RankA helper.json`、`SHA256SUMS.txt` 和 `manifest.json`。其中 `manifest.json` 是含下载链接的单个插件对象，供主库使用。
+4. 用安装包、插件 JSON 和校验文件创建对应源码提交的 GitHub Release，标签为 `v<版本号>`。也可使用以下工作流。确认附件可匿名下载且哈希一致后，再更新主库。
 
 ## 通过 GitHub Actions 发布
 
-也可从基于最新 `source` 的临时分支运行 [Publish CN release](../.github/workflows/publish.yml)。提交准备好的 `source.zip`、`latest.zip`、`SHA256SUMS.txt` 和暂存的 `pluginmaster.json`，然后在 Actions 下拉列表选中该分支。工作流验证安装包，发布源码和下载附件，最后更新 `main` 中的 `RankA helper` 条目。
+从最新的 `source` 创建临时分支。将新准备的 `source.zip`、`latest.zip`、`SHA256SUMS.txt` 和单对象 `manifest.json` 放在临时分支根目录。在 [Publish CN release](../.github/workflows/publish.yml) 中选择该分支。工作流会核对清单和安装包、发布源码与 Release 附件。订阅更新单独在主库完成。
+
+## 更新主库
+
+1. 取 `Laficia/DalamudPlugins` 最新的 `main`，将暂存的 `manifest.json` 放到 `plugins/RankA-helper/manifest.json`。
+2. 在主库根目录运行 `pwsh -File ./scripts/Sync-Feeds.ps1`，检查主库清单中仅目标插件有变化，核对公开版本、下载地址、简介和安装包哈希。
+3. 涉及 LuckyStarMOGAI 时，使用其[发布脚本](../LuckyStarMOGAI/scripts/Prepare-Release.ps1)产出的 `obj/release-v<版本号>/manifest.json` 更新 `plugins/LuckyStarMOGAI/manifest.json`。保留原 Release 标签格式和打包的源码与校验文件。
+
+需要固定回退版本时，将清单放在 `source` 分支的 [rollback/](../rollback/) 目录。已有的 `main/rollback-*.json` 地址继续用于临时回退。

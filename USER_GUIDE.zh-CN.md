@@ -4,7 +4,7 @@
 
 > 导入无服务器编号的原版分享码时，须先选择点位所属服务器。带区服的多服码按原服务器导入。
 
-[RankA/S Helper](https://github.com/Laficia/RankA-helper) 原名 **RankA helper**。已安装 1.0.0.45 及以上版本的玩家可在原订阅直接更新，无需重装。内部名仍为 `RankA helper`，原有配置、宏和车序继续使用。
+[RankA/S Helper](https://github.com/Laficia/RankA-helper) 原名 **RankA helper**。从 1.0.0.45 起，内部名一直是 `RankA helper`。更换订阅不会改动本机的配置、宏和车序。
 
 ## 目录
 
@@ -36,10 +36,12 @@
 https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 ```
 
-保存并刷新插件列表，搜索 **RankA/S Helper**，即可安装或更新。
+保存并刷新插件列表，搜索 **RankA/S Helper**，即可安装或更新。后续版本只在上面的主库发布。
+
+如果先前使用旧订阅或单插件订阅，请先添加主库，确认能找到插件，再停用旧订阅。已安装的插件仍可使用。若卫月仍将更新来源绑定到旧订阅，请先备份配置和车序，卸载时保留配置，再从主库安装。
 
 - 使用本定制版前停用原版 Hunt Helper，避免 `/hh`、`/hht` 等命令冲突。
-- 旧订阅中的 **HuntHelperCN（旧版迁移提示）** 只显示换装步骤。已使用 **RankA/S Helper** 的玩家直接更新即可，无需安装提示包。
+- 旧订阅只提供[迁移说明](https://github.com/Laficia/DalamudPlugins/blob/main/MIGRATION.md)，无需安装提示包。
 - **从 1.0.0.44 或更早版本迁移**时，先停用内部名为 `HuntHelperCN` 的旧插件并保留配置，再从上面的主库安装并启用内部名为 `RankA helper` 的新版。两者可能显示相同的名称，可用版本号和内部名区分。首次启用会将旧设置、宏、A/S 车记录、操作备份和地图缓存复制到新目录，已有的新文件优先。
 - [GitHub Release](https://github.com/Laficia/RankA-helper/releases/latest) 可下载最新安装包。第三方库填写上面的 JSON 地址。
 
@@ -744,26 +746,26 @@ HHT/HHS **各自保留最近 10 份**手动操作前的怪物记录快照，跨�
 
 #### 回退到 1.0.0.23
 
-本次保留 [v1.0.0.23 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.23)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.23.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回原地址。
+本次保留 [v1.0.0.23 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.23)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.23.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
 
 ### 14.4 回退到 1.0.0.22
 
-本次保留 [v1.0.0.22 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.22)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.22.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回原地址。
+本次保留 [v1.0.0.22 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.22)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.22.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
 
 ### 14.5 回退到 1.0.0.21
 
-本次保留 [v1.0.0.21 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.21)，并增加[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.21.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装。卫月不会自动降级，仅启用一个提供 HuntHelperCN 的订阅；恢复新版时切回原地址。本机配置单独备份，玩家文件不上传。
+本次保留 [v1.0.0.21 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.21)，并增加[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.21.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装。卫月不会自动降级，仅启用一个提供 HuntHelperCN 的订阅；恢复新版时切回主库。本机配置单独备份，玩家文件不上传。
 
 ### 14.6 回退到原生界面之前的 1.0.0.20
 
-先另存最新配置、怪物记录和 Backups 目录。停用原订阅，保留配置卸载后，从固定旧版订阅 https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.20.json 重新安装。只启用一个 HuntHelperCN 订阅，恢复新版再切回原地址。本次已备份1.0.0.20源码、安装包、订阅和本机配置；旧版Release保留，玩家文件不上传。旧路线文件仍保留；覆盖任何文件前先保留最新数据。
+先另存最新配置、怪物记录和 Backups 目录。停用原订阅，保留配置卸载后，从固定旧版订阅 https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.20.json 重新安装。只启用一个 HuntHelperCN 订阅，恢复新版再切回主库。本次已备份1.0.0.20源码、安装包、订阅和本机配置；旧版Release保留，玩家文件不上传。旧路线文件仍保留；覆盖任何文件前先保留最新数据。
 
 <a id="faq"></a>
 ## 15. 常见问题
 
 ### 游戏内版本仍落后于最新发布，怎么办？
 
-先确认启用的是本仓库的原订阅，检查是否有其它提供 `RankA helper` 的订阅，再在插件安装器重新检查更新。GitHub 原始订阅有缓存，刚发布后可能短暂返回旧版本。若仍不更新，可重新打开插件安装器或重启客户端后再检查；同时查看安装器报错。卸载前先备份配置和记录。
+确认已启用第 1.1 节的主库，停用重复订阅和临时回退订阅，再刷新插件安装器。GitHub 缓存可能短暂显示旧版本。若仍无更新，检查安装器报错和插件来源，按第 1.1 节的步骤迁移。
 
 ### 开了窗口，为什么没录到怪？
 
