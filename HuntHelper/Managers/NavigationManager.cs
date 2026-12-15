@@ -412,33 +412,14 @@ public sealed class NavigationManager : IDisposable
         }
     }
 
-    /// <summary>Slightly lifts a ground-hugging flight waypoint while verifying clear sky voxels above the floor.</summary>
+    /// <summary>Adjusts a flight goal before pathfinding, never individual nodes of a computed route.</summary>
     public Vector3 LiftFlightPoint(Vector3 point, float minClearance)
     {
         lock (_requestLock)
         {
             if (!CanLiftFlightLocked(minClearance)) return point;
-            Vector3? cachedFloor = null;
-            return LiftFlightPointLocked(point, minClearance, ref cachedFloor);
+            return LiftFlightPointLocked(point, minClearance);
         }
-    }
-
-    public List<Vector3> LiftFlightPath(IReadOnlyList<Vector3> path, float minClearance)
-    {
-        var result = new List<Vector3>(path.Count);
-        if (path.Count == 0) return result;
-        lock (_requestLock)
-        {
-            if (!CanLiftFlightLocked(minClearance))
-            {
-                for (var i = 0; i < path.Count; i++) result.Add(path[i]);
-                return result;
-            }
-            Vector3? cachedFloor = null;
-            for (var i = 0; i < path.Count; i++)
-                result.Add(LiftFlightPointLocked(path[i], minClearance, ref cachedFloor));
-        }
-        return result;
     }
 
     private bool CanLiftFlightLocked(float minClearance)
@@ -455,25 +436,13 @@ public sealed class NavigationManager : IDisposable
         }
     }
 
-    private Vector3 LiftFlightPointLocked(Vector3 point, float minClearance, ref Vector3? cachedFloor)
+    private Vector3 LiftFlightPointLocked(Vector3 point, float minClearance)
     {
         if (!NavigationRules.IsFinite(point)) return point;
         try
         {
-            Vector3 ground;
-            if (cachedFloor is { } prev &&
-                MathF.Abs(prev.X - point.X) <= 1.5f && MathF.Abs(prev.Z - point.Z) <= 1.5f &&
-                MathF.Abs(prev.Y - point.Y) <= 12f)
-            {
-                ground = prev;
-            }
-            else
-            {
-                var floor = _pointOnFloor.InvokeFunc(point, false, 12f);
-                if (floor is not { } resolvedFloor || !NavigationRules.IsFinite(resolvedFloor)) return point;
-                ground = resolvedFloor;
-                cachedFloor = resolvedFloor;
-            }
+            var floor = _pointOnFloor.InvokeFunc(point, false, 12f);
+            if (floor is not { } ground || !NavigationRules.IsFinite(ground)) return point;
 
             var desiredY = ground.Y + minClearance;
             if (point.Y >= desiredY) return point;
