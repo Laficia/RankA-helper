@@ -9,6 +9,16 @@ internal static class DRPathPatrolChecks
         ("DR observes after native cancellation inside the anchor range", CancelObserve),
         ("DR retries null paths paths missing the anchor and 15-second calculations", InvalidPathRetry),
         ("DR retries after 15 seconds without progress", StalledRetry),
+        ("DR detects wall jitter within four seconds and retries the original goal on the native path", WallJitter),
+        ("DR treats continuous vertical climbing as motion", FlightProgress),
+        ("DR still replans after fifteen seconds of moving back and forth without getting closer", NoNetProgress),
+        ("DR suspends the movement timer while loading or waiting for the navigation grid", SuspendedMotion),
+        ("DR pauses for combat before the stall deadline and resumes without consuming a retry", CombatPause),
+        ("DR resumes the original observation after a short detour without crediting the detour as a scan", DetourAndResume),
+        ("DR tries opposite sides before stopping repeated collisions at one location", DetourLimit),
+        ("DR rejects an incomplete escape path and tries the other side without moving or scanning", UnreachableDetour),
+        ("DR rejects at most one alternate voxel per tick and reuses the winning voxel", BoundedRetries),
+        ("HHT stop during detour calculation or execution prevents resuming the old route", StopDetour),
         ("HHT stop during DR calculation or movement prevents every later restart", FinalStop),
         ("DR pending calculations stop on world changes without recording another server", WorldGuard),
         ("DR pauses on combat without losing lease and stops on death", CombatAndDeath),
@@ -71,6 +81,180 @@ internal static class DRPathPatrolChecks
         var (h, s, t) = Start(); h.CoveragePathPending = false; s.Tick(t += 100);
         s.Tick(t += 15001); Check(s.Active && s.State == PatrolState.PreparingMove);
         Until(s, () => h.Requests == 2, t); s.Stop();
+    }
+    private static void BeginMotion(Host h, PatrolSession s, ref long t)
+    {
+        Check(h.CoveragePathPending);
+        h.Result = [h.RequestedDestination];
+        h.CoveragePathPending = false;
+        s.Tick(t += 100);
+        Check(s.State == PatrolState.Moving && h.Navigating);
+    }
+    private static void WallJitter()
+    {
+        var (h, s, t) = Start();
+        var goal = h.RequestedDestination;
+        BeginMotion(h, s, ref t);
+        for (var i = 1; i <= 17; i++)
+        {
+            // Even slow sliding into a wall reduces squared distance to a far goal every tick.
+            h.Context = h.Context with { Position = new(i * .1f, 0, i % 2) };
+            s.Tick(t += 250);
+            if (i < 16) Check(h.Navigating && h.Requests == 1);
+        }
+        Check(!h.Navigating && s.Active && s.CompletedPoints == 0 && h.Issues.Count > 0);
+        t = Until(s, () => h.Requests == 2, t);
+        Check(h.RequestedDestination == goal && h.Follows == 1);
+        BeginMotion(h, s, ref t);
+        Check(h.Follows == 2 && h.Followed.SequenceEqual(new[] { goal }) && h.LegacyMoves == 0);
+        s.Stop();
+    }
+    private static void FlightProgress()
+    {
+        var (h, s, t) = Start();
+        BeginMotion(h, s, ref t);
+        for (var i = 1; i <= 68; i++)
+        {
+            h.Context = h.Context with { Position = new(0, i * 2, 0) };
+            s.Tick(t += 250);
+        }
+        Check(h.Navigating && h.Requests == 1 && s.State == PatrolState.Moving && h.Issues.Count == 0);
+        s.Stop();
+    }
+    private static void NoNetProgress()
+    {
+        var (h, s, t) = Start();
+        BeginMotion(h, s, ref t);
+        for (var i = 1; i <= 31; i++)
+        {
+            h.Context = h.Context with { Position = new(0, 0, i % 2 == 0 ? -4 : 4) };
+            s.Tick(t += 500);
+            if (i < 30) Check(h.Navigating && h.Requests == 1);
+        }
+        Check(!h.Navigating && s.Active && s.CompletedPoints == 0);
+        Until(s, () => h.Requests == 2, t);
+        s.Stop();
+    }
+    private static void SuspendedMotion()
+    {
+        foreach (var loading in new[] { true, false })
+        {
+            var (h, s, t) = Start();
+            BeginMotion(h, s, ref t);
+            h.Context = h.Context with { Ready = !loading };
+            h.CoverageNavigationReady = loading;
+            for (var i = 0; i < 24; i++) s.Tick(t += 250);
+            h.Context = h.Context with { Ready = true };
+            h.CoverageNavigationReady = true;
+            s.Tick(t += 250);
+            Check(s.State == PatrolState.Moving && h.Navigating && h.Requests == 1);
+            s.Stop();
+        }
+    }
+    private static void CombatPause()
+    {
+        var (h, s, t) = Start();
+        BeginMotion(h, s, ref t);
+        s.Tick(t += 3500);
+        h.Context = h.Context with { InCombat = true };
+        s.Tick(t += 250);
+        s.Tick(t += 20000);
+        Check(s.State == PatrolState.PausedCombat && !h.Navigating && h.Requests == 1);
+        h.Context = h.Context with { InCombat = false };
+        t = Until(s, () => h.Requests == 2, t);
+        BeginMotion(h, s, ref t);
+        Check(h.Follows == 2 && h.Issues.Count == 0);
+        s.Stop();
+    }
+    private static void StallUntilRetry(Host h, PatrolSession s, ref long t)
+    {
+        var requests = h.Requests;
+        BeginMotion(h, s, ref t);
+        s.Tick(t += 4250);
+        Check(!h.Navigating && s.Active && s.CompletedPoints == 0);
+        t = Until(s, () => h.Requests == requests + 1, t);
+    }
+    private static void DetourAndResume()
+    {
+        var (h, s, t) = Start();
+        var goal = h.RequestedDestination;
+        StallUntilRetry(h, s, ref t);
+        StallUntilRetry(h, s, ref t);
+        var detour = h.RequestedDestination;
+        Check(detour.Length() is > 10 and < 100 && detour.Y > 0 && detour.Z != 0);
+        BeginMotion(h, s, ref t);
+        h.Context = h.Context with { Position = detour };
+        h.Navigating = false;
+        t = Until(s, () => h.Requests == 4, t);
+        Check(h.RequestedDestination == goal && s.CompletedPoints == 0 && s.Active);
+        BeginMotion(h, s, ref t);
+        h.Context = h.Context with { Position = goal };
+        s.Tick(t += 250);
+        Check(s.State == PatrolState.Scanning && s.CompletedPoints == 0);
+        s.Tick(t + 500);
+        Check(s.State == PatrolState.Completed && h.Ends == 1);
+    }
+    private static void DetourLimit()
+    {
+        var (h, s, t) = Start();
+        StallUntilRetry(h, s, ref t);
+        StallUntilRetry(h, s, ref t);
+        var first = h.RequestedDestination;
+        StallUntilRetry(h, s, ref t);
+        Check(first.Z * h.RequestedDestination.Z < 0);
+        BeginMotion(h, s, ref t);
+        s.Tick(t += 4250);
+        s.Tick(t + 10000);
+        Check(s.State == PatrolState.Stopped && !h.Navigating && h.Requests == 4 && h.Ends == 1);
+        Check(!string.IsNullOrWhiteSpace(s.Message) && h.Issues.Count > 0 && s.CompletedPoints == 0);
+    }
+    private static void StopDetour()
+    {
+        foreach (var moving in new[] { false, true })
+        {
+            var (h, s, t) = Start();
+            StallUntilRetry(h, s, ref t);
+            StallUntilRetry(h, s, ref t);
+            if (moving) BeginMotion(h, s, ref t);
+            s.Stop();
+            h.CoveragePathPending = false;
+            h.Context = h.Context with { Position = h.RequestedDestination };
+            for (var i = 0; i < 12; i++) s.Tick(t += 1000);
+            Check(!s.Active && !h.Navigating && h.Requests == 3 && h.Follows == (moving ? 3 : 2) && h.Ends == 1);
+        }
+    }
+    private static void UnreachableDetour()
+    {
+        var (h, s, t) = Start();
+        StallUntilRetry(h, s, ref t);
+        StallUntilRetry(h, s, ref t);
+        var first = h.RequestedDestination;
+        h.Result = [Vector3.Zero, new(2, 2, 0)];
+        h.CoveragePathPending = false;
+        t = Until(s, () => h.Requests == 4, t);
+        Check(h.Follows == 2 && !h.Navigating && first.Z * h.RequestedDestination.Z < 0 && s.CompletedPoints == 0);
+        h.Result = null;
+        h.CoveragePathPending = false;
+        s.Tick(t + 250);
+        Check(!s.Active && h.Follows == 2 && h.Ends == 1 && s.CompletedPoints == 0);
+    }
+    private static void BoundedRetries()
+    {
+        var (h, s, t) = Start();
+        // One spawn and one projected observation candidate. No third lookup
+        // is needed to start the selected route.
+        Check(h.CoverageResolutions == 2);
+        h.CoveragePathPending = false;
+        h.Result = null;
+        h.RejectVoxels = true;
+        s.Tick(t += 250);
+        for (var i = 0; i < 4; i++)
+        {
+            var before = h.CoverageResolutions;
+            s.Tick(t += 250);
+            Check(h.CoverageResolutions == before + 1 && h.Follows == 0 && s.Active);
+        }
+        s.Stop();
     }
     private static void FinalStop()
     {
@@ -158,6 +342,8 @@ internal static class DRPathPatrolChecks
         public bool MountReady = true;
         public int Requests, Follows, Stops, Ends, LegacyMoves, MountRequests;
         public int CoverageResolutions;
+        public bool RejectVoxels;
+        public List<string> Issues = [];
         public Vector3 RequestedDestination;
         public List<Vector3>? Result = [new(50, 7, 0), new(400, 9, 0), new(650, 11, 0), new(700, 12, 0)];
         public List<Vector3> Followed = [];
@@ -165,10 +351,11 @@ internal static class DRPathPatrolChecks
         public bool BeginCoveragePath(PatrolRoute route, Vector3 destination)
         { Requests++; RequestedDestination = destination; CoveragePathPending = true; NavigationInterrupted = false; return true; }
         public bool TryCoverageDestination(Vector3 candidate, out Vector3 destination)
-        { CoverageResolutions++; destination = candidate; return true; }
+        { CoverageResolutions++; destination = candidate; return !RejectVoxels; }
         public List<Vector3>? TakeCoveragePath() => CoveragePathPending ? null : Result?.ToList();
         public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path)
         { Follows++; Followed = path.ToList(); Navigating = true; return true; }
+        public void ReportCoverageIssue(string message) => Issues.Add(message);
         public void EndCoverage() => Ends++;
         public bool PrepareMount(bool mount, bool takeoff, out string message)
         { MountRequests++; message = "等待坐骑"; return MountReady; }

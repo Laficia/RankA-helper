@@ -74,6 +74,7 @@ public interface IPatrolHost
     bool BeginCoveragePath(PatrolRoute route, Vector3 destination) => false;
     List<Vector3>? TakeCoveragePath() => null;
     bool FollowCoveragePath(PatrolRoute route, List<Vector3> path) => false;
+    void ReportCoverageIssue(string message) { }
     void EndCoverage() { }
     bool TryCoverageDestination(Vector3 candidate, out Vector3 destination)
     { destination = candidate; return Utilities.NavigationRules.IsFinite(candidate); }

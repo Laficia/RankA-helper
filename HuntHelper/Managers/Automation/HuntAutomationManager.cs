@@ -91,7 +91,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly HuntDeathMonitor _deaths = new();
     private readonly HuntDeathMonitor _sDeaths = new();
     private readonly TrainManager? _sTrains;
-    private long _nextTick, _nextAction, _nextDeath, _takeoffUntil;
+    private long _nextTick, _nextAction, _nextDeath, _takeoffUntil, _nextSlowVoxelLog;
     private bool _disposed;
     public PatrolSession Session { get; }
     public DRPatrolPreview? Preview
@@ -254,8 +254,15 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
 
     public bool TryCoverageDestination(Vector3 candidate, out Vector3 destination)
     {
-        destination = default;
-        return _navigation.TryResolveCoveragePoint(candidate, out destination);
+        var start = Environment.TickCount64;
+        var resolved = _navigation.TryResolveCoveragePoint(candidate, out destination);
+        var now = Environment.TickCount64;
+        if (now - start >= 100 && now >= _nextSlowVoxelLog)
+        {
+            _nextSlowVoxelLog = now + 15000;
+            ReportCoverageIssue($"地图 {_client.TerritoryType}，飞行网格查询耗时 {now - start} ms，候选点 {candidate:F1}");
+        }
+        return resolved;
     }
 
     public IReadOnlyList<PatrolCoverageCrystal> CoverageCrystals(PatrolRoute route)
@@ -287,12 +294,12 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         return _navigation.BeginCoveragePath(CoverageTarget(route, safeDestination));
     }
     public List<Vector3>? TakeCoveragePath() => _navigation.TakeCoveragePath();
-    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path)
-    {
-        if (path.Count == 0) return false;
-        var lifted = _navigation.LiftFlightPath(path, PatrolTravelPlanner.FlightClearance(route.TerritoryId));
-        return _navigation.FollowCoveragePath(CoverageTarget(route, lifted[^1]), lifted);
-    }
+    // Only adjust the goal before pathfinding. Moving individual nodes after
+    // pathfinding can turn a clear segment into a collision with an overhang.
+    public bool FollowCoveragePath(PatrolRoute route, List<Vector3> path) =>
+        path.Count != 0 && _navigation.FollowCoveragePath(CoverageTarget(route, path[^1]), path);
+
+    public void ReportCoverageIssue(string message) => PluginLog.Warning("DR 巡航：{Issue}", message);
 
     private IGameObject? GetRubySeaFerry() => _objects.FirstOrDefault(o => o.ObjectKind == ObjectKind.EventNpc &&
         o.BaseId == DRScanRules.RubySeaFerryNpc &&

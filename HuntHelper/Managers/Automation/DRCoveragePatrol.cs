@@ -12,6 +12,8 @@ public sealed class DRCoveragePatrol
 {
     private const int CandidatesPerFrame = 8;
     private const int PlanningBudgetMs = 3;
+    private const int StationaryMs = 4000, NoProgressMs = 15000;
+    private const int MaxRecoveries = 3;
     private readonly IPatrolHost _host;
     private readonly PatrolRoute _route;
     private readonly Vector3[] _points;
@@ -24,8 +26,12 @@ public sealed class DRCoveragePatrol
     private bool _planningCompleted;
     private DRCoveragePlan? _best;
     private Queue<Vector3>? _retries;
-    private Vector3 _stable, _previous, _destination;
-    private long _started, _lastProgress;
+    private Vector3 _stable, _previous, _destination, _requestedGoal;
+    private long _started, _lastProgress, _lastMotion;
+    private Vector3 _motionOrigin, _progressOrigin, _blockedAt;
+    private int _recoveries;
+    private bool _retryPath, _resumeMovement;
+    private Vector3? _bypass;
     private float _closest;
     private bool _ownsPath, _busySeen;
     private bool _pathPending;
@@ -156,10 +162,12 @@ public sealed class DRCoveragePatrol
             if (CanPreview(context)) MarkPassed(context.Position, context.Position);
             return;
         }
-        if (!context.Ready) return;
-        if (!_host.CoverageNavigationReady)
+        if (!context.Ready || !_host.CoverageNavigationReady)
         {
-            Message = "DR 覆盖扫描：等待 vnavmesh 飞行网格就绪";
+            // Loading time is not a collision. Never join a stale position to a
+            // new one with a fictitious scan segment when the mesh comes back.
+            if (State == PatrolState.Moving) _resumeMovement = true;
+            if (context.Ready) Message = "DR 覆盖扫描：等待 vnavmesh 飞行网格就绪";
             return;
         }
         if (CanPreview(context)) MarkPassed(context.Position, context.Position);
@@ -347,19 +355,7 @@ public sealed class DRCoveragePatrol
     {
         if (_pathPending)
         {
-            if (_host.CoveragePathPending && now - _pathStarted < 15000) return;
-            var path = _host.TakeCoveragePath();
-            _host.StopNavigation(); _ownsPath = _pathPending = false;
-            var end = path?.FindIndex(p => DRCoveragePlanner.DistanceSquared(p, _points[Anchor]) <=
-                DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius) ?? -1;
-            if (end < 0) { _failed.Add(_destination); return; }
-            path!.RemoveRange(end + 1, path.Count - end - 1);
-            _destination = path[^1];
-            if (!_host.FollowCoveragePath(_route, path)) { _failed.Add(_destination); return; }
-            _ownsPath = true; _previous = context.Position;
-            _closest = DRCoveragePlanner.DistanceSquared(context.Position, _destination);
-            _lastProgress = _started = now; State = PatrolState.Moving;
-            Message = $"DR 覆盖扫描：前往观察点，已覆盖 {CoveredCount}/{_points.Length}";
+            FinishPath(context.Position, now);
             return;
         }
         if (_planning == null && !_planningCompleted)
@@ -405,6 +401,13 @@ public sealed class DRCoveragePatrol
             Message = $"DR 覆盖扫描：{problem}";
             return;
         }
+        if (_retryPath)
+        {
+            _retryPath = false;
+            if (!RequestPath(_bypass ?? _requestedGoal, now))
+                Recover(context.Position, now, "重算请求失败");
+            return;
+        }
         if (_retries == null)
         {
             _targets.Clear();
@@ -412,48 +415,168 @@ public sealed class DRCoveragePatrol
                 DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius));
             _retries = new(DRCoveragePlanner.RetryTargets(plan.Destination, _points[Anchor]));
         }
-        while (_retries.TryDequeue(out var candidate))
+        // A retry also calls the synchronous voxel IPC. Never drain an entire
+        // ring of rejected destinations on the same UI frame.
+        if (_retries.TryDequeue(out var candidate))
         {
-            if (!_host.TryCoverageDestination(candidate, out var destination) || !Utilities.NavigationRules.IsFinite(destination) ||
-                _failed.Any(p => Vector3.DistanceSquared(p, destination) < 1) ||
+            // The winning plan already contains the resolved voxel. Only the
+            // alternate nearby candidates still need projection.
+            var destination = candidate;
+            if (candidate != plan.Destination && !_host.TryCoverageDestination(candidate, out destination)) return;
+            if (!Utilities.NavigationRules.IsFinite(destination) || _failed.Any(p => Vector3.DistanceSquared(p, destination) < 1) ||
                 DRCoveragePlanner.DistanceSquared(destination, _points[Anchor]) > DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius)
-                continue;
-            if (!_host.BeginCoveragePath(_route, destination)) { _failed.Add(destination); continue; }
-            _destination = destination; _pathPending = _ownsPath = true; _pathStarted = _started = now;
-            Message = "DR 覆盖扫描：正在计算飞行路线";
+                return;
+            _requestedGoal = destination;
+            if (!RequestPath(destination, now)) _failed.Add(destination);
             return;
         }
-        if (_retries.Count == 0) { _failed.Add(plan.Destination); ResetPlanning(); }
+        _failed.Add(plan.Destination);
+        ResetPlanning();
+    }
+
+    private bool RequestPath(Vector3 destination, long now)
+    {
+        if (!_host.BeginCoveragePath(_route, destination)) return false;
+        _destination = destination;
+        _pathPending = _ownsPath = true;
+        _pathStarted = _started = now;
+        Message = _recoveries == 0 ? "DR 覆盖扫描：正在计算飞行路线" : $"DR 遇阻：重新寻路（{_recoveries}/{MaxRecoveries}）";
+        return true;
+    }
+
+    private void FinishPath(Vector3 position, long now)
+    {
+        if (_host.CoveragePathPending && now - _pathStarted < 15000) return;
+        var path = _host.TakeCoveragePath();
+        _host.StopNavigation();
+        _ownsPath = _pathPending = false;
+        // A short escape is a separate mesh route. Never treat a partial path
+        // to it as a completed observation, or steer straight at an unchecked point.
+        var end = _bypass is { } via
+            ? path is { Count: > 0 } && Vector3.DistanceSquared(path[^1], via) <= 8 * 8 ? path.Count - 1 : -1
+            : path?.FindIndex(p => DRCoveragePlanner.DistanceSquared(p, _points[Anchor]) <=
+                DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius) ?? -1;
+        if (end < 0)
+        {
+            if (_bypass != null) Recover(position, now, "绕行点不可达");
+            else
+            {
+                if (now - _pathStarted >= 15000) Report(position, "算路超时");
+                _failed.Add(_requestedGoal);
+            }
+            return;
+        }
+        path!.RemoveRange(end + 1, path.Count - end - 1);
+        _destination = path[^1];
+        if (!_host.FollowCoveragePath(_route, path))
+        {
+            if (_bypass != null) Recover(position, now, "绕行路径执行失败");
+            else _failed.Add(_requestedGoal);
+            return;
+        }
+        _ownsPath = true;
+        _started = now;
+        State = PatrolState.Moving;
+        ResetProgress(position, now);
+    }
+
+    private void ResetProgress(Vector3 position, long now)
+    {
+        _resumeMovement = false;
+        _previous = _motionOrigin = _progressOrigin = position;
+        _lastMotion = _lastProgress = now;
+        _closest = Vector3.Distance(position, _destination);
+        Message = _bypass != null ? "DR 遇阻：正在绕行" : $"DR 覆盖扫描：前往观察点，已覆盖 {CoveredCount}/{_points.Length}";
     }
 
     private void Move(PatrolContext context, long now)
     {
+        if (_resumeMovement) ResetProgress(context.Position, now);
         if (CanPreview(context)) MarkPassed(_previous, context.Position);
         Cover(_previous, context.Position, false);
         _previous = context.Position;
-        var distance = DRCoveragePlanner.DistanceSquared(context.Position, _destination);
-        if (distance <= DRCoveragePlanner.ArrivalRadius * DRCoveragePlanner.ArrivalRadius ||
+        var distance = Vector3.Distance(context.Position, _destination);
+        if ((_bypass == null && DRCoveragePlanner.DistanceSquared(context.Position, _destination) <=
+                DRCoveragePlanner.ArrivalRadius * DRCoveragePlanner.ArrivalRadius) ||
             _targets.All(i => DRCoveragePlanner.DistanceSquared(context.Position, _points[i]) <=
                 DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius))
         { Stop(); Observe(context.Position, now); return; }
-        if (distance < _closest - 4) { _closest = distance; _lastProgress = now; }
-        if (!_host.Navigating || now - _lastProgress > 15000)
+        if (_bypass != null && distance <= 4)
+        {
+            _host.StopNavigation();
+            _ownsPath = false;
+            _bypass = null;
+            _retryPath = true;
+            State = PatrolState.PreparingMove;
+            Message = "DR 绕行完成，重新计算前往观察点的路线";
+            return;
+        }
+        // Count actual 3D displacement, including takeoff and climbing. A tiny
+        // change in squared distance to a faraway goal used to reset the timer.
+        if (Vector3.DistanceSquared(context.Position, _motionOrigin) >= 3 * 3)
+        { _motionOrigin = context.Position; _lastMotion = now; }
+        // A legitimate climb or a wide detour can initially take us farther
+        // from the goal. Oscillation close to a wall does not count as progress.
+        if (distance <= _closest - 2 || Vector3.DistanceSquared(context.Position, _progressOrigin) >= 30 * 30)
+        { _closest = distance; _progressOrigin = context.Position; _lastProgress = now; }
+        var stationary = now - _lastMotion >= StationaryMs;
+        var stalled = stationary || now - _lastProgress >= NoProgressMs;
+        if (!_host.Navigating || stalled)
         {
             _host.StopNavigation(); _ownsPath = false;
             if (DRCoveragePlanner.DistanceSquared(context.Position, _points[Anchor]) <=
                 DRCoveragePlanner.PlanningRadius * DRCoveragePlanner.PlanningRadius)
                 Observe(context.Position, now);
+            else if (stalled || _bypass != null)
+                Recover(context.Position, now, stationary ? "原地停滞" : stalled ? "未接近目标" : "绕行中断");
             else
             {
-                _failed.Add(_destination); State = PatrolState.PreparingMove; _started = now;
+                _failed.Add(_requestedGoal); State = PatrolState.PreparingMove; _started = now;
                 Message = "DR 覆盖扫描：重新尝试飞行路线";
             }
         }
     }
 
+    private void Recover(Vector3 position, long now, string reason)
+    {
+        if (_recoveries == 0 || Vector3.DistanceSquared(position, _blockedAt) > 50 * 50)
+        {
+            _blockedAt = position;
+            _recoveries = 0;
+        }
+        Report(position, reason);
+        if (_recoveries >= MaxRecoveries)
+        {
+            Fail($"{_route.Name}：扫描点 {Anchor + 1} 多次绕行仍受阻，已停止找怪，请移至开阔处后重试");
+            return;
+        }
+        _recoveries++;
+        _bypass = null;
+        if (_recoveries > 1)
+        {
+            // First retry the original goal with untouched mesh nodes. Then ask
+            // vnavmesh for a short path back and to either side of the obstacle.
+            var forward = _requestedGoal - _blockedAt;
+            forward.Y = 0;
+            forward = forward.LengthSquared() > 1 ? Vector3.Normalize(forward) : Vector3.UnitX;
+            var side = new Vector3(-forward.Z, 0, forward.X);
+            _bypass = _blockedAt - forward * 8 + side * (_recoveries == 2 ? 16 : -16) + Vector3.UnitY * 20;
+        }
+        _retryPath = true;
+        _mountPrepared = false;
+        _mountStarted = null;
+        _started = now;
+        State = PatrolState.PreparingMove;
+        Message = $"DR 遇阻：准备重新寻路（{_recoveries}/{MaxRecoveries}）";
+    }
+
+    private void Report(Vector3 position, string reason) =>
+        _host.ReportCoverageIssue($"{_route.Name}({_route.TerritoryId}) 点 {Anchor + 1}，{reason}，位置 {position:F1}，目标 {_destination:F1}，已重试 {_recoveries} 次");
+
     private void Observe(Vector3 position, long now)
     {
         ResetPlanning();
+        _recoveries = 0;
         State = PatrolState.Scanning; _stable = position; _started = now;
         Message = $"DR 覆盖扫描：等待怪物加载，已覆盖 {CoveredCount}/{_points.Length}";
     }
@@ -464,6 +587,8 @@ public sealed class DRCoveragePatrol
         _planning = null; _planningCompleted = false; _best = null;
         _planningPoints = null;
         _retries = null; _mountStarted = null; _mountPrepared = false;
+        _retryPath = _resumeMovement = false;
+        _bypass = null;
     }
 
     private void Cover(Vector3 a, Vector3 b, bool observing)
