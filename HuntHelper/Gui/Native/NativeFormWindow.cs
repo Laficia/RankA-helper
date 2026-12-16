@@ -67,8 +67,18 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     internal NativeFormWindow(Action<NativeFormRequest> dispatch, Action<Vector2> saveSize, Func<uint> interactiveWorld)
         : base(() => dispatch(new("close")), interactiveWorld)
     { this.dispatch = dispatch; this.saveSize = saveSize; }
-    internal void Apply(NativeFormSnapshot value)
-    { snapshot = value; if (setup && pointer == null) Layout(); }
+    internal unsafe void Apply(NativeFormSnapshot value)
+    {
+        // The picker reuses an already open finder. Bring it forward only on an explicit click.
+        if (setup && value.FocusRequest != 0 && snapshot.FocusRequest != value.FocusRequest)
+        {
+            if (scroll != null && snapshot.FocusRequest == 0) scroll.ScrollBarNode.ScrollPosition = 0;
+            if (InternalAddon != null && IsOpen && InternalAddon->ShowHideFlags == 0 && InternalAddon->UiFlagsHideCount == 0)
+                InternalAddon->Focus();
+        }
+        snapshot = value;
+        if (setup && pointer == null) Layout();
+    }
     private void Send(string key, string value = "", string target = "", bool after = true)
     {
         if (Environment.TickCount64 < suppressClickUntil) return;

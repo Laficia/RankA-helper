@@ -17,6 +17,9 @@ internal static class RecoveryChecks
         ("S drag order persists and undo restores the previous server order", SReorder),
         ("Sonar failures distinguish name map world coordinates and conflicting instances", Diagnostics),
         ("legacy records never fabricate an origin or local observation time", LegacyTimes),
+        ("upgrade restores unambiguous platform times without relabeling Sonar chat receipts", LegacySnapshotTimes),
+        ("train tooltips follow the newer platform timestamp independently of origin and local receipt", LatestReport),
+        ("live patrol verifies exactly one record and retains external reports after a restart", PatrolReport),
         ("live observations record real scan provenance without losing Sonar receipt time", ScanTimes),
         ("Sonar receipt does not overwrite a known actual observation time", SonarTimes),
         ("imports stamp import provenance and retain supplied observation evidence", ImportTimes),
@@ -200,9 +203,80 @@ internal static class RecoveryChecks
         var old=JsonConvert.DeserializeObject<HuntTrainMob>("{\"Name\":\"旧怪\",\"MobID\":1,\"TerritoryID\":134,\"MapID\":30,\"Position\":{\"X\":20,\"Y\":20},\"LastSeenUTC\":\"2026-10-24T10:00:00Z\"}")!;
         Check(old.Source==HuntRecordSource.Unknown && old.LastObservedUtc==null && old.SonarReceivedUtc==null);
         var tooltip = HuntRecordInfo.Describe(old);
-        Check(tooltip.Contains("历史记录") && tooltip.Contains("尚无确认时间") && tooltip.Contains("Sonar 接收"));
+        Check(tooltip.Contains("历史记录") && tooltip.Contains("尚无确认时间") && !tooltip.Contains("Sonar 接收"));
         Check(!tooltip.Contains("导入时间") && !tooltip.Contains("兼容字段") && !tooltip.Contains("历史时间不推断"));
         Check(old.WithWorld(A).LastObservedUtc==null);
+    }
+    private static void LegacySnapshotTimes()
+    {
+        using var f = new Fixture();
+        var received = Seen.AddMinutes(3);
+        var nest = Mob(1);
+        nest.Source = HuntRecordSource.Nest;
+        nest.RecordedAtUtc = received;
+        var sonar = Mob(2);
+        sonar.Source = HuntRecordSource.Sonar;
+        sonar.RecordedAtUtc = sonar.SonarReceivedUtc = received;
+        sonar.WorldPosition = new Vector3(1,2,3);
+        var chat = Mob(3);
+        chat.Source = HuntRecordSource.Sonar;
+        chat.RecordedAtUtc = chat.SonarReceivedUtc = chat.LastSeenUTC;
+        File.WriteAllText(f.FilePath, JsonConvert.SerializeObject(new[] { nest, sonar, chat }));
+        f.M.LoadHuntTrainRecord();
+        var rows = f.M.GetTrainRecords(A.WorldID);
+        Check(rows.Single(m => m.MobID == 1).NestUpdatedUtc == Seen);
+        Check(rows.Single(m => m.MobID == 2).SonarUpdatedUtc == Seen);
+        Check(rows.Single(m => m.MobID == 3).SonarUpdatedUtc == null);
+    }
+    private static void LatestReport()
+    {
+        var mob = Mob();
+        mob.Source = HuntRecordSource.Sonar;
+        mob.SonarReceivedUtc = Seen.AddHours(1);
+        mob.RecordedAtUtc = Seen.AddHours(1);
+        mob.SonarKilledUtc = Seen.AddHours(2);
+        Check(HuntRecordInfo.Describe(mob, out var latest) == "来源：Sonar\n最后更新：尚无确认时间" &&
+            latest == HuntRecordSource.Unknown);
+        mob.NestUpdatedUtc = Seen;
+        mob.SonarUpdatedUtc = Seen.AddMinutes(-1);
+        Check(HuntRecordInfo.Describe(mob, out latest) == $"来源：Sonar\n最后更新：{Seen.ToLocalTime():yyyy-MM-dd HH:mm:ss}" &&
+            latest == HuntRecordSource.Nest);
+        mob.Source = HuntRecordSource.Nest;
+        mob.SonarUpdatedUtc = Seen.AddMinutes(1);
+        Check(HuntRecordInfo.Describe(mob, out latest) == $"来源：雀窝\n最后更新：{Seen.AddMinutes(1).ToLocalTime():yyyy-MM-dd HH:mm:ss}" &&
+            latest == HuntRecordSource.Sonar);
+        var share = JsonConvert.SerializeObject(mob.ForSharing());
+        Check(!share.Contains("SonarUpdatedUtc") && !share.Contains("NestUpdatedUtc"));
+        Check(mob.WithWorld(B).SonarUpdatedUtc == null && mob.WithWorld(A).NestUpdatedUtc == Seen);
+        mob.Source = HuntRecordSource.Scan;
+        mob.LastObservedUtc = Seen;
+        mob.ClearReportTimes();
+        Check(HuntRecordInfo.Describe(mob, out latest).Contains("现场确认：") && latest == HuntRecordSource.Unknown);
+    }
+    private static void PatrolReport()
+    {
+        using var f = new Fixture();
+        f.M.RecordTrain = true;
+        var sonar = Mob();
+        sonar.Source = HuntRecordSource.Sonar;
+        sonar.SonarUpdatedUtc = Seen;
+        var nest = Mob();
+        nest.Source = HuntRecordSource.Nest;
+        nest.NestUpdatedUtc = Seen.AddMinutes(1);
+        nest.Position = new(31, 32);
+        Check(f.M.AddLiveSnapshot([sonar, nest]) == 1);
+        f.M.RecordTrain = false;
+        Check(!f.M.ConfirmPatrolAlive(102, 1, 134, 30, 1) && !f.M.ConfirmPatrolAlive(101, 1, 134, 30, 2) &&
+            !f.M.ConfirmPatrolAlive(101, 1, 134, 31, 1) && !f.M.ConfirmPatrolAlive(101, 1, 135, 30, 1));
+        Check(f.M.HuntTrain.Single().Source == HuntRecordSource.Sonar);
+        Check(f.M.ConfirmPatrolAlive(101, 1, 134, 30, 1));
+        f.M.LoadHuntTrainRecord();
+        var row = f.M.HuntTrain.Single();
+        Check(row.LastObservedUtc.HasValue && row.Source == HuntRecordSource.Scan && row.Position == new Vector2(20,20));
+        Check(row.SonarUpdatedUtc == Seen && row.NestUpdatedUtc == nest.NestUpdatedUtc);
+        Check(HuntRecordInfo.Describe(row, out var latest).StartsWith("来源：现场扫描\n最后更新：") && latest == HuntRecordSource.Nest);
+        row.Dead = true;
+        Check(!f.M.ConfirmPatrolAlive(101, 1, 134, 30, 1) && row.Dead);
     }
     private static void ScanTimes()
     {

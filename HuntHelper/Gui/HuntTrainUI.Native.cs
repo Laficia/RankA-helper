@@ -73,13 +73,14 @@ public partial class HuntTrainUI
         {
             var mob = records[index];
             var mapName = MapHelpers.GetMapName(mob.TerritoryID);
+            var tooltip = HuntRecordTooltip.Format(mob, mapName);
             var reason = GetMoveProblem(mob);
             var teleportProblem = _automation.GetHuntTeleportProblem(mob, !_isS);
             return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, mapName,
                 mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
-                reason, $"{mob.WorldName} · {mapName} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}",
+                reason, tooltip.Text,
                 TeleportTooltip(mob, teleportProblem), mob.WorldID, mob.WorldName,
-                IsLeaderCurrent(mob), TriggerLabel(mob), _automation.IsTravelTarget(mob));
+                IsLeaderCurrent(mob), TriggerLabel(mob), _automation.IsTravelTarget(mob), tooltip.Origin, tooltip.Update);
         }).ToList();
         if (!AllWorldsSelected && rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
         {
@@ -115,6 +116,8 @@ public partial class HuntTrainUI
         if (request.Action == NativeTrainAction.World) { SelectDisplayedWorld(request.World); return; }
         if (request.Action == NativeTrainAction.AllWorlds) { SelectAllWorlds(); return; }
         if (request.Action == NativeTrainAction.Finder) { _toggleFinder(); return; }
+        // Recording belongs to the train, even if the displayed tab changed since the native snapshot.
+        if (request.Action == NativeTrainAction.Recording) { ToggleRecording(request.Value); return; }
         if (request.Action == NativeTrainAction.NarrowRift) { ToggleRiftWindow(); return; }
         if (request.Action == NativeTrainAction.StopMovement)
         {
@@ -138,9 +141,6 @@ public partial class HuntTrainUI
         if (mob != null && !VisibleIndices.Contains(index)) return;
         switch (request.Action)
         {
-            case NativeTrainAction.Recording:
-                ToggleRecording(request.Value);
-                break;
             case NativeTrainAction.Version:
                 if (uint.TryParse(request.Key, out var key)) _versions.Select(request.World, key == uint.MaxValue ? null : (int)key);
                 _trainActionMessage = ""; break;

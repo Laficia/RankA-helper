@@ -36,6 +36,29 @@ public partial class HuntTrainMob
     public DateTime? ImportedAtUtc { get; set; }
     public DateTime? SonarKilledUtc { get; set; }
 
+    // Platform timestamps are independent of local chat receipt and patrol observations.
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public DateTime? SonarUpdatedUtc { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public DateTime? NestUpdatedUtc { get; set; }
+
+    internal void ClearReportTimes()
+    {
+        SonarUpdatedUtc = NestUpdatedUtc = null;
+    }
+
+    internal bool RefreshReportTime(HuntTrainMob report)
+    {
+        if (Dead || TerritoryID != report.TerritoryID || MapID != report.MapID ||
+            !IsSameAs(report.MobID, report.Instance, report.WorldID)) return false;
+        if (report.Source == HuntRecordSource.Sonar && report.SonarUpdatedUtc > SonarUpdatedUtc.GetValueOrDefault())
+            SonarUpdatedUtc = report.SonarUpdatedUtc;
+        else if (report.Source == HuntRecordSource.Nest && report.NestUpdatedUtc > NestUpdatedUtc.GetValueOrDefault())
+            NestUpdatedUtc = report.NestUpdatedUtc;
+        else return false;
+        return true;
+    }
+
     // Keep an explicit conductor override separate from automatic life/death observations.
     [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     internal bool DismissedSonarKill { get; set; }
@@ -51,10 +74,11 @@ public partial class HuntTrainMob
 
     internal HuntTrainMob ForSharing()
     {
-        if (!DismissedSonarKill && Source != HuntRecordSource.Nest && !STrainOrder.HasValue && !ShouldSerializeTriggerName() && !ShouldSerializeTriggerWorldID() &&
+        if (SonarUpdatedUtc == null && NestUpdatedUtc == null && !DismissedSonarKill && Source != HuntRecordSource.Nest && !STrainOrder.HasValue && !ShouldSerializeTriggerName() && !ShouldSerializeTriggerWorldID() &&
             !ShouldSerializeTriggerWorldName() && AdditionalTriggers == null) return this;
         var copy = (HuntTrainMob)MemberwiseClone();
         copy.ClearTrigger();
+        copy.ClearReportTimes();
         copy.STrainOrder = null;
         copy.DismissedSonarKill = false;
         // Old HHT versions cannot deserialize the new local source enum value.
@@ -120,7 +144,11 @@ public partial class HuntTrainMob
     public HuntTrainMob WithWorld(HuntTrainWorld world) =>
         new(Name, MobID, TerritoryID, MapID, Instance, MapName, Position, LastSeenUTC,
             Dead, world.WorldID, world.WorldName, world.DataCenterName, WorldPosition,
-            Source, RecordedAtUtc, LastObservedUtc, SonarReceivedUtc, ImportedAtUtc, SonarKilledUtc);
+            Source, RecordedAtUtc, LastObservedUtc, SonarReceivedUtc, ImportedAtUtc, SonarKilledUtc)
+        {
+            SonarUpdatedUtc = world.WorldID == WorldID ? SonarUpdatedUtc : null,
+            NestUpdatedUtc = world.WorldID == WorldID ? NestUpdatedUtc : null,
+        };
 }
 
 public static class HuntTrainMobExtensions

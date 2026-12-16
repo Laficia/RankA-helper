@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using KamiToolKit;
@@ -89,7 +90,17 @@ internal sealed class NativeTrainRuntime : IDisposable
             slot.UserClosed = false;
         }
         while (sizes.TryDequeue(out var next)) saveSize(next.Rank, next.Size);
+
+        // KamiToolKit text tooltips cannot include the external source icons.
+        if (disposed || Failed || (HoveredRecord(a) ?? HoveredRecord(s)) is not { } row ||
+            !canShow() || ImGui.GetIO().WantCaptureMouse) return;
+        var prefix = (row.IsLeaderCurrent ? "当前站\n" : "") +
+            (row.Trigger.Length > 0 ? $"触发人：{row.Trigger}\n" : "");
+        HuntRecordTooltip.Draw(prefix + row.Tooltip, row.OriginIcon, row.UpdateIcon);
     }
+
+    private static NativeTrainRow? HoveredRecord(Slot slot) =>
+        !slot.UserClosed && Volatile.Read(ref slot.Snapshot) is { Visible: true } ? slot.Window?.HoveredRecord : null;
 
     private void OnUpdate(IFramework unused)
     {

@@ -38,7 +38,7 @@ internal static partial class SonarEventChecks
         var added = f.S.GetAllTrainRecords().Single();
         if (added.Source != HuntRecordSource.Nest || added.Dead || added.SonarReceivedUtc.HasValue ||
             added.WorldPosition.HasValue || added.LastObservedUtc.HasValue || added.LastSeenUTC != row.SeenUtc ||
-            !HuntRecordInfo.Describe(added).Contains("雀窝"))
+            added.NestUpdatedUtc != row.SeenUtc || !HuntRecordInfo.Describe(added).Contains("雀窝"))
             throw new Exception("Nest must not fabricate a Sonar event or a live scan");
         var shared = ExportImport.Import(f.S.ExportAllTrains(), new List<HuntTrainMob>()).Single();
         if (shared.Source == HuntRecordSource.Nest || shared.WorldID != row.WorldId || shared.MapID != 30 ||
@@ -72,7 +72,8 @@ internal static partial class SonarEventChecks
         f.Recorder.TickSRecording(1);
         var sonar = f.S.GetTrainRecords(102).Single();
         var nest = f.S.GetTrainRecords(101).Single();
-        if (nest.Instance != 1 || sonar.Source != HuntRecordSource.Sonar || !sonar.WorldPosition.HasValue)
+        if (nest.Instance != 1 || sonar.Source != HuntRecordSource.Sonar || !sonar.WorldPosition.HasValue ||
+            sonar.NestUpdatedUtc != row.SeenUtc)
             throw new Exception("Stale Nest result replaced Sonar or superseded a kill");
         f.S.TrainRemove(nest);
         sonar.Dead = true;

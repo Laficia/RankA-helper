@@ -122,6 +122,8 @@ internal static partial class SonarEventChecks
         if (rows.Count != 1 || rows[0].MobID != 2 || rows[0].Dead || rows[0].Source != HuntRecordSource.Sonar ||
             a.GetAllTrainRecords().Count != 0 || !recorder.SStatus.Contains("已录入"))
             throw new Exception($"S recording must only capture S reports: count={rows.Count}, status={recorder.SStatus}");
+        if (rows[0].SonarUpdatedUtc.HasValue || !rows[0].SonarReceivedUtc.HasValue)
+            throw new Exception("Chat receipt alone is not a Sonar tracker update");
         a.RecordTrain = true;
         host.Raise(new RelayMessage(sonar, aMessage));
         if (a.GetTrainRecords(101).Single().MobID != 1)

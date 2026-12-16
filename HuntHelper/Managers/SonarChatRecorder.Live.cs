@@ -181,7 +181,10 @@ public sealed partial class SonarChatRecorder
                 .OrderBy(e => e.FoundUtc).ThenBy(e => e.WorldId).ThenBy(e => e.MobId);
             foreach (var entry in newest)
             {
-                if (capture.Seen.Contains((entry.WorldId, entry.MobId, entry.Instance))) continue;
+                // Later relay batches can refresh a timestamp, but must not recreate a deleted row.
+                if (capture.Seen.Contains((entry.WorldId, entry.MobId, entry.Instance)) &&
+                    !manager.GetTrainRecords(entry.WorldId).Any(row => !row.Dead && row.TerritoryID == entry.TerritoryId &&
+                        row.IsSameAs(entry.MobId, entry.Instance) && (row.SonarUpdatedUtc ?? DateTime.MinValue) < entry.SeenUtc)) continue;
                 if (sRank && StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
                 if (!sRank && StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
                 if (!worlds.TryGetValue(entry.WorldId, out var world) || entry.TerritoryId == 0 || entry.Instance > 9 ||
@@ -200,7 +203,11 @@ public sealed partial class SonarChatRecorder
                     Math.Abs(pos.X) > 102400f / map.Scale || Math.Abs(pos.Z) > 102400f / map.Scale) continue;
                 candidates.Add(new(species.Name, entry.MobId, entry.TerritoryId, map.MapId, entry.Instance, map.Name,
                     MapHelpers.ConvertToMapCoordinate(pos, map.Scale), entry.SeenUtc, false, entry.WorldId, world.WorldName,
-                    world.DataCenterName, pos, HuntRecordSource.Sonar, recordedAtUtc: now, sonarReceivedUtc: now));
+                    world.DataCenterName, pos, HuntRecordSource.Sonar, recordedAtUtc: now, sonarReceivedUtc: now)
+                {
+                    // Sonar RelayState.LastUpdated aliases LastSeen, independent of local receipt.
+                    SonarUpdatedUtc = entry.SeenUtc,
+                });
             }
             if (!manager.CanRecord || !_client.IsLoggedIn || manager.CurrentWorldId != currentWorld ||
                 manager.RecordingGeneration != capture.Generation ||

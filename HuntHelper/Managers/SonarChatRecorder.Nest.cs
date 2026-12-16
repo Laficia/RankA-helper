@@ -176,9 +176,13 @@ public sealed partial class SonarChatRecorder
             var key = (entry.WorldId, entry.MobId, entry.Instance);
             if (s ? StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)
                 : StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)) continue;
-            if (capture.Seen.Contains(key) || !worlds.TryGetValue(entry.WorldId, out var world) ||
+            if (!worlds.TryGetValue(entry.WorldId, out var world) ||
                 world.WorldName != entry.WorldName || entry.Instance > 9 || entry.TerritoryId == 0 ||
                 entry.SeenUtc < now.AddMinutes(-2) || entry.SeenUtc > now.AddSeconds(10)) continue;
+            // Allow fresher lastUpdated values, but never recreate a removed stop or revive a dead one.
+            if (capture.Seen.Contains(key) && !manager.GetTrainRecords(entry.WorldId).Any(m =>
+                    m.IsSameAs(entry.MobId, entry.Instance, entry.WorldId) && m.TerritoryID == entry.TerritoryId &&
+                    !m.Dead && entry.SeenUtc > m.NestUpdatedUtc.GetValueOrDefault())) continue;
             var species = _hunts.RelaySpecies.FirstOrDefault(h => h.NameId == entry.MobId && h.Rank == entry.Rank);
             if (species == null || species.TerritoryId != 0 && species.TerritoryId != entry.TerritoryId) continue;
             var map = ResolveMap(entry.TerritoryId);
@@ -191,13 +195,12 @@ public sealed partial class SonarChatRecorder
             if (entry.Instance == 0 && _mapInstances(entry.WorldId, entry.TerritoryId).Any(i => i > 0)) continue;
             candidates.Add(new(species.Name, entry.MobId, entry.TerritoryId, map.MapId, entry.Instance, map.Name,
                 pos, entry.SeenUtc, false, entry.WorldId, world.WorldName, world.DataCenterName,
-                source: HuntRecordSource.Nest, recordedAtUtc: now));
+                source: HuntRecordSource.Nest, recordedAtUtc: now) { NestUpdatedUtc = entry.SeenUtc });
         }
         if (candidates.Count == 0 || !_client.IsLoggedIn || manager.CurrentWorldId != current ||
             !(s ? CaptureNestS : CaptureNestA && capture.Generation == _a.RecordingGeneration)) return 0;
         var added = manager.AddLiveSnapshot(candidates);
         if (added < 0) throw new InvalidOperationException(manager.ActionError);
-        // Repeated broadcasts do not bring back a row that was removed or marked dead by the conductor.
         foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
         if (s && added > 0) SynchronizeWorlds(candidates);
         return added;

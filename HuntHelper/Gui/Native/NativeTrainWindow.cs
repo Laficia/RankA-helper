@@ -69,6 +69,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     private readonly List<Item> items = new();
     private readonly HashSet<string> collapsed = new();
     private NativeTrainSnapshot? snapshot;
+    // Only the immutable row crosses into DrawUI. Native node pointers stay on the framework tick.
+    internal volatile NativeTrainRow? HoveredRecord;
     private ResNode? body;
     private ScrollingNode<ResNode>? scroll;
     private TextNode? worldLabel, nearbyPlayers, footer, emptyTitle, emptyHint;
@@ -122,15 +124,10 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         finder = Button(body, "找怪", () => Send(snapshot?.Rank == "S" ? NativeTrainAction.StopMovement : NativeTrainAction.Finder));
         huntMap = Button(body, "狩猎地图", () => Send(NativeTrainAction.ToggleHuntMap));
         huntMap.TextTooltip = "单击打开或关闭狩猎地图（/hh）";
-        var recordingRightClick = false;
-        recording = Button(body, "开始录制", () =>
-        {
-            if (!recordingRightClick) Send(NativeTrainAction.Recording);
-        });
+        recording = Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
         recording.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) =>
         {
-            recordingRightClick = data != null && data->MouseData.ButtonId == 1;
-            if (recordingRightClick && snapshot is { Rank: "A", Patrol: false, Verifying: false })
+            if (data != null && data->MouseData.ButtonId == 1 && snapshot is { Rank: "A", Patrol: false, Verifying: false })
                 Send(NativeTrainAction.Recording, value: true);
         });
         functions = Button(body, "功能", () => Send(NativeTrainAction.Macros));
@@ -325,7 +322,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         recording.IsChecked = snapshot.Recording;
         if (snapshot.Rank == "A")
             recording.TextTooltip = snapshot.Patrol ? "按找怪任务的服务器和地图录制" :
-                snapshot.Recording ? "左键停止录制，右键重选服务器和版本" : "左键录制当前服、当前地图版本的 A 怪，右键自选服务器和版本";
+                snapshot.Recording ? "左键停止录制，右键重选服务器和版本" : "左键选择服务器和版本，确认后开始录制";
         var leader = snapshot.Leader;
         var expanded = leader is { Enabled: true };
         if (leaderToggle != null)
@@ -422,8 +419,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                 Place(item.Name, 4, rowY, rowLayout.NameWidth - (showTrigger ? 26 : 0), rowLayout.TextHeight);
                 var marker = current ? "▶ " : snapshot.InlineWorlds ? "∷ " : "";
                 item.Name.String = marker + row.Name + (row.Missing ? " · 未发现" : row.Dead ? " · 已死亡" : "");
-                item.Name.TextTooltip = (current ? "当前站\n" : "") +
-                    (showTrigger ? $"触发人：{row.Trigger}\n" : "") + row.Tooltip;
+                item.Name.TextTooltip = row.Missing ? row.Tooltip : "";
                 if (showTrigger)
                 {
                     var markerX = MathF.Min(rowLayout.NameWidth - 22, item.Name.LabelNode.GetTextDrawSize(considerScale: false).X + 12);
@@ -444,7 +440,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                 Place(item.Map, rowLayout.MapX, rowY + rowLayout.MapOffset, rowLayout.MapWidth, rowLayout.TextHeight);
                 item.Map.String = (snapshot.InlineWorlds && rowLayout.Stacked ? row.WorldName + " · " : "") + row.Map + (row.Instance == 0 ? "" : $" · {row.Instance}线");
                 item.Map.IsChecked = false; item.Map.IsEnabled = !row.Missing;
-                item.Map.TextTooltip = (snapshot.InlineWorlds ? row.WorldName + " · " : "") + row.Map;
+                item.Map.TextTooltip = row.Missing ? (snapshot.InlineWorlds ? row.WorldName + " · " : "") + row.Map : "";
                 item.Map.Paint(Muted(), Accent());
                 if (!row.Missing)
                 {
@@ -630,11 +626,21 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         if (pointer != null) press.Move(pointerPosition);
         if (pressedRow != null && press.Held) pressedRow.Name.IsChecked = true;
         if (contextClosePending) { if (contextPanel != null) contextPanel.IsVisible = false; contextPointer?.Dispose(); contextPointer = null; contextClosePending = false; }
+        var stage = AtkStage.Instance();
+        var collision = stage == null ? null : stage->AtkCollisionManager;
+        var hit = collision != null && collision->IntersectingAddon == addon && pointer == null &&
+            contextPanel is not { IsVisible: true } && snapshot is { Visible: true } && IsOpen
+            ? (AtkResNode*)collision->IntersectingCollisionNode : null;
+        NativeTrainRow? hovered = null;
         if (setup) foreach (var item in items)
         {
             item.Name.Animate(); item.Map.Animate();
             if (item.Trigger is { IsVisible: true }) item.Trigger.Animate();
+            if (hit != null && item.Row is { Missing: false } row &&
+                (hit == item.Name.Hitbox.ResNode || hit == item.Map.Hitbox.ResNode))
+                hovered = row;
         }
+        HoveredRecord = hovered;
         if (pointer != null && press.Dragging && InternalAddon != null)
         {
             NodeBase? viewport = dragKind switch { "row" => scroll, "world" or "version" => sHeader, _ => null };
@@ -650,11 +656,13 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     }
     protected override unsafe void OnHide(AtkUnitBase* addon)
     {
+        HoveredRecord = null;
         leaderPanel?.CancelPress();
         EndPointer(); contextPointer?.Dispose(); contextPointer = null; saveSize(Size); base.OnHide(addon);
     }
     protected override unsafe void OnFinalize(AtkUnitBase* addon)
     {
+        HoveredRecord = null;
         setup = false; EndPointer(); worldButtons.Clear(); versionButtons.Clear(); tools.Clear(); items.Clear(); tabKeys.Clear();
         contextPointer?.Dispose(); contextPointer = null; contextButtons.Clear(); contextPanel = null; contextBackground = null; dropCue = null;
         sColumns = null; sProgress = null;

@@ -4,7 +4,7 @@
     <AssemblyName>RankA helper</AssemblyName>
     <Authors>https://github.com/img02</Authors>
     <Company></Company>
-    <Version>1.0.0.74</Version>
+    <Version>1.0.0.75</Version>
     <Description>HuntHelper 跨服找A，S车报点</Description>
     <Copyright></Copyright>
     <PackageProjectUrl>https://github.com/Laficia/HuntHelperCN</PackageProjectUrl>
@@ -12,6 +12,8 @@
 
 
   <ItemGroup>
+    <EmbeddedResource Include="Data\Icons\Sonar.png" LogicalName="HuntHelper.Data.Icons.Sonar.png" />
+    <EmbeddedResource Include="Data\Icons\Nest.png" LogicalName="HuntHelper.Data.Icons.Nest.png" />
     <None Remove="Data\ARR-A.json" />
     <None Remove="Data\ARR-B.json" />
     <None Remove="Data\ARR-S.json" />

@@ -38,7 +38,8 @@ internal static partial class SonarEventChecks
         if (reads != 1 || added.WorldID != 101 || added.Instance != 0 || added.MobID != 1 || added.MapID != 30 ||
             added.Position != row.Position || added.Source != HuntRecordSource.Nest || added.WorldPosition.HasValue ||
             added.LastObservedUtc.HasValue || added.SonarReceivedUtc.HasValue || added.LastSeenUTC != row.SeenUtc ||
-            added.Dead || f.S.GetAllTrainRecords().Count != 0 || !f.Recorder.CombinedAStatus.Contains("雀窝"))
+            added.NestUpdatedUtc != row.SeenUtc || added.Dead || f.S.GetAllTrainRecords().Count != 0 ||
+            !f.Recorder.CombinedAStatus.Contains("雀窝"))
             throw new Exception("Nest A capture must use the visited world and preserve the board observation");
         f.Config.HuntTrainCaptureNest = false;
         NestPoll(f, 40_000);
@@ -144,11 +145,14 @@ internal static partial class SonarEventChecks
         var calls = 0;
         var a = NestASample();
         var s = NestSample();
+        var updated = s.SeenUtc.AddSeconds(2);
         f.Recorder.ReadNest = _ =>
         {
             calls++;
             return Task.FromResult<IReadOnlyList<NestLiveEntry>>([
-                a, a with { WorldId = 102, WorldName = "水晶塔" }, s, s with { WorldId = 102, WorldName = "水晶塔" }]);
+                calls == 2 ? a with { SeenUtc = updated } : a, a with { WorldId = 102, WorldName = "水晶塔" },
+                calls == 2 ? s with { SeenUtc = updated, Position = new(17, 18) } : s,
+                s with { WorldId = 102, WorldName = "水晶塔" }]);
         };
         f.S.RecordTrain = f.A.RecordTrain = true;
         NestPoll(f, 0);
@@ -157,9 +161,17 @@ internal static partial class SonarEventChecks
             f.S.GetTrainRecords(101).Single().MobID != 2 || f.S.GetTrainRecords(102).Single().MobID != 2)
             throw new Exception("Two recorders must share the request without applying the A world restriction to S");
         f.A.TrainRemove(f.A.GetTrainRecords(101).Single());
+        var recorded = f.S.GetTrainRecords(101).Single().RecordedAtUtc;
         NestPoll(f, 30_000);
         if (calls != 2 || f.A.GetAllTrainRecords().Count != 0 || f.S.GetAllTrainRecords().Count != 2)
             throw new Exception("Repeated poll duplicated a row or restored a removed stop");
+        var refreshed = f.S.GetTrainRecords(101).Single();
+        if (refreshed.NestUpdatedUtc != updated || refreshed.RecordedAtUtc != recorded || refreshed.Position != s.Position ||
+            f.S.GetTrainRecords(102).Single().NestUpdatedUtc != s.SeenUtc)
+            throw new Exception("Nest refresh must only advance the matching board timestamp");
+        NestPoll(f, 60_000);
+        if (calls != 3 || f.S.GetTrainRecords(101).Single().NestUpdatedUtc != updated)
+            throw new Exception("An older Nest report replaced a newer update");
     }
 
     private static void NestSharedStaggered()

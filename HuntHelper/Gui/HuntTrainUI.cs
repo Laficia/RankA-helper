@@ -49,12 +49,12 @@ public partial class HuntTrainUI : IDisposable
     private readonly TrainExportWindow _exportWindow;
     private readonly TrainToolWindow _backupWindow;
     internal NarrowRiftUI? RiftWindow { get; set; }
-    internal Action<bool>? StartARecording { private get; set; }
+    internal Action? OpenARecording { private get; set; }
 
-    private void ToggleRecording(bool custom)
+    private void ToggleRecording(bool reselect)
     {
-        if (_trainManager.RecordingSuppressed || custom && (_isS || _patrolActive())) return;
-        if (!custom && (_isS || _trainManager.RecordTrain))
+        if (_trainManager.RecordingSuppressed || reselect && (_isS || _patrolActive())) return;
+        if (!reselect && (_isS || _trainManager.RecordTrain))
         {
             _trainManager.RecordTrain = !_trainManager.RecordTrain;
             return;
@@ -63,8 +63,8 @@ public partial class HuntTrainUI : IDisposable
         if (_patrolActive()) _automation.SetPatrolRecording(true);
         else
         {
-            if (custom) _trainManager.RecordTrain = false;
-            StartARecording?.Invoke(custom);
+            if (reselect) _trainManager.RecordTrain = false;
+            OpenARecording?.Invoke();
         }
     }
 
