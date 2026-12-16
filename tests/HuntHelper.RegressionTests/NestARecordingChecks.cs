@@ -39,7 +39,7 @@ internal static partial class SonarEventChecks
             added.Position != row.Position || added.Source != HuntRecordSource.Nest || added.WorldPosition.HasValue ||
             added.LastObservedUtc.HasValue || added.SonarReceivedUtc.HasValue || added.LastSeenUTC != row.SeenUtc ||
             added.NestUpdatedUtc != row.SeenUtc || added.Dead || f.S.GetAllTrainRecords().Count != 0 ||
-            !f.Recorder.CombinedAStatus.Contains("雀窝"))
+            !f.Recorder.CombinedAStatus.Contains("雀巢"))
             throw new Exception("Nest A capture must use the visited world and preserve the board observation");
         f.Config.HuntTrainCaptureNest = false;
         NestPoll(f, 40_000);

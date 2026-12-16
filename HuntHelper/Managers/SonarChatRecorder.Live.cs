@@ -36,10 +36,10 @@ public sealed partial class SonarChatRecorder
         // Recover recent kills even after a clear and reload. Never use a backup to add train rows.
         foreach (var snapshot in _s.Snapshots.List())
             foreach (var row in snapshot.Records)
-                if (row.HasConfirmedKill) RememberSKill(row, row.SonarKilledUtc!.Value);
+                if (row.HasConfirmedKill) RememberSKill(row, row.LatestKillUtc!.Value);
                 else if (row.Dead && snapshot.Operation == "清理死亡") RememberSKill(row, row.LastSeenUTC);
         foreach (var row in _s.GetAllTrainRecords())
-            if (row.HasConfirmedKill) RememberSKill(row, row.SonarKilledUtc!.Value);
+            if (row.HasConfirmedKill) RememberSKill(row, row.LatestKillUtc!.Value);
         _s.ReconcileRecordedSKills();
     }
 
@@ -109,6 +109,7 @@ public sealed partial class SonarChatRecorder
             _captureA ??= new(_a.RecordingGeneration);
         if (_captureA != null) ReadSonar(_captureA, false, now);
         TickNest(now);
+        TickNestAKills(now);
         if (!_s.CanRecord || !_config.SRankTrain.HuntTrainCaptureSonar || !_client.IsLoggedIn)
         {
             _captureS = null;
@@ -173,20 +174,22 @@ public sealed partial class SonarChatRecorder
             if (!worlds.ContainsKey(currentWorld)) return false;
             var maps = new Dictionary<uint, SnapshotMap>();
             var candidates = new List<HuntTrainMob>();
+            var kills = new Dictionary<HuntTrainMob, DateTime>();
             var now = DateTime.UtcNow;
             // Deduplicate before ordering. A repeated report can give a more recent position for the same spawn.
             var newest = entries.Where(e => sRank || (manualA || e.WorldId == currentWorld) &&
                     manager.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId))
-                .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.TerritoryId, e.Instance, e.MobId))
+                .OrderByDescending(e => e.SeenUtc).ThenBy(e => e.KilledUtc.HasValue)
+                .DistinctBy(e => (e.WorldId, e.TerritoryId, e.Instance, e.MobId))
                 .OrderBy(e => e.FoundUtc).ThenBy(e => e.WorldId).ThenBy(e => e.MobId);
             foreach (var entry in newest)
             {
                 // Later relay batches can refresh a timestamp, but must not recreate a deleted row.
-                if (capture.Seen.Contains((entry.WorldId, entry.MobId, entry.Instance)) &&
+                if (!entry.KilledUtc.HasValue && capture.Seen.Contains((entry.WorldId, entry.MobId, entry.Instance)) &&
                     !manager.GetTrainRecords(entry.WorldId).Any(row => !row.Dead && row.TerritoryID == entry.TerritoryId &&
                         row.IsSameAs(entry.MobId, entry.Instance) && (row.SonarUpdatedUtc ?? DateTime.MinValue) < entry.SeenUtc)) continue;
                 if (sRank && StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
-                if (!sRank && StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
+                if (!sRank && !entry.KilledUtc.HasValue && StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
                 if (!worlds.TryGetValue(entry.WorldId, out var world) || entry.TerritoryId == 0 || entry.Instance > 9 ||
                     entry.FoundUtc == default || entry.SeenUtc < entry.FoundUtc || entry.SeenUtc > now.AddMinutes(2)) continue;
                 var species = _hunts.RelaySpecies.FirstOrDefault(h => h.Rank == rank && h.NameId == entry.MobId);
@@ -198,6 +201,12 @@ public sealed partial class SonarChatRecorder
                     r.Expansion == map.Expansion && r.Points.Any(p => p.ForA)) ||
                     AcceptPatrolA?.Invoke(entry.WorldId, entry.TerritoryId, map.MapId, map.Expansion) == false)) continue;
                 if (entry.Instance == 0 && _mapInstances(entry.WorldId, entry.TerritoryId).Any(i => i > 0)) continue;
+                if (entry.KilledUtc is { } killed)
+                {
+                    if (!sRank && _config.SonarSyncAKills && killed == entry.SeenUtc && killed > entry.FoundUtc)
+                        CollectAKill(kills, entry.WorldId, entry.MobId, entry.TerritoryId, map.MapId, entry.Instance, killed);
+                    continue;
+                }
                 var pos = entry.Position;
                 if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || !float.IsFinite(pos.Z) || pos == default ||
                     Math.Abs(pos.X) > 102400f / map.Scale || Math.Abs(pos.Z) > 102400f / map.Scale) continue;
@@ -212,13 +221,16 @@ public sealed partial class SonarChatRecorder
             if (!manager.CanRecord || !_client.IsLoggedIn || manager.CurrentWorldId != currentWorld ||
                 manager.RecordingGeneration != capture.Generation ||
                 !(sRank ? _config.SRankTrain.HuntTrainCaptureSonar : _config.HuntTrainCaptureSonar)) return true;
+            var marked = CommitAKills(kills, HuntRecordSource.Sonar);
+            if (marked < 0) { Report(rank, manager.ActionError ?? "击杀核对失败"); return true; }
+            if (marked > 0) Report(rank, $"已标记 {marked} 只 A 怪死亡");
             if (capture.ReadOnce && candidates.Count == 0) return true;
             var count = manager.AddLiveSnapshot(candidates);
             if (count < 0) { Report(rank, manager.ActionError ?? "补录失败"); return true; }
             // Never restore a row the user removed between two batches of one request.
             foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
             if (sRank && count > 0) SynchronizeWorlds(candidates);
-            if (!capture.ReadOnce || count > 0) Report(rank, $"已补录 {count} 只存活的 {rank} 怪");
+            if (marked == 0 && (!capture.ReadOnce || count > 0)) Report(rank, $"已补录 {count} 只存活的 {rank} 怪");
             return true;
         }
         catch (Exception ex)

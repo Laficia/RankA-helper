@@ -2,7 +2,7 @@
   "Author": "img02 / Laficia",
   "Name": "RankA/S Helper",
   "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
-  "Changelog": "从找怪、录制和导入列表中移除未开放的「亚马乌罗提」。国服全区显示 28 服，豆豆柴显示 5 服。自动移除旧队列中的该服，保留其他服务器顺序和狩猎记录。",
+  "Changelog": "A 车开录时自动核对 Sonar 和雀巢的击杀记录，只标记所选范围内已有的 A 怪。雀巢按服务器合并查询，击杀历史请求至少间隔 2 分钟。统一使用「雀巢」名称。",
   "Description": "HuntHelper 跨服找A，S车报点",
   "Tags": [
     "RankA helper",

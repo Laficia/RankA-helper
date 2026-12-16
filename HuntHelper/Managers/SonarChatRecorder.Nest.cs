@@ -19,6 +19,8 @@ public sealed partial class SonarChatRecorder
         public long Generation { get; } = generation;
         public string Status { get; set; } = string.Empty;
         public bool Error { get; set; }
+        public bool HistoryChecked { get; set; }
+        public string HistoryStatus { get; set; } = "";
         public HashSet<(uint World, uint Mob, uint Instance)> Seen { get; } = new();
     }
 
@@ -26,8 +28,8 @@ public sealed partial class SonarChatRecorder
     private Task<IReadOnlyList<NestLiveEntry>>? _nestRequest;
     private IReadOnlyList<NestLiveEntry>? _latestNest;
     private NestCapture? _nestA, _nestS, _requestA, _requestS;
-    private long _nextNest, _nextNestWorldCheck;
-    internal string CombinedAStatus => CombinedStatus(AStatus, _nestA?.Status);
+    private long _nextNest, _nextNestWorldCheck, _nextALiveAllowed;
+    internal string CombinedAStatus => CombinedStatus(CombinedStatus(AStatus, _nestA?.Status), _nestA?.HistoryStatus);
     internal string CombinedSStatus => CombinedStatus(SStatus, _nestS?.Status);
     private static string CombinedStatus(string sonar, string? nest) => string.IsNullOrEmpty(nest) ? sonar :
         string.IsNullOrEmpty(sonar) ? nest : $"{sonar} · {nest}";
@@ -57,7 +59,7 @@ public sealed partial class SonarChatRecorder
             subscriber = capture;
             if (_nestRequest == null) ApplyNest(capture, _latestNest!);
         }
-        else _nextNest = 0;
+        else if (_nestSession == null) _nextNest = 0;
     }
 
     // Only the HTTP read runs in the background. Each subscriber is tied to a single
@@ -93,6 +95,7 @@ public sealed partial class SonarChatRecorder
                 if (scopeChanged || _nestA == null || !_a.ManualARecording && world != _nestA.World)
                 {
                     _nestA = world == 0 ? null : new(world, _a.RecordingGeneration);
+                    _nextKillCheck = 0;
                     if (_nestA != null) JoinNest(_nestA, ref _requestA, now);
                 }
             }
@@ -101,7 +104,7 @@ public sealed partial class SonarChatRecorder
             if (_nestSession == null) _nestRequest = null;
             if (_nestRequest == null)
             {
-                if (now < _nextNest) return;
+                if (now < _nextNest || a && now < _nextALiveAllowed) return;
                 if (_nestA == null && (_nestS == null || _s.CurrentWorldId == 0))
                 {
                     _nextNest = now + 1000;
@@ -109,6 +112,7 @@ public sealed partial class SonarChatRecorder
                 }
                 _nestSession ??= new CancellationTokenSource();
                 _nextNest = now + 30_000;
+                _nextALiveAllowed = _nextNest;
                 _requestA = _nestA;
                 _requestS = _nestS;
                 _latestNest = null;
@@ -136,7 +140,7 @@ public sealed partial class SonarChatRecorder
     private static void NestFailure(NestCapture capture, Exception error)
     {
         if (capture.Error) return;
-        capture.Status = "雀窝暂时不可用，稍后自动重试";
+        capture.Status = "雀巢暂时不可用，稍后自动重试";
         capture.Error = true;
         PluginLog.Warning(error, "Unable to add live hunts from Nest");
     }
@@ -150,14 +154,14 @@ public sealed partial class SonarChatRecorder
             var current = manager.CurrentWorldId;
             if (current == 0 || !s && (capture.Generation != _a.RecordingGeneration ||
                 !_a.ManualARecording && current != capture.World)) return;
-            var relevant = entries.Where(e => s ? e.Rank == "S" : e.Rank == "A" &&
-                    (_a.ManualARecording || e.WorldId == current) && _a.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId))
+            var relevant = entries.Where(e => e.KilledUtc == null && (s ? e.Rank == "S" : e.Rank == "A" &&
+                    (_a.ManualARecording || e.WorldId == current) && _a.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId)))
                 .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.MobId, e.TerritoryId, e.Instance))
                 .OrderBy(e => e.SeenUtc).ToList();
             if (!s && relevant.Count > 0) RecoverNestAKills();
             var added = AddNestEntries(capture, current, relevant);
-            capture.Status = relevant.Count == 0 ? $"雀窝：暂无存活播报 · {DateTime.Now:HH:mm:ss}" :
-                $"雀窝：存活播报 {relevant.Count}，新增 {added} · {DateTime.Now:HH:mm:ss}";
+            capture.Status = relevant.Count == 0 ? $"雀巢：暂无存活播报 · {DateTime.Now:HH:mm:ss}" :
+                $"雀巢：存活播报 {relevant.Count}，新增 {added} · {DateTime.Now:HH:mm:ss}";
             capture.Error = false;
         }
         catch (Exception ex) { NestFailure(capture, ex); }
@@ -226,7 +230,7 @@ public sealed partial class SonarChatRecorder
         {
             if (snapshot.CreatedUtc < cutoff) continue;
             foreach (var row in snapshot.Records)
-                if (row.HasConfirmedKill) RememberNestAKill(row, row.SonarKilledUtc!.Value);
+                if (row.HasConfirmedKill) RememberNestAKill(row, row.LatestKillUtc!.Value);
                 else if (row.Dead && snapshot.Operation == "清理死亡") RememberNestAKill(row, snapshot.CreatedUtc);
         }
     }

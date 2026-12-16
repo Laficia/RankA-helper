@@ -243,7 +243,7 @@ internal static class RecoveryChecks
             latest == HuntRecordSource.Nest);
         mob.Source = HuntRecordSource.Nest;
         mob.SonarUpdatedUtc = Seen.AddMinutes(1);
-        Check(HuntRecordInfo.Describe(mob, out latest) == $"来源：雀窝\n最后更新：{Seen.AddMinutes(1).ToLocalTime():yyyy-MM-dd HH:mm:ss}" &&
+        Check(HuntRecordInfo.Describe(mob, out latest) == $"来源：雀巢\n最后更新：{Seen.AddMinutes(1).ToLocalTime():yyyy-MM-dd HH:mm:ss}" &&
             latest == HuntRecordSource.Sonar);
         var share = JsonConvert.SerializeObject(mob.ForSharing());
         Check(!share.Contains("SonarUpdatedUtc") && !share.Contains("NestUpdatedUtc"));

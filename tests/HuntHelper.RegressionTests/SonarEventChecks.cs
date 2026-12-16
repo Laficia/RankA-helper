@@ -12,6 +12,9 @@ internal static partial class SonarEventChecks
 {
     public static readonly (string Name, Action Run)[] Tests =
     [
+        ("A recording reconciles explicit Sonar deaths without touching newer, foreign or ambiguous records", SonarHistoryA),
+        ("A history batches selected worlds and honors restore, cache, cooldown and stop", NestHistoryA),
+        ("A history ignores late replies and failures and never polls when disabled or empty", NestHistoryGuards),
         ("A and S share a single Sonar relay request, filter late batches and stop independently", SonarRelayBatches),
         ("Sonar relay follows only confirmed finder arrivals and never resurrects a kill", SonarRelayFinder),
         ("Sonar relay respects opt-outs, scope changes and offline retries without re-requesting per poll", SonarRelayRetry),
