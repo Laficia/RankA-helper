@@ -1,18 +1,40 @@
 using HuntHelper.Managers.Hunts.Models;
 using System;
+using System.Globalization;
 
 namespace HuntHelper.Utilities;
 
 public static class HuntRecordInfo
 {
-    public static string Describe(HuntTrainMob mob)
+    public static string Describe(HuntTrainMob mob) => Describe(mob, out _);
+
+    internal static string Describe(HuntTrainMob mob, out HuntRecordSource updatedBy)
     {
-        var source = mob.Source switch { HuntRecordSource.Scan => "现场扫描", HuntRecordSource.Sonar => "Sonar 情报",
-            HuntRecordSource.Nest => $"雀窝播报（{Time(mob.LastSeenUTC)}）", HuntRecordSource.Import => "分享码导入", _ => "历史记录（来源未知）" };
-        return $"来源：{source}\n首次录入：{Time(mob.RecordedAtUtc)}\n最近现场发现：{Time(mob.LastObservedUtc, "尚无确认时间")}\n" +
-            $"Sonar 击杀接收：{Time(mob.SonarKilledUtc)}\nSonar 接收：{Time(mob.SonarReceivedUtc)}";
+        var source = mob.Source switch
+        {
+            HuntRecordSource.Scan => "现场扫描",
+            HuntRecordSource.Sonar => "Sonar",
+            HuntRecordSource.Nest => "雀窝",
+            HuntRecordSource.Import => "分享码导入",
+            _ => "历史记录（来源未知）",
+        };
+        var sonar = mob.SonarUpdatedUtc.GetValueOrDefault();
+        var nest = mob.NestUpdatedUtc.GetValueOrDefault();
+        updatedBy = HuntRecordSource.Unknown;
+        string update;
+        if (sonar != default || nest != default)
+        {
+            var useNest = nest > sonar || nest == sonar && mob.Source == HuntRecordSource.Nest;
+            updatedBy = useNest ? HuntRecordSource.Nest : HuntRecordSource.Sonar;
+            update = "最后更新：" + Time(useNest ? nest : sonar);
+        }
+        else if (mob.Source == HuntRecordSource.Scan && mob.LastObservedUtc is { } observed && observed != default)
+            update = "现场确认：" + Time(observed);
+        else
+            update = "最后更新：尚无确认时间";
+        return $"来源：{source}\n{update}";
     }
 
-    private static string Time(DateTime? time, string missing = "无/未知") =>
-        time is { } value && value != default ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : missing;
+    private static string Time(DateTime value) =>
+        value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 }

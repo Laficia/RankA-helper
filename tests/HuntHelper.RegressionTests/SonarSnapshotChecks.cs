@@ -54,6 +54,7 @@ internal static partial class SonarEventChecks
         f.Recorder.RequestRelayData = () => { requests++; return SonarRelayRequest.Sent; };
         f.BeginManualA(7, 102);
         f.S.RecordTrain = true;
+        f.Entries.Add(f.Row(2, 101, 0, 8));
         f.Recorder.TickSRecording(0);
         f.Recorder.TickSRecording(999);
         if (requests != 1 || f.Reads != 2) throw new Exception("Expected one request and one initial read per rank");
@@ -63,6 +64,9 @@ internal static partial class SonarEventChecks
         var a = f.A.GetAllTrainRecords().Single();
         if (a.WorldID != 102 || a.MobID != 1 || f.S.GetAllTrainRecords().Single().MobID != 2)
             throw new Exception("Late data escaped rank/server/version filters");
+        if (a.SonarUpdatedUtc != f.Now.AddMinutes(-3) || !a.SonarReceivedUtc.HasValue || a.SonarReceivedUtc == a.SonarUpdatedUtc ||
+            f.S.GetAllTrainRecords().Single().SonarUpdatedUtc != f.Now.AddMinutes(-2))
+            throw new Exception("Sonar update time must be the platform's last sighting, separate from local receipt");
         f.A.TrainRemove(a);
         f.S.RecordTrain = false;
         f.Entries.AddRange([f.Row(2, 102, 1, 4), f.Row(1, 102, 1, 4)]);
@@ -70,8 +74,12 @@ internal static partial class SonarEventChecks
         if (f.A.GetAllTrainRecords().Single().Instance != 1 || f.S.GetAllTrainRecords().Count != 1)
             throw new Exception("A deletion undone or stopped S recording mutated");
         f.Entries.Add(f.Row(1, 102, 2, 4));
+        f.Entries.Add(f.Row(1, 102, 1, 4) with { SeenUtc = f.Now, Position = new(28, 30, 46) });
         f.Recorder.TickSRecording(10000);
         if (f.A.GetAllTrainRecords().Count != 2) throw new Exception("Late relay batch missed");
+        var refreshed = f.A.GetTrainRecords(102).Single(m => m.Instance == 1);
+        if (refreshed.SonarUpdatedUtc != f.Now || refreshed.WorldPosition?.X != 15)
+            throw new Exception("A later Sonar batch should only refresh the existing row's source timestamp");
         f.A.RecordTrain = false;
         f.Entries.Add(f.Row(1, 102, 3, 4));
         f.Recorder.TickSRecording(20000);

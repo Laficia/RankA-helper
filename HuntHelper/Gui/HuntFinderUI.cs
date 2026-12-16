@@ -28,6 +28,7 @@ public sealed partial class HuntFinderUI
     private readonly uint[] _singleWorldBuffer = new uint[1];
     private long _nextCatalogRefresh;
     private RecordingSelection? _recording;
+    private int _recordingFocusId;
 
     // Manual recording never borrows the finder's saved worlds, expansion or routes.
     private sealed class RecordingSelection(Action<IReadOnlyList<uint>, int> start)
@@ -36,7 +37,7 @@ public sealed partial class HuntFinderUI
         internal readonly HuntWorldPicker Picker = new(recording: true);
         internal readonly List<uint> Worlds = new();
         internal int Version;
-        internal bool FocusRequested = true;
+        internal bool FocusRequested;
     }
 
     public HuntFinderUI(HuntAutomationManager automation, Configuration config)
@@ -72,30 +73,13 @@ public sealed partial class HuntFinderUI
         _recording = null;
     }
 
-    internal void RequestRecording(bool custom, Action<IReadOnlyList<uint>, int> start)
-    {
-        if (_automation.Session.Active) return;
-        var context = _automation.Context;
-        if (!custom && context.LoggedIn && context.Ready && context.World != 0)
-        {
-            // Use the character's territory, never the viewed server tab or a saved finder filter.
-            var zone = _automation.GetMaps(PatrolRouteMode.Preset)
-                .FirstOrDefault(m => m.TerritoryId == context.Territory && m.Points.Any(p => p.ForA));
-            if (zone?.Expansion is >= 0 and <= 5)
-            {
-                if (_recording != null) Close();
-                start([context.World], zone.Expansion + 2);
-                return;
-            }
-        }
-        OpenRecording(start);
-        if (!custom && _recording != null) SelectLocalWorld(_recording);
-    }
-
     internal void OpenRecording(Action<IReadOnlyList<uint>, int> start)
     {
         if (_automation.Session.Active) return;
-        _recording = new(start);
+        // Both train windows must wait for explicit confirmation, even on a known hunt map.
+        _recording ??= new(start);
+        _recording.FocusRequested = true;
+        _recordingFocusId++;
         _open = true;
         RefreshWorlds();
     }

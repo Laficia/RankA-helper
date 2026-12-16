@@ -128,7 +128,7 @@ public sealed partial class HuntFinderUI
             new("record-start", "开始录制", Enabled: CanStartRecording(selection)),
             new("record-local", "仅本服"),
             new("record-cancel", "取消"),
-        ], rows, RecordingStatus(selection));
+        ], rows, RecordingStatus(selection), FocusRequest: _recordingFocusId);
     }
 
     private void DispatchRecording(RecordingSelection selection, NativeFormRequest request)

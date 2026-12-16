@@ -69,7 +69,7 @@ internal static class FinderPatrolChecks
             switched.Status.Contains("Lifestream") && !switched.Status.Contains("DR") &&
             switched.Rows.Single(r => r.Key == "mode").Value == "dr", "Travel changes must not change navigation");
         Console.WriteLine("PASS Finder switches back to Lifestream independently of DR navigation and clears previous travel feedback");
-        CheckQuickRecording();
+        CheckRecordingEntry();
         CheckNativeRecording();
 
         var io = ImGui.GetIO();
@@ -85,29 +85,44 @@ internal static class FinderPatrolChecks
         Console.WriteLine("PASS Compact recording requires local server, explicit version and confirmation, without travel at 100% and 150%");
     }
 
-    private static void CheckQuickRecording()
+    private static void CheckRecordingEntry()
     {
         var host = new HuntAutomationManager();
         var config = new Configuration { HuntFinderWorlds = [1200] };
         var finder = new HuntFinderUI(host, config) { NativePresentation = true };
         var calls = new List<(IReadOnlyList<uint> Worlds, int Version)>();
         void Start(IReadOnlyList<uint> ids, int version) => calls.Add((ids, version));
+        foreach (var territory in new uint[] { 999, 10000 })
+        {
+            host.Context = host.Context with { Territory = territory };
+            finder.OpenRecording(Start);
+            var picker = finder.NativeSnapshot();
+            Check(picker.Visible && picker.Toolbar[0].Id == "record-start" && !picker.Toolbar[0].Enabled &&
+                picker.Rows.Single(r => r.Key == "record-version").Value == "0" &&
+                picker.Rows.Single(r => r.Key == "record-world").Choices!.All(c => !c.Selected),
+                "Known and unknown maps both require explicit selection");
+            finder.NativeDispatch(new("record-version", "6"));
+            finder.NativeDispatch(new("record-start"));
+            finder.NativeDispatch(new("record-cancel"));
+            Check(!finder.NativeSnapshot().Visible && calls.Count == 0, "An incomplete selection or cancellation must not record");
+        }
         host.Context = host.Context with { Territory = 999 };
-        finder.RequestRecording(false, Start);
-        Check(calls.Count == 1 && calls[0].Version == 7 && calls[0].Worlds.SequenceEqual([1183u]) &&
-            !finder.NativeSnapshot().Visible, "Quick recording must use the visited world and map version, with no dialog");
-        finder.RequestRecording(true, Start);
-        Check(finder.NativeSnapshot().Visible && calls.Count == 1, "Right click must not start recording");
-        finder.NativeDispatch(new("record-cancel"));
-        host.Context = host.Context with { Territory = 10000 };
-        finder.RequestRecording(false, Start);
-        Check(calls.Count == 1 && finder.NativeSnapshot().Visible && !finder.NativeSnapshot().Toolbar[0].Enabled,
-            "Unknown area must fall back to version selection");
-        finder.NativeDispatch(new("record-version", "6"));
+        finder.OpenRecording(Start);
+        var firstFocus = finder.NativeSnapshot().FocusRequest;
+        Check(firstFocus != 0 && firstFocus == finder.NativeSnapshot().FocusRequest, "Refresh must not repeatedly focus the picker");
+        finder.NativeDispatch(new("record-dc", "陆行鸟"));
+        finder.NativeDispatch(new("record-world", "1200"));
         finder.NativeDispatch(new("record-start"));
-        Check(calls.Count == 2 && calls[1].Version == 6 && calls[1].Worlds.SequenceEqual([1183u]) &&
-            config.HuntFinderWorlds.SequenceEqual([1200u]) && config.Saves == 0, "Fallback must preselect only the local world");
-        Console.WriteLine("PASS A recording quick start uses visited world and version, custom and non-hunt map require confirmation");
+        finder.OpenRecording(Start);
+        Check(firstFocus != finder.NativeSnapshot().FocusRequest, "A second toolbar click should bring the picker forward");
+        finder.NativeDispatch(new("record-version", "6"));
+        Check(calls.Count == 0 && finder.NativeSnapshot().Toolbar[0].Enabled,
+            "A repeated click must preserve the pending choice without starting intake");
+        finder.NativeDispatch(new("record-start"));
+        Check(calls.Count == 1 && calls[0].Version == 6 && calls[0].Worlds.SequenceEqual([1200u]) &&
+            config.HuntFinderWorlds.SequenceEqual([1200u]) && config.Saves == 0,
+            "Confirmation must use the selected world and version even on a different hunt map");
+        Console.WriteLine("PASS A recording always requires an explicit server, version and confirmation on every map");
     }
 
     private static void CheckNativeRecording()

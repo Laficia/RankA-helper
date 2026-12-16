@@ -2,7 +2,7 @@
   "Author": "img02 / Laficia",
   "Name": "RankA/S Helper",
   "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
-  "Changelog": "找怪、巡逻和列表传送统一使用所选跨服方式。修复 DR 跨服模块误判，提示 Lifestream 选服冲突。A 车战斗中可预存传送，A/S 车开录自动同步 Sonar。优化 DR 巡航同图传送后的到达判断。",
+  "Changelog": "修复原生窗口左键录制。两种窗口的 A 车录制均先选服务器和版本再开始。悬停怪名或地点可查看来源，雷达和小鸟标注 Sonar、雀窝中较新的播报时间。巡逻确认存活后来源更新为现场扫描。",
   "Description": "HuntHelper 跨服找A，S车报点",
   "Tags": [
     "RankA helper",

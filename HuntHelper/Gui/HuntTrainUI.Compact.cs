@@ -307,9 +307,9 @@ public partial class HuntTrainUI
             if (icon.Clicked && !_rowDrag.Dragging) OpenTriggerThanks(mob);
             if (!icon.Hovered && !_rowDrag.Dragging && ImGui.IsItemHovered())
             {
-                var title = _isS ? $"{name} · {mob.WorldName}\n" : "";
+                var title = _isS ? $"{name}\n" : "";
                 if (trigger.Length > 0) title += $"触发人：{trigger}\n";
-                ImGui.SetTooltip(title + MapHelpers.GetMapName(mob.TerritoryID) + "\n" + HuntRecordInfo.Describe(mob));
+                HuntRecordTooltip.Draw(mob, MapHelpers.GetMapName(mob.TerritoryID), title);
             }
             if (ImGui.BeginPopupContextItem("CompactRowMenu"))
             {
@@ -348,7 +348,7 @@ public partial class HuntTrainUI
                 if (ImGui.Selectable(map + "##location")) _trainManager.OpenMap(mob, true);
                 ImGui.PopStyleColor();
                 openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(_isS ? map : $"{map}\n点击查看地图，右键可隐藏地点列");
+                if (ImGui.IsItemHovered() && !_rowDrag.Dragging) HuntRecordTooltip.Draw(mob, map);
             }
             ImGui.TableSetColumnIndex(actionColumn);
             if (stackedWorld) ImGui.SetCursorPosY(rowY + (innerHeight - buttonSize.Y) / 2);
@@ -448,7 +448,7 @@ public partial class HuntTrainUI
             NativeTrainAction.Recording when _trainManager.RecordingSuppressed => (FontAwesomeIcon.Pause, "巡逻中暂停录制，结束后恢复之前的录制状态。"),
             NativeTrainAction.Recording when !_isS && !_patrolActive() =>
                 _trainManager.RecordTrain ? (FontAwesomeIcon.Pause, "左键停止录制，右键重选服务器和版本。")
-                : (FontAwesomeIcon.Play, "左键录制当前服、当前地图版本的 A 怪。\n右键自选服务器和版本。"),
+                : (FontAwesomeIcon.Play, "左键选择服务器和版本，确认后开始录制。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n删除全部服务器中当前版本标签的记录，包括未勾选死亡的记录。可撤销。" : "清空当前标签\n删除当前服务器、当前标签的记录，包括未勾选死亡的记录。可撤销。"),
@@ -460,7 +460,7 @@ public partial class HuntTrainUI
         var clicked = theme.Button($"{icon.ToIconString()}###CompactTrainTool{(uint)action}", size);
         ImGui.PopFont();
         if (!_isS && action == NativeTrainAction.Recording && ImGui.IsItemClicked(ImGuiMouseButton.Right))
-            ToggleRecording(custom: true);
+            ToggleRecording(reselect: true);
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) ImGuiUtil.ImGui_HoveredToolTip(description);
         return clicked;
     }

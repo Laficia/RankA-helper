@@ -311,7 +311,11 @@ public class TrainManager : IDisposable
             return;
         }
         var revived = existing.Dead;
-        if (revived) existing.ClearTrigger();
+        if (revived)
+        {
+            existing.ClearTrigger();
+            existing.ClearReportTimes();
+        }
         existing.Dead = false;
         existing.LastSeenUTC = DateTime.UtcNow;
         existing.Source = HuntRecordSource.Scan;
@@ -322,11 +326,29 @@ public class TrainManager : IDisposable
         if (revived || DateTime.UtcNow - _lastSaveUtc >= TimeSpan.FromSeconds(30)) SaveHuntTrainRecord();
     }
 
-    public HuntTrainMob? MarkPatrolMissingDead(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
+    private HuntTrainMob? FindLivePatrolRecord(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
     {
         if (worldId == 0 || mobId == 0 || territoryId == 0 || mapId == 0) return null;
-        var record = GetTrainRecords(worldId).FirstOrDefault(m =>
+        return GetTrainRecords(worldId).FirstOrDefault(m =>
             m.MobID == mobId && m.TerritoryID == territoryId && m.MapID == mapId && m.Instance == instance && !m.Dead);
+    }
+
+    internal bool ConfirmPatrolAlive(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
+    {
+        var record = FindLivePatrolRecord(worldId, mobId, territoryId, mapId, instance);
+        if (record == null) return false;
+        var before = (record.Source, record.LastSeenUTC, record.LastObservedUtc);
+        record.Source = HuntRecordSource.Scan;
+        record.LastSeenUTC = DateTime.UtcNow;
+        record.LastObservedUtc = record.LastSeenUTC;
+        if (SaveHuntTrainRecord()) return true;
+        (record.Source, record.LastSeenUTC, record.LastObservedUtc) = before;
+        return false;
+    }
+
+    public HuntTrainMob? MarkPatrolMissingDead(uint worldId, uint mobId, uint territoryId, uint mapId, uint instance)
+    {
+        var record = FindLivePatrolRecord(worldId, mobId, territoryId, mapId, instance);
         if (record == null) return null;
         return Change("巡逻标记死亡", new[] { worldId }, () => record.Dead = true) ? record : null;
     }
@@ -358,13 +380,37 @@ public class TrainManager : IDisposable
     internal int AddLiveSnapshot(IEnumerable<HuntTrainMob> records)
     {
         if (!CanRecord) return 0;
-        var additions = records.Where(m => AllowsRecording(m.WorldID, m.MobID, m.TerritoryID) &&
-                (m.Source is HuntRecordSource.Sonar or HuntRecordSource.Nest) && !m.Dead &&
-                m.WorldID != 0 && m.TerritoryID != 0 && m.MapID != 0 && _acceptRecord(m) &&
-                float.IsFinite(m.Position.X) && float.IsFinite(m.Position.Y) &&
-                !GetTrainRecords(m.WorldID).Any(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID)))
-            .DistinctBy(m => (m.WorldID, m.MobID, m.Instance)).ToList();
-        if (!CanRecord || additions.Count == 0) return 0;
+        var additions = new List<HuntTrainMob>();
+        var pending = new Dictionary<(uint World, uint Mob, uint Instance), HuntTrainMob>();
+        var refreshed = false;
+        foreach (var m in records)
+        {
+            if (!AllowsRecording(m.WorldID, m.MobID, m.TerritoryID) ||
+                m.Source is not (HuntRecordSource.Sonar or HuntRecordSource.Nest) || m.Dead ||
+                m.WorldID == 0 || m.TerritoryID == 0 || m.MapID == 0 || !_acceptRecord(m) ||
+                !float.IsFinite(m.Position.X) || !float.IsFinite(m.Position.Y)) continue;
+            var key = (m.WorldID, m.MobID, m.Instance);
+            if (pending.TryGetValue(key, out var prior))
+            {
+                prior.RefreshReportTime(m);
+                continue;
+            }
+            var existing = GetTrainRecords(m.WorldID).FirstOrDefault(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID));
+            if (existing != null)
+            {
+                refreshed |= existing.RefreshReportTime(m);
+                continue;
+            }
+            pending.Add(key, m);
+            additions.Add(m);
+        }
+        if (!CanRecord) return 0;
+        if (additions.Count == 0)
+        {
+            // Refreshing a timestamp must not displace an undo point for a manual action.
+            if (refreshed && !SaveHuntTrainRecord()) { ActionError = PersistenceError; return -1; }
+            return 0;
+        }
         var existingOrder = !_defaultARankMapOrder && _trainsByWorld.Values.Any(t => t.Any(m => m.STrainOrder.HasValue))
             ? GetAllTrainRecords() : null;
         var worlds = additions.Select(m => m.WorldID).Distinct().ToList();
@@ -407,6 +453,7 @@ public class TrainManager : IDisposable
                 existing.Dead = false;
                 existing.SonarKilledUtc = null;
                 existing.ClearTrigger();
+                existing.ClearReportTimes();
                 existing.Position = mob.Position;
                 existing.WorldPosition = null;
                 existing.Source = HuntRecordSource.Sonar;
@@ -598,6 +645,7 @@ public class TrainManager : IDisposable
                     existing.Position = mob.Position;
                     existing.WorldPosition = mob.WorldPosition;
                     existing.Source = HuntRecordSource.Import;
+                    existing.ClearReportTimes();
                     existing.ImportedAtUtc = DateTime.UtcNow;
                     existing.LastObservedUtc = mob.LastObservedUtc;
                     existing.SonarReceivedUtc = mob.SonarReceivedUtc;
@@ -637,6 +685,7 @@ public class TrainManager : IDisposable
     {
         var copy = mob.WithWorld(world);
         copy.Source = HuntRecordSource.Import;
+        copy.ClearReportTimes();
         copy.ImportedAtUtc = DateTime.UtcNow;
         copy.RecordedAtUtc ??= copy.ImportedAtUtc;
         return copy;
@@ -915,6 +964,15 @@ public class TrainManager : IDisposable
             foreach (var mob in records)
             {
                 if (mob == null || !_acceptRecord(mob)) continue;
+                // Before 1.0.0.75 only untouched live snapshots have an unambiguous platform time.
+                if (mob.LastObservedUtc == null && mob.LastSeenUTC != default && mob.RecordedAtUtc.HasValue)
+                {
+                    if (mob.Source == HuntRecordSource.Nest && mob.SonarReceivedUtc == null)
+                        mob.NestUpdatedUtc ??= mob.LastSeenUTC;
+                    if (mob.Source == HuntRecordSource.Sonar && mob.WorldPosition.HasValue &&
+                        mob.RecordedAtUtc == mob.SonarReceivedUtc && mob.LastSeenUTC < mob.SonarReceivedUtc)
+                        mob.SonarUpdatedUtc ??= mob.LastSeenUTC;
+                }
                 // Old local files deliberately stay world 0 instead of inheriting a login world.
                 RememberWorld(new HuntTrainWorld(mob.WorldID, mob.WorldName, mob.DataCenterName, 0));
                 GetOrCreateTrain(mob.WorldID).Add(mob);

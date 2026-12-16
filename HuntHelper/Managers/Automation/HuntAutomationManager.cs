@@ -741,7 +741,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool MarkRecordedTargetDead(PatrolRecordedTarget target) =>
         _trains.MarkPatrolMissingDead(target.WorldId, target.MobId, target.TerritoryId, target.MapId, target.Instance) != null;
 
-    public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) => true;
+    public bool ConfirmRecordedTargetAlive(PatrolRecordedTarget target, Vector3? livePosition) =>
+        _trains.ConfirmPatrolAlive(target.WorldId, target.MobId, target.TerritoryId, target.MapId, target.Instance);
 
     public bool Teleport(PatrolRoute route, out string error) => Teleport(route,
         PlanTeleport(route, route.Points[0], new PatrolOptions()), out error);
