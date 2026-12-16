@@ -14,7 +14,7 @@ public static class HuntRecordInfo
         {
             HuntRecordSource.Scan => "现场扫描",
             HuntRecordSource.Sonar => "Sonar",
-            HuntRecordSource.Nest => "雀窝",
+            HuntRecordSource.Nest => "雀巢",
             HuntRecordSource.Import => "分享码导入",
             _ => "历史记录（来源未知）",
         };

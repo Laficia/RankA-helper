@@ -87,15 +87,20 @@ internal sealed class SonarLiveReader(ICommandManager commands)
         return Read(states, "Values") as IEnumerable;
     }
 
-    private static bool TryCopy(object state, string rank, double lifetimeMs, out SonarLiveEntry entry)
+    internal static bool TryCopy(object state, string rank, double lifetimeMs, out SonarLiveEntry entry)
     {
         entry = default;
         if (Read(state, "LastSeenAgo") is not double age || !double.IsFinite(age) || age > lifetimeMs || age < -60000 ||
             Read(state, "LastSeen") is not double seen || Read(state, "LastFound") is not double found ||
             Read(state, "LastKilled") is not double killed || !double.IsFinite(killed) || killed < 0 ||
-            !double.IsFinite(seen) || !double.IsFinite(found) || found <= killed || seen < found ||
-            seen > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() ||
-            Read(state, "Status")?.ToString() is not ("Found" or "Updated")) return false;
+            !double.IsFinite(seen) || !double.IsFinite(found) || found < 0 || seen < found ||
+            seen > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return false;
+
+        // A tracker keeps LastKilled across spawns. Only the current killed state is evidence
+        // of a death. A kill received without a preceding sighting can have LastFound == 0.
+        var status = Read(state, "Status")?.ToString();
+        var isKill = rank == "A" && status == "Killed" && killed == seen && killed > found;
+        if (!isKill && (status is not ("Found" or "Updated") || found <= killed)) return false;
 
         // RelayState<T>.Relay hides the untyped base property, so request only the derived member.
         var relay = state.GetType().GetProperty("Relay", Public | BindingFlags.DeclaredOnly)?.GetValue(state);
@@ -107,21 +112,27 @@ internal sealed class SonarLiveReader(ICommandManager commands)
             Read(relay, "InstanceId") is not uint instance || instance > 9 ||
             Read(relay, "ActorId") is not uint actor || actor is 0 or 0xE0000000 ||
             // An unpopulated HuntRelay starts with 1/1 HP, even though IsAlive() would be true.
-            Read(relay, "CurrentHp") is not uint hp || hp == 0 ||
+            Read(relay, "CurrentHp") is not uint hp || (hp == 0) != isKill ||
             Read(relay, "MaxHp") is not uint maxHp || maxHp <= 1 || hp > maxHp ||
             Read(relay, "Release")?.ToString() == "Hold") return false;
 
-        // SonarHuntProvider records world coordinates using SwapYZ(), not map flag coordinates.
-        var coords = Read(relay, "Coords");
-        if (Read(coords, "X") is not float x || Read(coords, "Z") is not float y || Read(coords, "Y") is not float z ||
-            !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z) || (x == 0 && y == 0 && z == 0)) return false;
+        var position = default(Vector3);
+        if (!isKill)
+        {
+            // SonarHuntProvider records world coordinates using SwapYZ(), not map flag coordinates.
+            var coords = Read(relay, "Coords");
+            if (Read(coords, "X") is not float x || Read(coords, "Z") is not float y || Read(coords, "Y") is not float z ||
+                !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z) || (x == 0 && y == 0 && z == 0)) return false;
+            position = new(x, y, z);
+        }
 
         // Trackers update in the background. Drop a torn snapshot and try again on the next poll.
         if (!Equals(Read(state, "LastSeen"), seen) || !Equals(Read(state, "LastKilled"), killed) ||
-            !Equals(Read(relay, "ActorId"), actor) || !Equals(Read(relay, "CurrentHp"), hp)) return false;
-        entry = new(id, world, zone, instance, new Vector3(x, y, z),
-            DateTimeOffset.FromUnixTimeMilliseconds((long)found).UtcDateTime,
-            DateTimeOffset.FromUnixTimeMilliseconds((long)seen).UtcDateTime);
+            !Equals(Read(state, "LastFound"), found) || !Equals(Read(relay, "ActorId"), actor) ||
+            !Equals(Read(relay, "CurrentHp"), hp)) return false;
+        var seenUtc = DateTimeOffset.FromUnixTimeMilliseconds((long)seen).UtcDateTime;
+        entry = new(id, world, zone, instance, position,
+            DateTimeOffset.FromUnixTimeMilliseconds((long)found).UtcDateTime, seenUtc, isKill ? seenUtc : null);
         return true;
     }
 

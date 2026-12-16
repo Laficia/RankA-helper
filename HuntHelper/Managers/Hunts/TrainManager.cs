@@ -415,7 +415,7 @@ public class TrainManager : IDisposable
             ? GetAllTrainRecords() : null;
         var worlds = additions.Select(m => m.WorldID).Distinct().ToList();
         if (existingOrder != null) worlds.AddRange(existingOrder.Select(m => m.WorldID));
-        return Change(additions[0].Source == HuntRecordSource.Nest ? "补录雀窝存活点位" : "补录 Sonar 存活点位", worlds, () =>
+        return Change(additions[0].Source == HuntRecordSource.Nest ? "补录雀巢存活点位" : "补录 Sonar 存活点位", worlds, () =>
         {
             foreach (var mob in additions)
             {
@@ -446,7 +446,7 @@ public class TrainManager : IDisposable
         {
             var lastKnown = existing.LastSeenUTC;
             if (existing.LastObservedUtc is { } obs && obs > lastKnown) lastKnown = obs;
-            if (existing.SonarKilledUtc is { } killedAt && killedAt > lastKnown) lastKnown = killedAt;
+            if (existing.LatestKillUtc is { } killedAt && killedAt > lastKnown) lastKnown = killedAt;
             var relayUtc = mob.SonarReceivedUtc ?? mob.LastSeenUTC;
             if (relayUtc - lastKnown >= TimeSpan.FromMinutes(30))
             {
@@ -469,6 +469,32 @@ public class TrainManager : IDisposable
         // A recent map-only announcement cannot revive a dead record or fabricate a height.
         SaveHuntTrainRecord();
         return RelayRecordResult.Updated;
+    }
+
+    // An opening sync is one undoable operation, including when it covers several worlds.
+    internal int ApplyAKillHistory(Dictionary<HuntTrainMob, DateTime> kills, HuntRecordSource source)
+    {
+        if (!CanRecord || kills.Count == 0 || source is not (HuntRecordSource.Sonar or HuntRecordSource.Nest)) return 0;
+        var pending = kills.Where(pair =>
+        {
+            var (row, time) = pair;
+            return ContainsMob(row) && !row.Dead && AllowsRecording(row.WorldID, row.MobID, row.TerritoryID) &&
+                row.LastSeenUTC != default && time > row.LastSeenUTC && time > row.LastObservedUtc.GetValueOrDefault() &&
+                time > row.SonarUpdatedUtc.GetValueOrDefault() && time > row.NestUpdatedUtc.GetValueOrDefault() &&
+                time > row.LatestKillUtc.GetValueOrDefault() && time > row.RestoredUtc.GetValueOrDefault();
+        }).ToArray();
+        if (pending.Length == 0) return 0;
+        return Change(source == HuntRecordSource.Nest ? "雀巢核对 A 怪击杀" : "Sonar 核对 A 怪击杀",
+            pending.Select(pair => pair.Key.WorldID), () =>
+            {
+                foreach (var (row, time) in pending)
+                {
+                    row.Dead = true;
+                    row.DismissedSonarKill = false;
+                    if (source == HuntRecordSource.Nest) row.NestKilledUtc = row.NestUpdatedUtc = time;
+                    else row.SonarKilledUtc = row.SonarUpdatedUtc = time;
+                }
+            }) ? pending.Length : -1;
     }
 
     public bool MarkSonarKilled(HuntTrainMob relay, DateTime receivedUtc, out string failure)
@@ -513,7 +539,7 @@ public class TrainManager : IDisposable
 
     private void UpdateSeenRecord(HuntTrainMob existing, IBattleNpc mob, float? zoneMapCoordSize)
     {
-        if (existing.Dead && existing.HasConfirmedKill && DateTime.UtcNow - existing.SonarKilledUtc!.Value < TimeSpan.FromMinutes(30))
+        if (existing.Dead && existing.HasConfirmedKill && DateTime.UtcNow - existing.LatestKillUtc!.Value < TimeSpan.FromMinutes(30))
             return;
         existing.LastSeenUTC = DateTime.UtcNow;
         existing.Source = HuntRecordSource.Scan;
@@ -732,7 +758,8 @@ public class TrainManager : IDisposable
     private static void RestoreLiving(HuntTrainMob mob)
     {
         mob.Dead = false;
-        if (mob.SonarKilledUtc.HasValue) mob.DismissedSonarKill = true;
+        mob.RestoredUtc = DateTime.UtcNow;
+        if (mob.LatestKillUtc.HasValue) mob.DismissedSonarKill = true;
     }
 
     public int RestoreRecords(IEnumerable<HuntTrainMob> records, bool allWorlds = false)

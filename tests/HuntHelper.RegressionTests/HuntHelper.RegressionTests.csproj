@@ -25,6 +25,8 @@
     <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.cs" Link="Production\SonarChatRecorder.cs" />
     <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.Live.cs" Link="Production\SonarChatRecorder.Live.cs" />
     <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.Nest.cs" Link="Production\SonarChatRecorder.Nest.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\SonarChatRecorder.Kills.cs" Link="Production\SonarChatRecorder.Kills.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\SonarLiveReader.cs" Link="Production\SonarLiveReader.cs" />
     <Compile Include="..\..\HuntHelper\Managers\NestLiveReader.cs" Link="Production\NestLiveReader.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\SonarLiveEntry.cs" Link="Production\SonarLiveEntry.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\EorzeaChatTime.cs" Link="Production\EorzeaChatTime.cs" />

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Numerics;
@@ -13,16 +14,19 @@ namespace HuntHelper.Managers;
 
 // Nest reports map coordinates and the last observation, not world coordinates or first discovery.
 internal readonly record struct NestLiveEntry(uint MobId, uint WorldId, string WorldName, uint TerritoryId,
-    uint Instance, Vector2 Position, DateTime SeenUtc, string Rank = "S");
+    uint Instance, Vector2 Position, DateTime SeenUtc, string Rank = "S", DateTime? KilledUtc = null);
 
-/// <summary>One anonymous snapshot of the public /hunt/live board, shared by both recorders.</summary>
+/// <summary>Shared live snapshot and a separate, bounded A-rank kill history request.</summary>
 internal sealed class NestLiveReader : IDisposable
 {
     private const string Endpoint = "https://nest.garlandtools.cn/api/hunts/snapshot?all_worlds=1&type=hunt";
+    private const string History = "https://nest.garlandtools.cn/api/hunts/history?rank=A&outcome=killed&all_worlds=1&type=hunt&offset=0&limit=200";
+    private const long KillAgeMs = 6 * 60 * 60 * 1000;
+    private const long KillClockSkewMs = 15_000;
     private const long MaxAgeMs = 120_000;
     private const long ClockSkewMs = 10_000;
     private readonly HttpClient client;
-    private int pending;
+    private int pending, pendingKills;
 
     internal NestLiveReader() : this(new HttpClientHandler
     {
@@ -42,7 +46,7 @@ internal sealed class NestLiveReader : IDisposable
     internal async Task<IReadOnlyList<NestLiveEntry>> ReadAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (Interlocked.Exchange(ref pending, 1) != 0) throw new InvalidOperationException("雀窝正在读取。");
+        if (Interlocked.Exchange(ref pending, 1) != 0) throw new InvalidOperationException("雀巢正在读取。");
         try
         {
             var bytes = await client.GetByteArrayAsync(Endpoint, token).ConfigureAwait(false);
@@ -53,9 +57,9 @@ internal sealed class NestLiveReader : IDisposable
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException("读取雀窝超时。", ex);
+            throw new TimeoutException("读取雀巢超时。", ex);
         }
-        catch (JsonException ex) { throw new InvalidDataException("无法识别雀窝实时数据。", ex); }
+        catch (JsonException ex) { throw new InvalidDataException("无法识别雀巢实时数据。", ex); }
         finally { Volatile.Write(ref pending, 0); }
     }
 
@@ -66,11 +70,11 @@ internal sealed class NestLiveReader : IDisposable
         if (root.ValueKind != JsonValueKind.Object || Text(root, "type") != "snapshot" || Text(root, "region") != "cn" ||
             (root.TryGetProperty("world", out var world) && world.ValueKind != JsonValueKind.Null) ||
             !root.TryGetProperty("results", out var rows) || rows.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("雀窝未返回国服实时列表。");
+            throw new InvalidDataException("雀巢未返回国服实时列表。");
 
         long local = utcNow.ToUnixTimeMilliseconds();
         if (!Timestamp(root, "now", out long now) || now < local - MaxAgeMs || now > local + ClockSkewMs)
-            throw new InvalidDataException("雀窝实时数据已过期或系统时间不准确。");
+            throw new InvalidDataException("雀巢实时数据已过期或系统时间不准确。");
 
         // A death report may have no coordinates. Compare identity and time before validating the live payload.
         var newest = new Dictionary<(string Rank, uint Mob, uint World, uint Zone, uint Instance), (long Seen, NestLiveEntry? Entry)>();
@@ -111,6 +115,84 @@ internal sealed class NestLiveReader : IDisposable
         foreach (var row in newest.Values)
             if (row.Entry is { } live) results.Add(live);
         return results;
+    }
+
+    // The history filter uses the public /api/hunts/worlds label (including the trailing 2),
+    // while each returned observation identifies its server by the numeric world ID.
+    private static string? HistoryLabel(uint world) => world switch
+    {
+        1042 => "LaNuoXiYa", 1044 => "HuanYingQunDao", 1060 => "MengYaChi", 1081 => "ShenYiZhiDi",
+        1167 => "HongYuHai", 1173 => "YuZhouHeYin", 1174 => "WoXianXiRan", 1175 => "ChenXiWangZuo",
+        1076 => "BaiJinHuanXiang", 1113 => "LvRenZhanQiao", 1121 => "FuXiaoZhiJian", 1166 => "LongChaoShenDian",
+        1170 => "ChaoFengTing", 1171 => "ShenQuanHen", 1172 => "BaiYinXiang", 1176 => "MengYuBaoJing",
+        1043 => "ZiShuiZhanQiao", 1045 => "MoDuNa", 1106 => "JingYuZhuangYuan", 1169 => "YanXia",
+        1177 => "HaiMaoChaWu", 1178 => "RouFengHaiWan", 1179 => "HuPoYuan",
+        1180 => "TaiYangHaiAn2", 1183 => "YinLeiHu2", 1186 => "YiXiuJiaDe2", 1192 => "ShuiJingTa2",
+        1201 => "HongChaChuan2",
+        _ => null
+    };
+
+    internal async Task<IReadOnlyList<NestLiveEntry>> ReadAKillsAsync(IReadOnlyList<uint> worlds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var selected = worlds.Where(id => HistoryLabel(id) != null).Distinct().ToArray();
+        if (selected.Length == 0) return [];
+        if (Interlocked.Exchange(ref pendingKills, 1) != 0) throw new InvalidOperationException("雀巢击杀记录正在读取。");
+        try
+        {
+            // One page for the whole selection. A partial history is never evidence of a death.
+            var from = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - KillAgeMs;
+            var labels = string.Join(",", selected.Select(HistoryLabel));
+            var uri = FormattableString.Invariant($"{History}&from={from}&worlds={labels}");
+            var bytes = await client.GetByteArrayAsync(uri, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            var entries = ParseAKills(bytes, DateTimeOffset.UtcNow);
+            token.ThrowIfCancellationRequested();
+            return entries.Where(e => selected.Contains(e.WorldId)).ToArray();
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("读取雀巢击杀记录超时。", ex);
+        }
+        catch (JsonException ex) { throw new InvalidDataException("无法识别雀巢击杀记录。", ex); }
+        finally { Volatile.Write(ref pendingKills, 0); }
+    }
+
+    internal static IReadOnlyList<NestLiveEntry> ParseAKills(ReadOnlyMemory<byte> bytes, DateTimeOffset utcNow)
+    {
+        using var document = JsonDocument.Parse(bytes);
+        var root = document.RootElement;
+        var local = utcNow.ToUnixTimeMilliseconds();
+        if (root.ValueKind != JsonValueKind.Object || Text(root, "type") != "history" || Text(root, "region") != "cn" ||
+            (root.TryGetProperty("world", out var world) && world.ValueKind != JsonValueKind.Null) ||
+            !root.TryGetProperty("results", out var rows) || rows.ValueKind != JsonValueKind.Array ||
+            !Timestamp(root, "now", out var now) || now < local - MaxAgeMs || now > local + KillClockSkewMs)
+            throw new InvalidDataException("雀巢未返回有效的国服击杀记录。");
+
+        var latest = new Dictionary<(uint Mob, uint World, uint Zone, uint Instance), NestLiveEntry>();
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object || Text(row, "type") != "hunt" || Text(row, "rank") != "A" ||
+                !row.TryGetProperty("isFinished", out var finished) || finished.ValueKind != JsonValueKind.True ||
+                Text(row, "endedReason") != "killed" ||
+                (row.TryGetProperty("progress", out _) && (!Number(row, "progress", out var hp) || hp != 0)) ||
+                !Timestamp(row, "endedAt", out var ended) ||
+                ended < now - KillAgeMs || ended > now + KillClockSkewMs ||
+                ended < local - KillAgeMs || ended > local + KillClockSkewMs ||
+                !Id(row, "rawId", out var mob) || mob == 0 ||
+                !Id(row, "worldId", out var server) || server is 0 or > ushort.MaxValue ||
+                !Id(row, "territoryId", out var zone) || zone is 0 or > ushort.MaxValue ||
+                Text(row, "worldName") is not { Length: > 0 and <= 32 } name || string.IsNullOrWhiteSpace(name)) continue;
+            uint instance = 0;
+            if (Text(row, "instance") != "" && (!Id(row, "instance", out instance) || instance > 9)) continue;
+            var key = (mob, server, zone, instance);
+            var killed = DateTimeOffset.FromUnixTimeMilliseconds(ended).UtcDateTime;
+            if (latest.TryGetValue(key, out var previous) && previous.SeenUtc >= killed) continue;
+            var position = Number(row, "x", out var x) && x is >= 1 and <= 100 &&
+                Number(row, "y", out var y) && y is >= 1 and <= 100 ? new Vector2(x, y) : default;
+            latest[key] = new(mob, server, name, zone, instance, position, killed, "A", killed);
+        }
+        return latest.Values.ToArray();
     }
 
     private static string? Text(JsonElement row, string key) =>

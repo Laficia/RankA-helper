@@ -406,18 +406,19 @@ public partial class HuntTrainUI : IDisposable
                 : "开录时补录 Sonar 存活列表，之后接收聊天播报。只收所选服和版本，找怪时按任务地图筛选。");
 
             var nest = _settings.HuntTrainCaptureNest;
-            if (ImGui.Checkbox($"录制雀窝的存活 {_rankLabel} 怪", ref nest))
+            if (ImGui.Checkbox($"录制雀巢的存活 {_rankLabel} 怪", ref nest))
             { _settings.HuntTrainCaptureNest = nest; changed = true; }
             ImGuiUtil.ImGui_HoveredToolTip(_isS
-                ? "开录时读取雀窝全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
+                ? "开录时读取雀巢全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
                 : "每 30 秒读取录制范围内近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。");
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
-            if (ImGui.Checkbox($"同步 Sonar {_rankLabel} 怪击杀标记", ref syncKills))
+            if (ImGui.Checkbox(_isS ? "同步 Sonar S 怪击杀标记" : "同步 A 怪击杀标记", ref syncKills))
             {
                 if (_isS) _config.SonarSyncSKills = syncKills;
                 else _config.SonarSyncAKills = syncKills;
                 changed = true;
             }
+            if (!_isS) ImGuiUtil.ImGui_HoveredToolTip("开录时按所选服务器和版本核对已录入的 A 怪。\n使用已开启的 Sonar 和雀巢，雀巢击杀查询间隔至少 2 分钟。\nSonar 聊天击杀播报仍可在停录时同步。");
             var monitor = _isS ? _config.HuntSDeathMonitoring : _config.HuntDeathMonitoring;
             if (ImGui.Checkbox($"自动监测 {_rankLabel} 怪死亡", ref monitor))
             {

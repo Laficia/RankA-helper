@@ -38,7 +38,7 @@ internal static partial class SonarEventChecks
         var added = f.S.GetAllTrainRecords().Single();
         if (added.Source != HuntRecordSource.Nest || added.Dead || added.SonarReceivedUtc.HasValue ||
             added.WorldPosition.HasValue || added.LastObservedUtc.HasValue || added.LastSeenUTC != row.SeenUtc ||
-            added.NestUpdatedUtc != row.SeenUtc || !HuntRecordInfo.Describe(added).Contains("雀窝"))
+            added.NestUpdatedUtc != row.SeenUtc || !HuntRecordInfo.Describe(added).Contains("雀巢"))
             throw new Exception("Nest must not fabricate a Sonar event or a live scan");
         var shared = ExportImport.Import(f.S.ExportAllTrains(), new List<HuntTrainMob>()).Single();
         if (shared.Source == HuntRecordSource.Nest || shared.WorldID != row.WorldId || shared.MapID != 30 ||
@@ -139,7 +139,7 @@ internal static partial class SonarEventChecks
         f.Recorder.TickSRecording(1);
         late.SetResult([NestSample()]);
         f.Recorder.TickSRecording(2);
-        if (!token.IsCancellationRequested || f.S.GetAllTrainRecords().Count > 0 || f.Recorder.CombinedSStatus.Contains("雀窝"))
+        if (!token.IsCancellationRequested || f.S.GetAllTrainRecords().Count > 0 || f.Recorder.CombinedSStatus.Contains("雀巢"))
             throw new Exception("Result arrived after stop");
         f.Recorder.ReadNest = _ => Task.FromResult<IReadOnlyList<NestLiveEntry>>([NestSample()]);
         f.S.RecordTrain = true;

@@ -41,10 +41,16 @@ public partial class HuntTrainMob
     public DateTime? SonarUpdatedUtc { get; set; }
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public DateTime? NestUpdatedUtc { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    internal DateTime? NestKilledUtc { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    internal DateTime? RestoredUtc { get; set; }
+    [JsonIgnore]
+    internal DateTime? LatestKillUtc => NestKilledUtc > SonarKilledUtc.GetValueOrDefault() ? NestKilledUtc : SonarKilledUtc;
 
     internal void ClearReportTimes()
     {
-        SonarUpdatedUtc = NestUpdatedUtc = null;
+        SonarUpdatedUtc = NestUpdatedUtc = NestKilledUtc = RestoredUtc = null;
     }
 
     internal bool RefreshReportTime(HuntTrainMob report)
@@ -64,7 +70,7 @@ public partial class HuntTrainMob
     internal bool DismissedSonarKill { get; set; }
 
     [JsonIgnore]
-    internal bool HasConfirmedKill => !DismissedSonarKill && SonarKilledUtc is { } killed &&
+    internal bool HasConfirmedKill => !DismissedSonarKill && LatestKillUtc is { } killed &&
         (LastObservedUtc ?? LastSeenUTC) <= killed;
 
 
@@ -74,7 +80,8 @@ public partial class HuntTrainMob
 
     internal HuntTrainMob ForSharing()
     {
-        if (SonarUpdatedUtc == null && NestUpdatedUtc == null && !DismissedSonarKill && Source != HuntRecordSource.Nest && !STrainOrder.HasValue && !ShouldSerializeTriggerName() && !ShouldSerializeTriggerWorldID() &&
+        if (SonarUpdatedUtc == null && NestUpdatedUtc == null && NestKilledUtc == null && RestoredUtc == null &&
+            !DismissedSonarKill && Source != HuntRecordSource.Nest && !STrainOrder.HasValue && !ShouldSerializeTriggerName() && !ShouldSerializeTriggerWorldID() &&
             !ShouldSerializeTriggerWorldName() && AdditionalTriggers == null) return this;
         var copy = (HuntTrainMob)MemberwiseClone();
         copy.ClearTrigger();
@@ -148,6 +155,8 @@ public partial class HuntTrainMob
         {
             SonarUpdatedUtc = world.WorldID == WorldID ? SonarUpdatedUtc : null,
             NestUpdatedUtc = world.WorldID == WorldID ? NestUpdatedUtc : null,
+            NestKilledUtc = world.WorldID == WorldID ? NestKilledUtc : null,
+            RestoredUtc = world.WorldID == WorldID ? RestoredUtc : null,
         };
 }
 
