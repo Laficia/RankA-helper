@@ -9,7 +9,7 @@ internal sealed record NativeTrainTab(uint Id, string Text, bool Selected);
 internal sealed record NativeTrainRow(string Key, uint Territory, uint Instance, string Map, string Name,
     bool Missing, bool Dead, bool Selected, bool CanTeleport, bool CanMove, string MoveReason, string Tooltip,
     string TeleportTooltip = "", uint WorldId = 0, string WorldName = "",
-    bool IsLeaderCurrent = false, string Trigger = "");
+    bool IsLeaderCurrent = false, string Trigger = "", bool TravelTarget = false);
 internal sealed record TrainLeaderView(bool Enabled, string CurrentKey, string Current, string Next,
     string Clock, string Countdown, string Progress, bool CanUndo, string Feedback, bool CanReport,
     bool CanNext = false, string CurrentTrigger = "", string NextTrigger = "", string RoutePreview = "", bool StartsCountdown = false,

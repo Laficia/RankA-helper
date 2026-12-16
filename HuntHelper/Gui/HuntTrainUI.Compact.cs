@@ -352,8 +352,9 @@ public partial class HuntTrainUI
             }
             ImGui.TableSetColumnIndex(actionColumn);
             if (stackedWorld) ImGui.SetCursorPosY(rowY + (innerHeight - buttonSize.Y) / 2);
-            var teleportProblem = _automation.GetHuntTeleportProblem(mob);
-            if (DrawCompactAction(rowAction, "传送", buttonSize, teleportProblem.Length == 0, TeleportTooltip(mob, teleportProblem)))
+            var teleportProblem = _automation.GetHuntTeleportProblem(mob, !_isS);
+            var travelLabel = _automation.IsTravelTarget(mob) ? "取消" : "传送";
+            if (DrawCompactAction(rowAction, travelLabel, buttonSize, teleportProblem.Length == 0, TeleportTooltip(mob, teleportProblem)))
                 TeleportRecord(mob, false);
             ImGui.SameLine();
             var reason = GetMoveProblem(mob);

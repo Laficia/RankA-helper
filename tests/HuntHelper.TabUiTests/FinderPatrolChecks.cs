@@ -59,6 +59,16 @@ internal static class FinderPatrolChecks
             config.HuntFinderWorlds.SequenceEqual([9999u]) && config.Saves == 0,
             "Stopping must not restart patrol or change the finder selection");
         Console.WriteLine("PASS Native one-click A patrol ignores filters, preserves selections and has one fixed toolbar at minimum size");
+        finder.NativeDispatch(new("travel-provider", "DR"));
+        Check(config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR && config.Saves == 1,
+            "An idle switch to DR must be saved");
+        finder.NativeDispatch(new("travel-provider", "Lifestream"));
+        var switched = finder.NativeSnapshot();
+        Check(config.HuntFinderTravelProvider == HuntWorldTravelProvider.Lifestream && config.Saves == 2 &&
+            switched.Rows.Single(r => r.Key == "travel-provider").Value == "Lifestream" &&
+            switched.Status.Contains("Lifestream") && !switched.Status.Contains("DR") &&
+            switched.Rows.Single(r => r.Key == "mode").Value == "dr", "Travel changes must not change navigation");
+        Console.WriteLine("PASS Finder switches back to Lifestream independently of DR navigation and clears previous travel feedback");
         CheckQuickRecording();
         CheckNativeRecording();
 

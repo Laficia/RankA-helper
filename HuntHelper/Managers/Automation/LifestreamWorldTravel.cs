@@ -11,21 +11,63 @@ public sealed class LifestreamWorldTravel : IPatrolWorldTravel
 {
     private readonly ICallGateSubscriber<bool> _busy;
     private readonly ICallGateSubscriber<uint, bool> _changeId;
+    private readonly ICallGateSubscriber<uint, byte, bool> _teleport;
     private readonly ICallGateSubscriber<string, bool> _change, _sameDc, _crossDc;
     private readonly ICallGateSubscriber<object> _abort;
     private bool ownsBusyQueue;
+    private readonly Func<bool>? replacedSelector;
+    private readonly Func<long> clock;
+    private long? selectorSince;
 
-    public LifestreamWorldTravel(IDalamudPluginInterface plugin)
+    public LifestreamWorldTravel(IDalamudPluginInterface plugin, Func<bool>? replacedSelector = null, Func<long>? clock = null)
     {
+        this.replacedSelector = replacedSelector;
+        this.clock = clock ?? (() => Environment.TickCount64);
         _busy = plugin.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         _changeId = plugin.GetIpcSubscriber<uint, bool>("Lifestream.ChangeWorldById");
+        _teleport = plugin.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport");
         _change = plugin.GetIpcSubscriber<string, bool>("Lifestream.ChangeWorld");
         _sameDc = plugin.GetIpcSubscriber<string, bool>("Lifestream.CanVisitSameDC");
         _crossDc = plugin.GetIpcSubscriber<string, bool>("Lifestream.CanVisitCrossDC");
         _abort = plugin.GetIpcSubscriber<object>("Lifestream.Abort");
     }
-    public string Error => !_busy.HasFunction || !_abort.HasAction || (!_changeId.HasFunction && !_change.HasFunction) || !_sameDc.HasFunction || !_crossDc.HasFunction
-        ? "多服务器找怪需要下载并启用国服 Lifestream（API 15，含跨服 IPC）" : string.Empty;
+    // null means no IPC. A refusal or exception must never result in a second
+    // transmission through the game's native Telepo service.
+    internal bool? TeleportCrystal(uint id)
+    {
+        if (id == 0) return false;
+        try
+        {
+            if (!_teleport.HasFunction) return null;
+            return !Busy && _teleport.InvokeFunc(id, (byte)0);
+        }
+        catch (Exception ex)
+        {
+            PluginLog.Warning(ex, "Lifestream crystal teleport failed");
+            return false;
+        }
+    }
+    public string Error
+    {
+        get
+        {
+            if (!_busy.HasFunction || !_abort.HasAction || (!_changeId.HasFunction && !_change.HasFunction) ||
+                !_sameDc.HasFunction || !_crossDc.HasFunction)
+                return "跨服需要下载并启用国服 Lifestream（API 15，含跨服 IPC）";
+            // Lifestream needs WorldTravelSelect. Do not change DR settings, or
+            // infer a conflict just because DR is installed or its module enabled.
+            if (!ownsBusyQueue || replacedSelector?.Invoke() != true)
+            {
+                selectorSince = null;
+                return "";
+            }
+            var now = clock();
+            selectorSince ??= now;
+            return now - selectorSince.Value >= 3000 && Busy
+                ? "Lifestream 无法选服，检测到 DR 选服窗口。请关闭 DR「快捷跨界传送」的「替换游戏原生的跨界传送界面」后重试，或切换跨服方式为 DR。"
+                : "";
+        }
+    }
     public bool Busy
     {
         get
@@ -70,7 +112,11 @@ public sealed class LifestreamWorldTravel : IPatrolWorldTravel
     }
     string IPatrolWorldTravel.Name => "Lifestream";
     string IPatrolWorldTravel.StopHint => string.Empty;
-    public void ReleaseOwnedRequest() => ownsBusyQueue = false;
+    public void ReleaseOwnedRequest()
+    {
+        ownsBusyQueue = false;
+        selectorSince = null;
+    }
 
     public void AbortOwnedRequest()
     {

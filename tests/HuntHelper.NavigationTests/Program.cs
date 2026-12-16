@@ -8,6 +8,7 @@ internal static class Program
     {
         Run("Nearby player counts follow the character across areas, share a sample, and pause when hidden", NearbyPlayerChecks.Run);
         LifestreamChecks.Run(Run);
+        CombatTeleportChecks.Run(Run);
         DRWorldTravelChecks.Run(Run);
         DRPathChecks.Run(Run);
         PatrolFloorChecks.Run(Run);

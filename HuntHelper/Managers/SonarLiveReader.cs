@@ -8,36 +8,60 @@ using System.Reflection;
 
 namespace HuntHelper.Managers;
 
-/// <summary>Copies hunt data already held by the local Sonar plugin. Never dispatches a command or subscribes to Sonar.</summary>
+/// <summary>Requests fresh data through Sonar and reads its local hunt tracker on the game thread.</summary>
 internal sealed class SonarLiveReader(ICommandManager commands)
 {
     private const BindingFlags Public = BindingFlags.Public | BindingFlags.Instance;
 
+    // Resolve the live command owner on every access. Sonar can be reloaded independently.
+    private object? Client(out object? host, out string error)
+    {
+        host = null;
+        if (!commands.Commands.TryGetValue("/sonar", out var command) || command.Handler.Target is not { } target)
+        {
+            error = "Sonar 未加载";
+            return null;
+        }
+        host = target;
+        var type = host.GetType();
+        error = "当前 Sonar 版本不支持读取狩猎列表";
+        if (type.FullName != "SonarPlugin.SonarCommands" || type.Assembly.GetName().Name != "SonarPlugin") return null;
+        return type.GetProperty("Client", Public | BindingFlags.NonPublic)?.GetValue(host);
+    }
+
+    internal SonarRelayRequest TryRequestRelayData()
+    {
+        try
+        {
+            var client = Client(out _, out _);
+            if (client == null || Read(Read(client, "Connection"), "IsConnected") is not true)
+                return SonarRelayRequest.Unavailable;
+            var request = client.GetType().GetMethod("RequestRelayData", Public, null, Type.EmptyTypes, null);
+            if (request == null || request.ReturnType != typeof(void) || request.ContainsGenericParameters)
+                return SonarRelayRequest.Unavailable;
+
+            // 15.757/15.758 Debug → Request Relay Data also changes and saves the user's
+            // hunt/FATE preferences. Only invoke the request itself and respect existing filters.
+            var limited = Read(Read(Read(client, "Configuration"), "HuntConfig"), "TrackAll") is false;
+            request.Invoke(client, null);
+            return limited ? SonarRelayRequest.Filtered : SonarRelayRequest.Sent;
+        }
+        catch (Exception)
+        {
+            return SonarRelayRequest.Unavailable;
+        }
+    }
+
     internal bool TryRead(bool sRank, out List<SonarLiveEntry> entries, out string error)
     {
         entries = [];
-        error = "";
         try
         {
-            if (!commands.Commands.TryGetValue("/sonar", out var command) || command.Handler.Target is not { } host)
-            {
-                error = "Sonar 未加载";
-                return false;
-            }
-
-            // Sonar 15.757 exposes no IPC for listing hunts. Its registered delegate belongs to
-            // SonarCommands. Only the two root properties are private. Don't retain plugin objects
-            // or reflection handles across calls, as Sonar may be reloaded independently.
-            var type = host.GetType();
-            if (type.FullName != "SonarPlugin.SonarCommands" || type.Assembly.GetName().Name != "SonarPlugin" ||
-                HuntStates(type.GetProperty("Client", Public | BindingFlags.NonPublic)?.GetValue(host)) is not { } states)
-            {
-                error = "当前 Sonar 版本不支持读取狩猎列表";
-                return false;
-            }
+            if (HuntStates(Client(out var host, out error)) is not { } states || host == null) return false;
+            error = "";
 
             // Match Sonar's display lifetime for S and A hunts, not its shorter B-rank timer.
-            var plugin = type.GetProperty("Plugin", Public | BindingFlags.NonPublic)?.GetValue(host);
+            var plugin = host.GetType().GetProperty("Plugin", Public | BindingFlags.NonPublic)?.GetValue(host);
             var timer = Read(Read(plugin, "Configuration"), "DisplayHuntUpdateTimer");
             var lifetimeMs = 1000d * (timer is int seconds ? Math.Clamp(seconds, 60, 604800) : 3600);
             var rank = sRank ? "S" : "A";

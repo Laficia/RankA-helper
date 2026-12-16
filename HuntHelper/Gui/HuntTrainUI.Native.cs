@@ -74,12 +74,12 @@ public partial class HuntTrainUI
             var mob = records[index];
             var mapName = MapHelpers.GetMapName(mob.TerritoryID);
             var reason = GetMoveProblem(mob);
-            var teleportProblem = _automation.GetHuntTeleportProblem(mob);
+            var teleportProblem = _automation.GetHuntTeleportProblem(mob, !_isS);
             return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, mapName,
                 mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
                 reason, $"{mob.WorldName} · {mapName} ({mob.Position.X:0.0}, {mob.Position.Y:0.0})\n{HuntRecordInfo.Describe(mob)}",
                 TeleportTooltip(mob, teleportProblem), mob.WorldID, mob.WorldName,
-                IsLeaderCurrent(mob), TriggerLabel(mob));
+                IsLeaderCurrent(mob), TriggerLabel(mob), _automation.IsTravelTarget(mob));
         }).ToList();
         if (!AllWorldsSelected && rows.Count > 0 && _settings.HuntTrainShowMissingRoster && version is >= 2)
         {

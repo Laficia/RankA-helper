@@ -169,11 +169,13 @@ namespace HuntHelper
                 new TextCoordinateChat(new ChatCoordinateMaps(dataManager, clientState)),
                 () => Configuration.ConvertTextMapCoordinates && clientState.IsLoggedIn, gameGui);
             Automation = new HuntAutomationManager(clientState, playerState, objectTable, condition, aeth, dataManager,
-                TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, SRankManager);
+                TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, gameGui, SRankManager);
+            var sonarReader = new SonarLiveReader(commandManager);
             SonarRecorder = new SonarChatRecorder(chatGui, clientState, dataManager, HuntManager, TrainManager, SRankManager,
                 Configuration, Automation.GetMapInstances)
             {
-                ReadSnapshot = new SonarLiveReader(commandManager).TryRead,
+                ReadSnapshot = sonarReader.TryRead,
+                RequestRelayData = sonarReader.TryRequestRelayData,
                 NestReader = new NestLiveReader(),
                 ResolveMap = territory =>
                 {
