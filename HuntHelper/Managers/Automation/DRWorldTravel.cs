@@ -1,6 +1,7 @@
 using System;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Services;
 using HuntHelper.Managers.Hunts.Models;
 
 namespace HuntHelper.Managers.Automation;
@@ -9,7 +10,9 @@ namespace HuntHelper.Managers.Automation;
 public sealed class DRWorldTravel : IPatrolWorldTravel
 {
     private readonly ICallGateSubscriber<string, bool?> enabled;
-    private readonly Func<string, bool> command;
+    private const string RootCommand = "/pdr";
+    private const string TravelCommand = RootCommand + " worldtravel";
+    private readonly ICommandManager commands;
     private readonly Func<(uint World, bool Ready)> context;
     private readonly Func<bool> gameBusy;
     private readonly Func<long> clock;
@@ -17,11 +20,11 @@ public sealed class DRWorldTravel : IPatrolWorldTravel
     private long arrivedAt;
     public const string StopHint = "已提交的跨服任务请在 DR 中停止";
 
-    public DRWorldTravel(IDalamudPluginInterface plugin, Func<string, bool> command,
+    public DRWorldTravel(IDalamudPluginInterface plugin, ICommandManager commands,
         Func<(uint World, bool Ready)> context, Func<bool> gameBusy, Func<long>? clock = null)
     {
         enabled = plugin.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled");
-        this.command = command; this.context = context; this.gameBusy = gameBusy;
+        this.commands = commands; this.context = context; this.gameBusy = gameBusy;
         this.clock = clock ?? (() => Environment.TickCount64);
     }
 
@@ -31,8 +34,26 @@ public sealed class DRWorldTravel : IPatrolWorldTravel
         {
             try
             {
-                return enabled.HasFunction && enabled.InvokeFunc("FastWorldTravel") == true ? "" :
-                    "请安装 Daily Routines 并启用「快捷跨界传送」模块";
+                if (!commands.Commands.TryGetValue(RootCommand, out var root))
+                    return "未检测到 /pdr，请安装并启用 Daily Routines";
+
+                // DR 2.3 uses hashed module identifiers. OmenTools rebuilds the
+                // registered /pdr help whenever a subcommand is added or removed.
+                // Match the exact entry, never a mention in another command's help.
+                var hasList = false;
+                foreach (var line in root.HelpMessage.AsSpan().EnumerateLines())
+                {
+                    var entry = line.TrimStart();
+                    if (!entry.StartsWith(RootCommand + " ", StringComparison.Ordinal)) continue;
+                    var separator = entry.IndexOf(" →", StringComparison.Ordinal);
+                    if (separator < 0) continue;
+                    hasList = true;
+                    if (entry[..separator].Equals(TravelCommand, StringComparison.Ordinal)) return "";
+                }
+
+                // Older builds can expose the module state without listing commands.
+                if (!hasList && enabled.HasFunction && enabled.InvokeFunc("FastWorldTravel") == true) return "";
+                return "未检测到 /pdr worldtravel，请在 Daily Routines 中启用「快捷跨界传送」";
             }
             catch { return "DR 跨服接口不可用，请确认 Daily Routines 已加载并启用「快捷跨界传送」"; }
         }
@@ -69,7 +90,7 @@ public sealed class DRWorldTravel : IPatrolWorldTravel
         try
         {
             // The module explicitly accepts numeric world IDs, avoiding fuzzy name matches.
-            if (!command("/pdr worldtravel " + world.WorldID))
+            if (!commands.ProcessCommand(TravelCommand + " " + world.WorldID))
             { error = "DR 跨服命令未被接收，请确认「快捷跨界传送」已启用"; return false; }
             target = world.WorldID; arrivedAt = 0;
             return true;

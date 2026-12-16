@@ -484,14 +484,24 @@ public partial class HuntTrainUI : IDisposable
         _trainManager.OpenMap(_mobList[index], true);
     }
 
-    private string TeleportTooltip(HuntTrainMob mob, string problem) => problem.Length != 0 ? problem :
-        CanTeleport(mob) ? "传送至最近的已解锁水晶" : $"通过 DR 前往「{mob.WorldName}」，到服后传送至最近的已解锁水晶";
+    private string TeleportTooltip(HuntTrainMob mob, string problem)
+    {
+        if (problem.Length != 0) return problem;
+        if (_automation.IsTravelTarget(mob))
+            return _automation.HasQueuedTeleport ? "取消预存传送" : "取消到服后的水晶传送。需要时请在跨服插件中停止换服。";
+        var action = CanTeleport(mob) ? "传送至最近的已解锁水晶"
+            : $"通过 {_automation.WorldTravelName} 前往「{mob.WorldName}」，到服后传送至最近的已解锁水晶";
+        if (_isS) return action;
+        if (_automation.HasQueuedTeleport) return $"替换预存目标，脱战后{action}";
+        return _automation.InCombat ? $"预存传送，脱战后{action}" : action;
+    }
 
     private void TeleportRecord(HuntTrainMob mob, bool openMap)
     {
-        var accepted = _automation.TryHuntTeleport(mob, out var error);
+        var cancelling = _automation.IsTravelTarget(mob);
+        var accepted = _automation.TryHuntTeleport(mob, !_isS, out var error);
         _trainActionMessage = error;
-        if (accepted && openMap) _trainManager.OpenMap(mob, true);
+        if (accepted && !cancelling && openMap) _trainManager.OpenMap(mob, true);
     }
 
     private string GetMoveProblem(HuntTrainMob mob)

@@ -49,8 +49,9 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly DRWorldTravel _drTravel;
     private readonly LifestreamWorldTravel _lifestreamTravel;
     private IPatrolWorldTravel? _pendingTravel;
-    private IPatrolWorldTravel PatrolTravel => _pendingTravel ??
-        (_config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR ? (IPatrolWorldTravel)_drTravel : _lifestreamTravel);
+    private IPatrolWorldTravel SelectedTravel => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR
+        ? _drTravel : _lifestreamTravel;
+    private IPatrolWorldTravel PatrolTravel => _pendingTravel ?? SelectedTravel;
     private readonly HuntCrystalTravel _crystalTravel;
     private IReadOnlyDictionary<uint, HuntTrainWorld> _teleportWorlds = new Dictionary<uint, HuntTrainWorld>();
     private uint _teleportCatalogWorld;
@@ -59,8 +60,12 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly Dictionary<uint, string> _huntWorldAvailability = new();
     private HashSet<uint> _huntUnlockedCrystals = new();
     private uint _huntAvailabilityWorld;
+    private IPatrolWorldTravel? _huntAvailabilityProvider;
     private long _nextHuntAvailabilityRefresh;
     public bool CrystalTravelPending => _crystalTravel.Busy;
+    public bool IsTravelTarget(HuntTrainMob mob) => ReferenceEquals(_crystalTravel.ActiveRecord, mob);
+    public bool HasQueuedTeleport => _crystalTravel.QueuedRecord != null;
+    public bool InCombat => _condition[ConditionFlag.InCombat];
     public string CrystalTravelStatus => _crystalTravel.Status;
     public string WorldTravelName => PatrolTravel.Name;
     public string WorldTravelError => PatrolTravel.Error;
@@ -71,6 +76,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool ChangeWorld(HuntTrainWorld world, out string error)
     {
         var provider = PatrolTravel;
+        PluginLog.Log($"[找怪] 跨服请求 {provider.Name} → {world.WorldID}");
         if (!provider.Change(world, out error)) return false;
         _pendingTravel = provider;
         return true;
@@ -119,16 +125,19 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool Navigating => _navigation.OwnsMovement;
     public bool NavigationInterrupted => _navigation.Interrupted;
     public string NavigationMessage => _navigation.LastMessage;
+    private bool AreaReady => _player.IsLoaded && _objects.LocalPlayer != null && _client.TerritoryType != 0 &&
+        _client.MapId != 0 && !_condition[ConditionFlag.BetweenAreas] && !_condition[ConditionFlag.BetweenAreas51];
+    private bool VisitingWorld => _condition[ConditionFlag.WaitingToVisitOtherWorld] ||
+        _condition[ConditionFlag.ReadyingVisitOtherWorld];
     public PatrolContext Context => new(_player.CurrentWorld.RowId, _client.TerritoryType, _client.MapId,
         MapHelpers.CurrentInstance, _objects.LocalPlayer?.Position ?? Vector3.Zero,
         _client.IsLoggedIn,
-        _player.IsLoaded && _objects.LocalPlayer != null && _client.TerritoryType != 0 && _client.MapId != 0 && !_condition[ConditionFlag.BetweenAreas] &&
-        !_condition[ConditionFlag.BetweenAreas51] && (_coverageRange.Active || !_condition[ConditionFlag.Casting]),
+        AreaReady && (_coverageRange.Active || !_condition[ConditionFlag.Casting]),
         _condition[ConditionFlag.InCombat], _objects.LocalPlayer?.IsDead ?? false);
 
     public HuntAutomationManager(IClientState client, IPlayerState player, IObjectTable objects, ICondition condition,
         IAetheryteList aetherytes, IDataManager data, TrainManager trains, HuntManager hunts, NavigationManager navigation,
-        MapDataManager maps, Configuration config, IDalamudPluginInterface pluginInterface, IGameConfig gameConfig, IFramework framework, ICommandManager commands, TrainManager? sTrains = null)
+        MapDataManager maps, Configuration config, IDalamudPluginInterface pluginInterface, IGameConfig gameConfig, IFramework framework, ICommandManager commands, IGameGui gameGui, TrainManager? sTrains = null)
     {
         _client = client; _player = player; _objects = objects; _condition = condition; _aetherytes = aetherytes;
         _data = data; _trains = trains; _hunts = hunts; _navigation = navigation; _config = config;
@@ -140,11 +149,13 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         _coverageRange = new(ReadCoverageRange, ApplyCoverageRange);
         _gameConfig.SystemChanged += OnSystemConfigChanged;
         _coverageDataPath = Path.Combine(pluginInterface.AssemblyLocation.Directory!.FullName, "Data", "DRSpawnPoints.json");
-        _lifestreamTravel = new(pluginInterface);
-        _drTravel = new(pluginInterface, commands.ProcessCommand,
+        _lifestreamTravel = new(pluginInterface, () => _client.IsLoggedIn && AreaReady && !VisitingWorld &&
+            gameGui.GetAddonByName("DRFastWorldTravel") is { IsNull: false, IsVisible: true } &&
+            gameGui.GetAddonByName("WorldTravelSelect") is not { IsNull: false, IsVisible: true });
+        _drTravel = new(pluginInterface, commands,
             () => { var c = Context; return (c.World, c.LoggedIn && c.Ready); },
-            () => _condition[ConditionFlag.WaitingToVisitOtherWorld] || _condition[ConditionFlag.ReadyingVisitOtherWorld]);
-        _crystalTravel = new(_drTravel, SendHuntCrystal);
+            () => VisitingWorld);
+        _crystalTravel = new(() => SelectedTravel, SendHuntCrystal);
         _sTrains = sTrains;
         if (_sTrains != null) _sTrains.ManualDeadStateChanged += _sDeaths.ManualChange;
         Session = new(this);
@@ -411,12 +422,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             {
                 try
                 {
-                    var context = Context;
-                    _crystalTravel.Tick(context.World, context.LoggedIn && context.Ready, !context.InCombat && !context.Dead, now);
+                    TickHuntTeleport(Context, now);
                 }
                 catch (Exception ex)
                 {
-                    _crystalTravel.Cancel("跨服传送出现异常，请检查 DR 跨服状态");
+                    _crystalTravel.Cancel("传送失败，请检查角色状态和跨服插件");
                     PluginLog.Warning(ex, "Hunt crystal travel failed");
                 }
             }
@@ -481,20 +491,52 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         return crystals;
     }
 
-    public string GetHuntTeleportProblem(HuntTrainMob mob)
+    private CombatTravelOrigin TravelOrigin(PatrolContext context) =>
+        new(_player.IsLoaded ? _player.ContentId : 0, context.World, context.Territory, context.Instance);
+
+    private static unsafe bool TeleportActionReady()
     {
-        var problem = GetHuntTravelContextProblem(mob, out var currentWorld);
+        var actions = ActionManager.Instance();
+        return actions != null && actions->AnimationLock <= 0 && actions->GetActionStatus(ActionType.Action, 5) == 0;
+    }
+
+    private void TickHuntTeleport(PatrolContext context, long now)
+    {
+        if (_crystalTravel.ActiveRecord is { } target &&
+            !_trains.GetTrainRecords(target.WorldID).Contains(target) &&
+            _sTrains?.GetTrainRecords(target.WorldID).Contains(target) != true)
+        {
+            _crystalTravel.CancelContinuation();
+            return;
+        }
+        var ready = context.LoggedIn && context.Ready && !VisitingWorld;
+        var canTeleport = ready && !context.InCombat && !context.Dead && TeleportActionReady();
+        if (HasQueuedTeleport)
+        {
+            var valid = context.LoggedIn && AreaReady && !context.Dead && !Session.Active && !_navigation.OwnsMovement &&
+                !VisitingWorld;
+            _crystalTravel.TickCombat(TravelOrigin(context), valid, canTeleport && !_lifestreamTravel.Busy, now);
+            return;
+        }
+        _crystalTravel.Tick(context.World, ready, canTeleport, now);
+    }
+
+    public string GetHuntTeleportProblem(HuntTrainMob mob, bool isA)
+    {
+        if (IsTravelTarget(mob)) return "";
+        var problem = GetHuntTravelContextProblem(mob, isA, out var currentWorld);
         if (problem.Length != 0) return problem;
 
         // Rendering multiple rows must share the same native aetheryte list and
-        // DR preflight. Recheck live state separately when a button is clicked.
+        // provider preflight. Recheck live state separately when a button is clicked.
         var now = Environment.TickCount64;
-        if (currentWorld != _huntAvailabilityWorld || now >= _nextHuntAvailabilityRefresh)
+        if (currentWorld != _huntAvailabilityWorld || _huntAvailabilityProvider != SelectedTravel || now >= _nextHuntAvailabilityRefresh)
         {
             _huntUnlockedCrystals = ReadUnlockedCrystals();
             _huntCrystalAvailability.Clear();
             _huntWorldAvailability.Clear();
             _huntAvailabilityWorld = currentWorld;
+            _huntAvailabilityProvider = SelectedTravel;
             _nextHuntAvailabilityRefresh = now + 1000;
         }
 
@@ -511,17 +553,19 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         return problem;
     }
 
-    private string GetHuntTravelContextProblem(HuntTrainMob mob, out uint currentWorld)
+    private string GetHuntTravelContextProblem(HuntTrainMob mob, bool isA, out uint currentWorld)
     {
         currentWorld = 0;
         if (mob.Dead) return "该怪物已标记死亡";
         if (mob.WorldID == 0) return "该记录未标注服务器";
-        if (_crystalTravel.Busy) return _crystalTravel.Status;
+        if (_crystalTravel.Busy && !(isA && HasQueuedTeleport)) return _crystalTravel.Status;
         if (Session.Active) return "请先停止找怪";
         if (_navigation.OwnsMovement) return "请先停止移动";
 
         var context = Context;
-        if (!context.LoggedIn || !context.Ready || context.InCombat || context.Dead || context.World == 0 || _drTravel.Busy)
+        var queue = isA && (context.InCombat || HasQueuedTeleport);
+        if (!context.LoggedIn || !(queue ? AreaReady : context.Ready && !context.InCombat) ||
+            context.Dead || context.World == 0 || VisitingWorld)
             return "角色当前无法传送，请等待加载或当前操作完成";
         currentWorld = context.World;
         return string.Empty;
@@ -540,23 +584,40 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             _retryTeleportCatalogAt = Environment.TickCount64 + 2000;
         }
         if (!_teleportWorlds.TryGetValue(targetWorld, out destinationWorld)) return "该记录的服务器无法访问";
-        return _drTravel.VisitProblem(destinationWorld);
+        return SelectedTravel.VisitProblem(destinationWorld);
     }
 
-    public bool TryHuntTeleport(HuntTrainMob mob, out string error)
+    public bool TryHuntTeleport(HuntTrainMob mob, bool isA, out string error)
     {
-        error = GetHuntTravelContextProblem(mob, out var currentWorld);
+        if (IsTravelTarget(mob))
+        {
+            _crystalTravel.CancelContinuation();
+            error = "";
+            return true;
+        }
+        error = GetHuntTravelContextProblem(mob, isA, out var currentWorld);
         if (error.Length != 0) return false;
         var crystal = PatrolTravelPlanner.NearestHuntCrystal(mob, AvailableCrystals(mob.TerritoryID));
         if (crystal == 0) { error = "该地图没有已解锁的可用水晶"; return false; }
         error = GetHuntWorldProblem(currentWorld, mob.WorldID, out var destinationWorld);
         if (error.Length != 0) return false;
+        if (isA && (InCombat || HasQueuedTeleport))
+        {
+            if (_crystalTravel.Queue(TravelOrigin(Context), mob, destinationWorld ?? _trains.GetCurrentWorld(),
+                    crystal, SendQueuedCrystal, Environment.TickCount64)) return true;
+            error = "无法预存传送，请确认当前角色和区服";
+            return false;
+        }
+        if (destinationWorld != null) PluginLog.Log($"[车序] 跨服请求 {SelectedTravel.Name} → {destinationWorld.WorldID}");
         var accepted = destinationWorld == null
             ? _crystalTravel.Send(crystal, _trains.GetCurrentWorld().WorldName)
-            : _crystalTravel.Begin(destinationWorld, crystal, Environment.TickCount64);
+            : _crystalTravel.Begin(destinationWorld, crystal, Environment.TickCount64, mob);
         if (!accepted) error = _crystalTravel.Status;
         return accepted;
     }
+
+    private bool SendQueuedCrystal(uint crystal) => _aetherytes.Any(a => a.AetheryteId == crystal) &&
+        (_lifestreamTravel.TeleportCrystal(crystal) ?? SendHuntCrystal(crystal));
 
     private unsafe bool SendHuntCrystal(uint crystal)
     {

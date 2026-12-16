@@ -450,6 +450,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                 {
                     var actionY = rowY + rowLayout.ActionOffset;
                     Place(item.Teleport, actionX, actionY, rowLayout.ActionWidth); item.Teleport.IsEnabled = row.CanTeleport;
+                    item.Teleport.String = row.TravelTarget ? "取消" : "传送";
                     item.Teleport.TextTooltip = row.TeleportTooltip;
                     Place(item.Move, actionX + rowLayout.ActionStep, actionY, rowLayout.ActionWidth); item.Move.IsEnabled = row.CanMove;
                     item.Move.TextTooltip = row.MoveReason.Length == 0 ? "通过 vnavmesh 前往该点位" : row.MoveReason;
@@ -475,7 +476,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         var state = snapshot.Verifying ? "巡逻中" : snapshot.Patrol ? "找怪中" : snapshot.Recording ? "录制中" : "录制关闭";
         if (snapshot.Recording && snapshot.RecordingSummary.Length > 0)
             state += " · " + snapshot.RecordingSummary;
-        var showError = snapshot.Status.Contains("无法") || snapshot.Status.Contains("失败") || snapshot.Status.Contains("错误");
+        var showError = snapshot.Status.Contains("无法") || snapshot.Status.Contains("失败") || snapshot.Status.Contains("错误") ||
+            snapshot.Status.Contains("未到达") || snapshot.Status.Contains("超时") || snapshot.Status.StartsWith("已预存");
         var summary = expanded ? (snapshot.Recording ? "正在录制" : state) : $"{state} · 已录入 {snapshot.Rows.Count(r => !r.Missing)} · v{BuildVersion}";
         footer!.String = showError ? $"{summary}\n{snapshot.Status}" : summary;
         if (sProgress != null)

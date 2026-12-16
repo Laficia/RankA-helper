@@ -12,6 +12,9 @@ internal static partial class SonarEventChecks
 {
     public static readonly (string Name, Action Run)[] Tests =
     [
+        ("A and S share a single Sonar relay request, filter late batches and stop independently", SonarRelayBatches),
+        ("Sonar relay follows only confirmed finder arrivals and never resurrects a kill", SonarRelayFinder),
+        ("Sonar relay respects opt-outs, scope changes and offline retries without re-requesting per poll", SonarRelayRetry),
         ("S snapshot requires active S recording, groups worlds by first discovery and reads just once", SnapshotS),
         ("Nest S capture requires S recording and preserves map links across sharing", NestSRecording),
         ("Nest A capture requires recording and validates the visited world, rank, timestamp and position", NestARecording),

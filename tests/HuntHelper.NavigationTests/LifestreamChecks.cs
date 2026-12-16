@@ -69,6 +69,29 @@ internal static class LifestreamChecks
             t.ReleaseOwnedRequest();
             Check(p.At("DCTravelerX.IsValid").Calls == 0 && p.At("DailyRoutines.IsModuleEnabled").Calls == 0);
         });
+        run("A persistent replacement world selector only blocks our own Lifestream visit", () =>
+        {
+            var (p, _) = Fixture();
+            long now = 0;
+            var busy = false;
+            var replaced = true;
+            var t = new LifestreamWorldTravel(p, () => replaced, () => now);
+            p.At("Lifestream.IsBusy").Function = (Func<bool>)(() => busy);
+            p.At("Lifestream.ChangeWorldById").Function = (Func<uint, bool>)(_ => busy = true);
+            Check(t.Error == "");
+            now = 6000;
+            Check(t.Error == "" && t.Change(World, out _) && t.Error == "");
+            now += 2500;
+            replaced = false;
+            Check(t.Error == "");
+            replaced = true;
+            now += 5000;
+            Check(t.Error == "");
+            now += 3000;
+            Check(t.Error.Contains("DR 选服窗口"));
+            t.AbortOwnedRequest();
+            Check(p.At("Lifestream.Abort").Calls == 1 && t.Error == "");
+        });
         run("Broken Lifestream IPC fails closed without throwing through the finder UI",()=>
         {var(p,t)=Fixture();p.At("Lifestream.IsBusy").Function=(Func<bool>)(()=>throw new Exception("missing"));Check(t.Busy && !t.Change(World,out _));
          p.At("Lifestream.CanVisitSameDC").Function=(Func<string,bool>)(_=>throw new Exception("missing"));Check(!t.Change(World,out var error) && error.Contains("不可用"));});

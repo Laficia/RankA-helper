@@ -258,7 +258,7 @@ public sealed partial class HuntFinderUI
     private HuntWorldTravelProvider TravelProvider => _config.HuntFinderTravelProvider == HuntWorldTravelProvider.DR
         ? HuntWorldTravelProvider.DR : HuntWorldTravelProvider.Lifestream;
     private string TravelHelp => TravelProvider == HuntWorldTravelProvider.Lifestream
-        ? "安装并启用 Lifestream 后可跨服找怪。" : "在 Daily Routines 中启用「快捷跨界传送」。";
+        ? "使用 Lifestream 时，请关闭 DR 的「替换游戏原生的跨界传送界面」。" : "在 Daily Routines 中启用「快捷跨界传送」。";
 
     private void SetTravelProvider(string id)
     {
@@ -267,6 +267,8 @@ public sealed partial class HuntFinderUI
             next.ToString() != id || next == _config.HuntFinderTravelProvider) return;
         _config.HuntFinderTravelProvider = next;
         _config.Save();
+        // Don't leave the previous provider's failure in the status bar.
+        _feedback = $"跨服方式已切换为 {next}，找怪、巡逻和列表传送均使用此方式";
     }
 
     private void OpenTravelHelp()

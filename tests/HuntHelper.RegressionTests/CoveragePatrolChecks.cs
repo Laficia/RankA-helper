@@ -23,6 +23,7 @@ internal static class CoveragePatrolChecks
         ("DR coverage navigation stops near an observation point instead of the monster's exact coordinates", NearbyObservation),
         ("DR uses normal crystal travel only after comparing coverage and travel cost", CoverageTeleport),
         ("DR same-map teleport waits for busy and arrival and rejects a changed instance", TeleportGuard),
+        ("DR same-map teleport can verify a stable landing when the loading frame was missed", MissedTeleportLoad),
         ("DR retries native navigation cancellation until HHT stop ends the task", NativeStop),
         ("DR waits for a busy navigation executor without burning flight retries", BusyExecutor),
         ("DR world map instance death and logout interruptions restore the range lease", ContextGuards),
@@ -332,6 +333,26 @@ internal static class CoveragePatrolChecks
         var scans = host.ScannedWorlds.Count;
         host.Context = host.Context with { Instance = 2 }; session.Tick(now + 1200);
         Check(!session.Active && host.Moves == 0 && host.ScannedWorlds.Count == scans && host.Ends == 1);
+    }
+    private static void MissedTeleportLoad()
+    {
+        var (host, session, now) = StartTeleport();
+        void At(float x, long elapsed)
+        {
+            host.Context = host.Context with { Position = new(x, 0, 0) };
+            session.Tick(now + elapsed);
+        }
+        At(0, 500);
+        At(950, 1500); At(950, 2100);
+        Check(session.State == PatrolState.Teleporting && host.Moves == 0);
+        At(1000, 2200); At(950, 2400); At(1000, 3000);
+        At(1005, 3300); At(1005, 3799);
+        Check(session.State == PatrolState.Teleporting && session.CompletedPoints == 0);
+        At(1005, 3800);
+        Check(session.State == PatrolState.Scanning && host.Moves == 0 && session.CompletedPoints == 0);
+        Until(session, () => host.Moves > 0, now + 3900);
+        Check(host.Teleports == 1 && host.Moves == 1);
+        session.Stop();
     }
     private static void NativeStop()
     {

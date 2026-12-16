@@ -1,3 +1,5 @@
+using Dalamud.Game.Text.SeStringHandling;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
 using HuntHelper;
 using HuntHelper.Managers;
 using HuntHelper.Managers.Automation;
@@ -43,6 +45,97 @@ internal static partial class SonarEventChecks
         internal SonarLiveEntry Row(uint id, uint world, uint instance, int minutes) =>
             new(id, world, 134, instance, new(15, 30, 48), Now.AddMinutes(-minutes), Now.AddMinutes(-minutes + 1));
         public void Dispose() { Recorder.Dispose(); S.Dispose(); A.Dispose(); _dir.Dispose(); }
+    }
+
+    private static void SonarRelayBatches()
+    {
+        using var f = new LiveFixture();
+        var requests = 0;
+        f.Recorder.RequestRelayData = () => { requests++; return SonarRelayRequest.Sent; };
+        f.BeginManualA(7, 102);
+        f.S.RecordTrain = true;
+        f.Recorder.TickSRecording(0);
+        f.Recorder.TickSRecording(999);
+        if (requests != 1 || f.Reads != 2) throw new Exception("Expected one request and one initial read per rank");
+        f.Entries.AddRange([f.Row(1, 101, 0, 3), f.Row(1, 102, 0, 4), f.Row(2, 101, 0, 3),
+            f.Row(3, 102, 1, 2) with { TerritoryId = 135 }]);
+        f.Recorder.TickSRecording(1000);
+        var a = f.A.GetAllTrainRecords().Single();
+        if (a.WorldID != 102 || a.MobID != 1 || f.S.GetAllTrainRecords().Single().MobID != 2)
+            throw new Exception("Late data escaped rank/server/version filters");
+        f.A.TrainRemove(a);
+        f.S.RecordTrain = false;
+        f.Entries.AddRange([f.Row(2, 102, 1, 4), f.Row(1, 102, 1, 4)]);
+        f.Recorder.TickSRecording(4000);
+        if (f.A.GetAllTrainRecords().Single().Instance != 1 || f.S.GetAllTrainRecords().Count != 1)
+            throw new Exception("A deletion undone or stopped S recording mutated");
+        f.Entries.Add(f.Row(1, 102, 2, 4));
+        f.Recorder.TickSRecording(10000);
+        if (f.A.GetAllTrainRecords().Count != 2) throw new Exception("Late relay batch missed");
+        f.A.RecordTrain = false;
+        f.Entries.Add(f.Row(1, 102, 3, 4));
+        f.Recorder.TickSRecording(20000);
+        if (requests != 1 || f.Reads != 6 || f.A.GetAllTrainRecords().Count != 2)
+            throw new Exception("Pending reader outlived recording");
+    }
+
+    private static void SonarRelayFinder()
+    {
+        using var f = new LiveFixture();
+        var requests = 0;
+        f.Recorder.RequestRelayData = () => { requests++; return SonarRelayRequest.Sent; };
+        var route = new PatrolRoute { TerritoryId = 134, MapId = 30, Expansion = 5, Points = [new()] };
+        f.A.StartFinderRecording((world, _, _) => world == f.World);
+        f.Recorder.TickSRecording(Environment.TickCount64);
+        f.Recorder.PreloadA(102, [route]);
+        if (requests != 0 || f.Reads != 0) throw new Exception("Travel is not a confirmed arrival");
+        f.Recorder.PreloadA(101, [route]);
+        if (requests != 1 || f.Reads != 1) throw new Exception("No finder preload");
+        var msg = new SeString();
+        msg.Payloads.Add(new TextPayload("Rank A: 女王蜂 "));
+        msg.Payloads.Add(new MapLinkPayload(134, 30, 20, 20));
+        msg.Payloads.Add(new TextPayload(" <银泪湖> was just killed"));
+        f.Chat.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, msg));
+        f.Entries.AddRange([f.Row(1, 101, 0, 2), f.Row(1, 102, 0, 3), f.Row(1, 101, 1, 2),
+            f.Row(3, 101, 0, 3) with { TerritoryId = 135 }]);
+        f.Recorder.TickSRecording(Environment.TickCount64 + 1000);
+        if (f.A.GetAllTrainRecords().Single().Instance != 1) throw new Exception("Kill or route ignored");
+        f.World = 102;
+        f.Recorder.TickSRecording(Environment.TickCount64 + 5000);
+        if (f.A.GetAllTrainRecords().Count != 1) throw new Exception("Previous visit followed a world change");
+        f.Recorder.PreloadA(102, [route]);
+        if (f.A.GetTrainRecords(102).Single().MobID != 1 || requests != 1) throw new Exception("Finder repeated request");
+    }
+
+    private static void SonarRelayRetry()
+    {
+        using var f = new LiveFixture();
+        var attempts = 0;
+        f.Recorder.RequestRelayData = () => ++attempts == 1 ? SonarRelayRequest.Unavailable : SonarRelayRequest.Filtered;
+        f.BeginManualA(7, 101);
+        f.Config.HuntTrainCaptureSonar = false;
+        f.Recorder.TickSRecording(0);
+        f.Config.HuntTrainCaptureSonar = true;
+        f.A.RecordingSuppressed = true;
+        f.Recorder.TickSRecording(1);
+        if (attempts != 0 || f.Reads != 0) throw new Exception("Disabled reader requested relay");
+        f.A.RecordingSuppressed = false;
+        f.Entries.Add(f.Row(1, 101, 0, 1));
+        f.Recorder.TickSRecording(10);
+        if (attempts != 1 || f.A.GetAllTrainRecords().Single().WorldID != 101)
+            throw new Exception("No local fallback");
+        f.Recorder.TickSRecording(2510);
+        f.BeginManualA(6, 102);
+        f.Recorder.TickSRecording(2520);
+        if (!f.Recorder.AStatus.Contains("追踪范围")) throw new Exception("No partial-tracking notice");
+        f.Entries.AddRange([f.Row(1, 101, 2, 3), f.Row(3, 102, 0, 2) with { TerritoryId = 135 }]);
+        foreach (var now in new[] { 3520, 6520, 12520, 22520, 37520, 60000, 120000 }) f.Recorder.TickSRecording(now);
+        if (f.A.GetAllTrainRecords().Count != 2 || f.A.GetTrainRecords(102).Single().MobID != 3 ||
+            attempts != 2 || f.Reads != 8) throw new Exception("Retry budget, recording generation or shared cooldown");
+        f.A.RecordTrain = false;
+        f.S.RecordTrain = true;
+        f.Recorder.TickSRecording(120001);
+        if (attempts != 3) throw new Exception("New S session did not refresh");
     }
 
     private static void SnapshotS()
