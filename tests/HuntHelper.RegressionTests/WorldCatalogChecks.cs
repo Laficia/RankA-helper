@@ -5,7 +5,8 @@ internal static class WorldCatalogChecks
 {
     public static readonly (string Name,Action Run)[] Tests =
     [
-        ("actual CN sheet fixture yields four data centers and twenty-nine non-public live worlds", China),
+        ("CN sheet excludes the unopened world and lists four data centers with 28 destinations", China),
+        ("unopened world follows its name across ID changes and cannot return via historical worlds", Unopened),
         ("merged duplicate names and low-ID staging worlds cannot enter the CN selector", Retired),
         ("CN catalog works during partial current-world metadata without adding global servers", Partial),
         ("international catalogs retain the public-flag and region boundaries", Global),
@@ -19,8 +20,24 @@ internal static class WorldCatalogChecks
     private static void China()
     {
         var rows=Rows();var worlds=HuntWorldCatalog.Select(rows,1183,true);
-        Check(worlds.Count==29 && worlds.Select(w=>w.DataCenterName).Distinct().SequenceEqual(new[]{"陆行鸟","莫古力","猫小胖","豆豆柴"}));
-        Check(worlds.Count(w=>w.DataCenterName=="豆豆柴")==6 && worlds.All(w=>!rows.Single(r=>r.WorldId==w.WorldID).IsPublic));
+        Check(worlds.Count==28 && worlds.Select(w=>w.DataCenterName).Distinct().SequenceEqual(new[]{"陆行鸟","莫古力","猫小胖","豆豆柴"}));
+        Check(worlds.Count(w=>w.DataCenterName=="豆豆柴")==5 && worlds.All(w=>!rows.Single(r=>r.WorldId==w.WorldID).IsPublic));
+        Check(worlds.All(w => w.WorldID != 1200 && w.WorldName != "亚马乌罗提"));
+    }
+    private static void Unopened()
+    {
+        var rows = Rows();
+        rows.RemoveAll(w => w.WorldId == 1200);
+        rows.Add(new(1200, "新服务器", 104, "豆豆柴", 5, false));
+        rows.Add(new(1700, "亚马乌罗提", 104, "豆豆柴", 5, true));
+        var unavailable = new HashSet<uint>();
+        var live = HuntWorldCatalog.Select(rows, 1183, false, out var cn, unavailable);
+        Check(cn && unavailable.SetEquals([1700u]) && live.Any(w => w.WorldID == 1200));
+        var hidden = new HuntHelper.Managers.Hunts.Models.HuntTrainWorld(1700, "亚马乌罗提", "豆豆柴", 1);
+        var finder = new HuntFinderWorldCatalog([.. live, hidden], true);
+        Check(finder.Find(1700) == null && !finder.Worlds.Contains(hidden));
+        var relay = new HuntRelayWorldCatalog(_ => live);
+        Check(!relay.Get(1183, [hidden]).Contains(hidden));
     }
     private static void Retired()
     {
@@ -29,7 +46,7 @@ internal static class WorldCatalogChecks
         Check(worlds.All(w=>w.WorldID>=1000) && worlds.All(w=>w.WorldID is not (1050 or 1056)));
     }
     private static void Partial()
-    {Check(HuntWorldCatalog.Select(Rows(),0,true).Count==29 && HuntWorldCatalog.Select(Rows(),1183,false).Count==29);}
+    {Check(HuntWorldCatalog.Select(Rows(),0,true).Count==28 && HuntWorldCatalog.Select(Rows(),1183,false).Count==28);}
     private static void Global()
     {
         HuntWorldCatalogEntry[] rows=[new(1,"EU",2,"Europe",2,true),new(2,"JP",1,"Japan",1,true),new(3,"Hidden",2,"Europe",2,false),new(1183,"银泪湖",104,"豆豆柴",5,false)];

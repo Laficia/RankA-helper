@@ -671,7 +671,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     {
         if (_disposed || Session.Active) return;
         if (CrystalTravelPending) { Session.Stop(CrystalTravelStatus); return; }
-        var worlds = _trains.GetWorlds().Where(w => w.WorldID != 0).ToDictionary(w => w.WorldID);
+        var worlds = _trains.GetWorlds().Where(w => w.WorldID != 0 && !HuntWorldCatalog.IsUnopened(w.WorldName))
+            .ToDictionary(w => w.WorldID);
         var order = new List<uint>(_config.HuntTrainWorldTabOrder ?? new());
         WorldTabOrder.Synchronize(order, worlds.Keys);
         Session.Start(Array.Empty<PatrolRoute>(), new PatrolOptions

@@ -567,7 +567,7 @@ public partial class HuntTrainUI : IDisposable
                     if (_importWorldCatalog == null || ImGui.IsWindowAppearing())
                         _importWorldCatalog = MapHelpers.GetImportableWorlds(_trainManager.CurrentWorldId);
                     var options = _importWorldCatalog.Concat(_trainManager.GetImportWorlds())
-                        .Where(w => !untagged || w.WorldID != 0)
+                        .Where(w => (!untagged || w.WorldID != 0) && !HuntWorldCatalog.IsUnopened(w.WorldName))
                         .DistinctBy(w => w.WorldID).OrderBy(w => w.WorldID == 0).ThenBy(w => w.WorldName);
                     foreach (var world in options)
                     {

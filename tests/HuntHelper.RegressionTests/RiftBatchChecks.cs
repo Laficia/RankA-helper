@@ -166,7 +166,7 @@ internal static class RiftBatchChecks
         var live = HuntWorldCatalog.Select(sheet, 1183, true);
         HuntTrainWorld[] withFutureWorld = [.. live, new(8600, "新增测试服", "陆行鸟", 0)];
         var catalog = HuntFinderWorldCatalog.ForNarrowRift(withFutureWorld, true);
-        if (live.Count != 29 || catalog.Worlds.Count != 28 || catalog.Find(8600) != null ||
+        if (live.Count != 28 || catalog.Worlds.Count != 28 || catalog.Find(8600) != null ||
             catalog.Worlds.Any(w => w.WorldName == "亚马乌罗提") || catalog.Worlds.Any(w => !live.Contains(w)) ||
             !catalog.DataCenters.Select(dc => catalog.VisibleWorlds(dc).Count).SequenceEqual([8, 8, 7, 5]) ||
             HuntFinderWorldCatalog.ForNarrowRift(live, false).Worlds.Count != 0)

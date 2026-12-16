@@ -71,6 +71,7 @@ internal static class FinderPatrolChecks
         Console.WriteLine("PASS Finder switches back to Lifestream independently of DR navigation and clears previous travel feedback");
         CheckRecordingEntry();
         CheckNativeRecording();
+        CheckUnopenedWorld();
 
         var io = ImGui.GetIO();
         var oldSize = io.DisplaySize;
@@ -83,6 +84,25 @@ internal static class FinderPatrolChecks
         finally { io.DisplaySize = oldSize; ImGuiHelpers.GlobalScale = oldScale; }
         Console.WriteLine("PASS One-click patrol and regular finder stay mutually exclusive and stoppable at compact minimum, 100% and 150%");
         Console.WriteLine("PASS Compact recording requires local server, explicit version and confirmation, without travel at 100% and 150%");
+    }
+
+    private static void CheckUnopenedWorld()
+    {
+        var config = new Configuration { HuntFinderWorlds = [1200, 1700, 1183] };
+        var finder = new HuntFinderUI(new HuntAutomationManager(), config) { NativePresentation = true };
+        finder.Open();
+        var rows = finder.NativeSnapshot().Rows;
+        Check(config.HuntFinderWorlds.SequenceEqual([1200u, 1183u]) && config.Saves == 1 &&
+            rows.Single(r => r.Key == "queue").Label.EndsWith("幻影群岛 → 银泪湖"),
+            "An old queue should drop only the confirmed unopened destination");
+        finder.OpenRecording((_, _) => throw new Exception("Unexpected recording"));
+        finder.NativeDispatch(new("record-version", "6"));
+        finder.NativeDispatch(new("record-world", "1700"));
+        var recording = finder.NativeSnapshot();
+        Check(!recording.Toolbar[0].Enabled && config.Saves == 1 &&
+            recording.Rows.Single(r => r.Key == "record-world").Choices!.All(c => c.Id != "1700"),
+            "Unopened world must be absent from recording and reject stale clicks");
+        Console.WriteLine("PASS Old finder queues drop only the unopened world and recording rejects stale selections");
     }
 
     private static void CheckRecordingEntry()

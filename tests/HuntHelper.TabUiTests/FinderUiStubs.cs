@@ -27,10 +27,13 @@ namespace HuntHelper.Utilities
     internal static class MapHelpers
     {
         public static string WorldCatalogError => "";
-        public static IReadOnlyList<HuntTrainWorld> GetImportableWorlds(uint current, out bool chinese)
+        public static IReadOnlyList<HuntTrainWorld> GetImportableWorlds(uint current, out bool chinese, ISet<uint>? unopened = null)
         {
-            chinese = true;
-            return [new(current, "银泪湖", "豆豆柴", 1), new(1200, "幻影群岛", "陆行鸟", 2)];
+            return HuntWorldCatalog.Select([
+                new(current, "银泪湖", 104, "豆豆柴", 5, false),
+                new(1200, "幻影群岛", 101, "陆行鸟", 5, false),
+                new(1700, "亚马乌罗提", 104, "豆豆柴", 5, false),
+            ], current, true, out chinese, unopened);
         }
     }
 }

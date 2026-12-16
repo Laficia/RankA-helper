@@ -228,8 +228,16 @@ public sealed partial class HuntFinderUI
         var current = _automation.Context.World;
         var now = Environment.TickCount64;
         if (current == 0 || now < _nextCatalogRefresh || (_catalogWorld == current && _worldCatalog.Worlds.Count > 0)) return;
-        var worlds = MapHelpers.GetImportableWorlds(current, out var chineseRegion);
+        var unopened = new HashSet<uint>();
+        var worlds = MapHelpers.GetImportableWorlds(current, out var chineseRegion, unopened);
         _worldCatalog = new HuntFinderWorldCatalog(worlds, chineseRegion);
+        if (worlds.Count > 0 && unopened.Count > 0)
+        {
+            // Keep other choices and their order, even while the sheet is partially loaded.
+            unopened.ExceptWith(worlds.Select(w => w.WorldID));
+            _recording?.Worlds.RemoveAll(unopened.Contains);
+            if (_config.HuntFinderWorlds?.RemoveAll(unopened.Contains) > 0) _config.Save();
+        }
         _catalogWorld = current;
         _nextCatalogRefresh = now + 3000;
     }
