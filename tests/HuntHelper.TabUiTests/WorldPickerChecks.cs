@@ -33,8 +33,9 @@ internal static class WorldPickerChecks
     public static void Run()
     {
         NativeRows();
-        Frame();Frame();Check(Picker.DataCenter=="豆豆柴" && Picker.VisibleWorlds.Count==6 && Picker.WorldBounds.Count==6);
-        Console.WriteLine("PASS Native CN selector renders current data center and all six Doudouchai servers");
+        Frame();Frame();Check(Picker.DataCenter=="豆豆柴" && Picker.VisibleWorlds.Count==5 && Picker.WorldBounds.Count==5 &&
+            !Picker.WorldBounds.ContainsKey(1200));
+        Console.WriteLine("PASS CN selector shows the five available Doudouchai servers");
         Click(Picker.ComboBounds);Check(Picker.GroupBounds.Count==5 && new[]{"陆行鸟","莫古力","猫小胖","豆豆柴",""}.All(Picker.GroupBounds.ContainsKey));
         Click(Picker.GroupBounds["陆行鸟"]);Check(Picker.VisibleWorlds.Count==8);
         Console.WriteLine("PASS Native data-center dropdown exposes all four CN groups and All");
@@ -43,7 +44,8 @@ internal static class WorldPickerChecks
         Click(Picker.WorldBounds[1183]);Click(Picker.WorldBounds[1201]);Click(Picker.WorldBounds[1183]);Check(Order.SequenceEqual(new uint[]{1044,1042,1201,1183}));
         Group("莫古力");Check(Picker.VisibleWorlds.Count==8 && Picker.WorldBounds.ContainsKey(1113));
         Group("猫小胖");Check(Picker.VisibleWorlds.Count==7 && Picker.WorldBounds.ContainsKey(1045));
-        Group("");Check(Picker.VisibleWorlds.Count==29 && Picker.DataCenter=="" && Order.SequenceEqual(new uint[]{1044,1042,1201,1183}));
+        Group("");Check(Picker.VisibleWorlds.Count==28 && !Picker.WorldBounds.ContainsKey(1200) &&
+            Picker.DataCenter=="" && Order.SequenceEqual(new uint[]{1044,1042,1201,1183}));
         Console.WriteLine("PASS Native checkbox order survives data-center filtering and rechecking appends to the queue");
     }
 
@@ -63,6 +65,7 @@ internal static class WorldPickerChecks
             picker.DataCenter = group.Id;
             picker.AddNativeRows(rows, Worlds, 1183, order, true);
             var choices = rows.Single(r => r.Key == "world").Choices!;
+            Check(choices.All(c => c.Id != "1200" && !c.Label.Contains("亚马乌罗提")));
             Check(choices.Select(c => uint.Parse(c.Id)).SequenceEqual(Worlds.VisibleWorlds(group.Id).Select(w => w.WorldID)));
             foreach (var choice in choices)
             {

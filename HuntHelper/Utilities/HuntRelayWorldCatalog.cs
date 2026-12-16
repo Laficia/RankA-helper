@@ -22,6 +22,7 @@ public sealed class HuntRelayWorldCatalog
             _public = _loadPublicWorlds(visited);
             _visited = visited;
         }
-        return _public.Concat(known).Where(w => w.WorldID != 0).DistinctBy(w => w.WorldID).ToArray();
+        return _public.Concat(known).Where(w => w.WorldID != 0 && !HuntWorldCatalog.IsUnopened(w.WorldName))
+            .DistinctBy(w => w.WorldID).ToArray();
     }
 }
