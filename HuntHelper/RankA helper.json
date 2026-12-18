@@ -2,7 +2,7 @@
   "Author": "img02 / Laficia",
   "Name": "RankA/S Helper",
   "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
-  "Changelog": "A 车开录时自动核对 Sonar 和雀巢的击杀记录，只标记所选范围内已有的 A 怪。雀巢按服务器合并查询，击杀历史请求至少间隔 2 分钟。统一使用「雀巢」名称。",
+  "Changelog": "更新新用户默认宏配置（默认 A 报点 + 发车宏/减速宏/通知群广告/转站宏 4 条常用宏及置顶顺序，保留全部 7 条 S 车模板）。老用户已有自定义宏与 A/S 报点绝不覆盖；从未建过自定义宏的老用户仅一次性补入默认常用宏，后续删除不会回灌。",
   "Description": "HuntHelper 跨服找A，S车报点",
   "Tags": [
     "RankA helper",

@@ -127,7 +127,9 @@ namespace HuntHelper
             Constants.SetCounterLanguage(clientState.ClientLanguage);
 
             PluginIdentityMigration.CopyIfNeeded(pluginInterface.ConfigFile, pluginInterface.ConfigDirectory);
-            Configuration = pluginInterface.GetPluginConfig() as Configuration ?? LegacyDataMigration.TryLoadConfiguration(pluginInterface) ?? new Configuration();
+            var loadedConfig = pluginInterface.GetPluginConfig() as Configuration ?? LegacyDataMigration.TryLoadConfiguration(pluginInterface);
+            var freshConfig = loadedConfig == null;
+            Configuration = loadedConfig ?? new Configuration();
             Configuration.Initialize(pluginInterface);
             if (Configuration.RepairLegacyMapImageVisibility()) Configuration.Save();
             if (!Configuration.AutoMapImagesInitialized)
@@ -191,7 +193,7 @@ namespace HuntHelper
             Automation.PreloadSonarA = SonarRecorder.PreloadA;
             HuntFinderUI = new HuntFinderUI(Automation, Configuration);
             Configuration.PointMacros ??= new();
-            var macroDefaultsChanged = Configuration.PointMacros.UpgradeLegacyDefaults();
+            var macroDefaultsChanged = Configuration.PointMacros.UpgradeLegacyDefaults(isFreshInstall: freshConfig);
             macroDefaultsChanged |= Configuration.UpgradeRiftMacroDefault();
             if (macroDefaultsChanged) Configuration.Save();
             PointMacros = new HuntPointMacroManager(Configuration, playerState, clientState, framework)
