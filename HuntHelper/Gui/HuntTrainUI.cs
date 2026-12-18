@@ -220,10 +220,15 @@ public partial class HuntTrainUI : IDisposable
 
     private TrainView DrawWorldTabs(HuntTrainWorld current, IReadOnlyList<HuntTrainWorld> worlds, TrainView view)
     {
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(NearbyPlayersText);
+        var scale = ImGuiHelpers.GlobalScale;
+        var pillHeight = MathF.Ceiling(Math.Max(22 * scale, ImGui.GetFrameHeight()));
+        DrawNearbyChip(scale, pillHeight);
         ImGui.SameLine();
-        var showAll = new TrainTheme(AllWorldsSelected ? TrainButtonTone.Accent : TrainButtonTone.Neutral).Button("全部###AllTrainWorlds");
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 16 * scale);
+        var allWidth = MathF.Ceiling(ImGui.CalcTextSize("全部").X + 20 * scale);
+        var showAll = new TrainTheme(AllWorldsSelected ? TrainButtonTone.Accent : TrainButtonTone.Ghost)
+            .Button("全部###AllTrainWorlds", new Vector2(allWidth, pillHeight));
+        ImGui.PopStyleVar();
         if (showAll) SelectAllWorlds();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("按服务器标签顺序查看全部已录入记录");
         var action = _worldTabs.Draw(worlds, DisplayWorldId, _settings.HuntTrainWorldTabOrder, ImGuiHelpers.GlobalScale);

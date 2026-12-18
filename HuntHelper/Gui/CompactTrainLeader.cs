@@ -23,20 +23,23 @@ internal static class CompactTrainLeader
     }
 
     internal static float ToggleWidth(float scale) =>
-        MathF.Ceiling(ImGui.CalcTextSize("带车模式").X + 32 * scale);
+        MathF.Ceiling(ImGui.CalcTextSize("带车模式").X + 46 * scale);
 
     internal static bool Toggle(bool enabled, float scale, Vector2 size)
     {
-        var theme = new TrainTheme(enabled ? TrainButtonTone.Accent : TrainButtonTone.Neutral);
-        ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(.77f, .5f));
+        var theme = new TrainTheme(TrainButtonTone.Neutral);
+        ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(1, .5f));
         var clicked = theme.Button("带车模式###STrainLeader", size);
         ImGui.PopStyleVar();
-        var point = ImGui.GetItemRectMin() + new Vector2(10 * scale, size.Y / 2);
-        var arm = enabled ? new Vector2(4, 0) : new Vector2(0, 4);
-        var tip = (enabled ? new Vector2(0, 2) : new Vector2(2, 0)) * scale;
+        // A small switch at the left edge shows the state without changing the label.
+        var track = new Vector2(24, 13) * scale;
+        var start = ImGui.GetItemRectMin() + new Vector2(8 * scale, MathF.Floor((size.Y - track.Y) / 2));
         var draw = ImGui.GetWindowDrawList();
-        draw.AddLine(point - tip - arm * scale, point + tip, theme.LabelColor, 1.5f * scale);
-        draw.AddLine(point - tip + arm * scale, point + tip, theme.LabelColor, 1.5f * scale);
+        var fill = enabled ? ImGui.GetColorU32(ImGuiCol.ButtonHovered) : ImGui.GetColorU32(ImGuiCol.TextDisabled, .45f);
+        draw.AddRectFilled(start, start + track, fill, track.Y / 2);
+        var radius = track.Y / 2 - 2 * scale;
+        var knob = new Vector2(enabled ? start.X + track.X - track.Y / 2 : start.X + track.Y / 2, start.Y + track.Y / 2);
+        draw.AddCircleFilled(knob, radius, ImGui.GetColorU32(ImGuiCol.Text));
         if (ImGui.IsItemHovered()) ImGui.SetTooltip(enabled ? "关闭带车模式" : "按 S 怪车序带车");
         return clicked;
     }
@@ -68,8 +71,8 @@ internal static class CompactTrainLeader
         if (!view.Enabled) return null;
         // If Sonar advances the train while the mouse is held, the release belongs to the old stop.
         ImGui.PushID(view.CurrentKey);
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(9, 7) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 5) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(8, 6) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(6, 4) * scale);
         NativeTrainAction? action = null;
         if (ImGui.BeginTable("##STrainLeaderPanel", 1, ImGuiTableFlags.PadOuterX | ImGuiTableFlags.NoSavedSettings))
@@ -108,9 +111,9 @@ internal static class CompactTrainLeader
         void Button(NativeTrainAction id, string label, string hint, float width = 0, bool accent = false,
             bool enabled = true, float textScale = 1)
         {
-            var theme = new TrainTheme(accent ? TrainButtonTone.Accent : TrainButtonTone.Neutral);
+            var theme = new TrainTheme(accent ? TrainButtonTone.Accent : TrainButtonTone.Ghost);
             if (!enabled) ImGui.BeginDisabled();
-            var size = new Vector2(width, MathF.Max(27 * scale, ImGui.GetFrameHeight()));
+            var size = new Vector2(width, MathF.Max(24 * scale, ImGui.GetFrameHeight()));
             if (textScale >= 1 && id != NativeTrainAction.LeaderCopy)
             {
                 if (theme.Button(label, size)) action = id;

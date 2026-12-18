@@ -9,7 +9,7 @@ internal static class CompactTrainTable
     private const float PreferredActionWidth = 50;
     private const int ActionCount = 3;
     private const float DeathWidth = 34;
-    private const float ActionHeight = 24;
+    private const float ActionHeight = 22;
 
     private static float ButtonHeight(float scale) => Math.Max(ActionHeight * scale, ImGui.GetFrameHeight());
     public static float RowHeight(float scale, bool stackedWorld = false) =>
@@ -22,7 +22,8 @@ internal static class CompactTrainTable
     public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount,
         float worldWidth, out bool stackedWorld)
     {
-        var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY |
+        // Rows are separated by spacing and hover/selection backgrounds rather than ruled lines.
+        var flags = ImGuiTableFlags.ScrollY |
             ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoSavedSettings;
         var style = ImGui.GetStyle();
         var columns = locationWidth.HasValue ? 6 : 4;
@@ -120,7 +121,7 @@ internal static class CompactTrainTable
     }
 
     public static void DrawSName(Vector2 origin, float width, float scale, string name, string? world,
-        TriggerHit trigger, uint text, uint muted, uint accent)
+        TriggerHit trigger, uint text, uint muted, uint accent, bool strike = false)
     {
         var draw = ImGui.GetWindowDrawList();
         var line = ImGui.GetTextLineHeight();
@@ -138,6 +139,12 @@ internal static class CompactTrainTable
         var room = Math.Max(0, width - iconWidth);
         draw.PushClipRect(origin, origin + new Vector2(room, line), true);
         draw.AddText(origin, text, name);
+        if (strike)
+        {
+            // A killed record keeps its name readable but crossed out.
+            var y = MathF.Round(origin.Y + line * .55f);
+            draw.AddLine(new(origin.X, y), new(origin.X + Math.Min(room, ImGui.CalcTextSize(name).X), y), muted, Math.Max(1, scale));
+        }
         draw.PopClipRect();
         if (trigger.Position is { } icon)
             TriggerIcon(icon, line, trigger.Hovered ? ImGui.GetColorU32(ImGuiCol.Text) : accent);

@@ -4,7 +4,7 @@ using Dalamud.Bindings.ImGui;
 
 namespace HuntHelper.Gui;
 
-internal enum TrainButtonTone { Accent, Neutral, Row }
+internal enum TrainButtonTone { Accent, Neutral, Row, Ghost }
 
 internal readonly struct TrainTheme
 {
@@ -19,7 +19,51 @@ internal readonly struct TrainTheme
         hovered = ButtonColor(tone, ImGuiCol.FrameBgHovered, ImGuiCol.ButtonHovered);
         active = ButtonColor(tone, ImGuiCol.FrameBgActive, ImGuiCol.ButtonActive);
         text = LegibleText(normal);
+        if (tone == TrainButtonTone.Ghost)
+        {
+            // Quiet secondary controls: a faint frame that lights up with the theme accent on hover.
+            hovered = Color(ImGuiCol.ButtonHovered);
+            active = Color(ImGuiCol.ButtonActive);
+            text = Vector4.Lerp(text, Color(ImGuiCol.TextDisabled), .22f);
+        }
     }
+
+    private TrainTheme(Vector4 normal, Vector4 hovered, Vector4 active, Vector4? label = null)
+    {
+        this.normal = normal;
+        this.hovered = hovered;
+        this.active = active;
+        text = label ?? LegibleText(normal);
+    }
+
+    // Fixed status hues. They are only used for state (killed / recording / waiting), never for chrome.
+    internal static readonly Vector4 Danger = new(.89f, .40f, .37f, 1);
+    internal static readonly Vector4 Success = new(.38f, .77f, .51f, 1);
+    internal static readonly Vector4 Warning = new(.90f, .68f, .32f, 1);
+
+    /// <summary>A frame-colored control tinted toward a status hue, e.g. the live recording button.</summary>
+    internal static TrainTheme Tinted(Vector4 tint, float amount)
+    {
+        var frame = Color(ImGuiCol.FrameBg);
+        frame.W = 1;
+        return new(Vector4.Lerp(frame, tint, amount), Vector4.Lerp(frame, tint, Math.Min(1, amount + .15f)),
+            Vector4.Lerp(frame, tint, Math.Min(1, amount + .3f)));
+    }
+
+    /// <summary>The same control with a different hover color, e.g. a destructive action.</summary>
+    internal TrainTheme WithHover(Vector4 color) => new(normal, color, Vector4.Lerp(color, active, .35f), text);
+
+    /// <summary>A borderless text tab; the selected tab is drawn with full-strength text.</summary>
+    internal static TrainTheme Tab(bool selected)
+    {
+        var frame = Color(ImGuiCol.FrameBg);
+        var label = Color(ImGuiCol.Text);
+        return new(frame with { W = 0 }, frame with { W = frame.W * .6f }, frame,
+            selected ? label : Vector4.Lerp(label, Color(ImGuiCol.TextDisabled), .55f));
+    }
+
+    internal static uint Muted(float amount = .33f) =>
+        ImGui.GetColorU32(Vector4.Lerp(Color(ImGuiCol.Text), Color(ImGuiCol.TextDisabled), amount));
 
     internal static unsafe Vector4 Color(ImGuiCol color) => *ImGui.GetStyleColorVec4(color);
     internal uint LabelColor => ImGui.GetColorU32(text);
@@ -73,6 +117,7 @@ internal readonly struct TrainTheme
     {
         TrainButtonTone.Accent => Color(button),
         TrainButtonTone.Neutral => Color(frame),
+        TrainButtonTone.Ghost => Color(frame) with { W = Color(frame).W * .55f },
         _ => Vector4.Lerp(Color(frame), Color(button), .25f),
     };
 

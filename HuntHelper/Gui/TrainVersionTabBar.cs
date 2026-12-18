@@ -27,13 +27,19 @@ public sealed class TrainVersionTabBar
         if (groups.Count == 0) { _drag.EndFrame(); return result with { OrderChanged = orderChanged }; }
         if (_strip.Begin("TrainVersionTabs", order, scale, out var height))
         {
-            var accent = new TrainTheme(TrainButtonTone.Accent);
-            var neutral = new TrainTheme(TrainButtonTone.Neutral);
+            var underline = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
             foreach (var (id, group, label, width) in _strip.Tabs)
             {
                 if (_bounds.Count > 0) ImGui.SameLine();
-                var theme = group.Version == selected ? accent : neutral;
-                var clicked = theme.Button($"{label}###Version{group.Version?.ToString() ?? "All"}", new(width, height));
+                var current = group.Version == selected;
+                var clicked = TrainTheme.Tab(current).Button($"{label}###Version{group.Version?.ToString() ?? "All"}", new(width, height));
+                if (current)
+                {
+                    var min = ImGui.GetItemRectMin();
+                    var max = ImGui.GetItemRectMax();
+                    var y = max.Y - scale;
+                    ImGui.GetWindowDrawList().AddLine(new(min.X + 3 * scale, y), new(max.X - 3 * scale, y), underline, 2 * scale);
+                }
                 _drag.RegisterItem(id);
                 if (clicked && !_drag.Dragging)
                     result = new TrainVersionTabAction(true, group.Version);

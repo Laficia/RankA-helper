@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
 using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Numerics;
 
@@ -14,7 +15,8 @@ internal readonly record struct WorldTabBounds(uint WorldId, Vector2 Min, Vector
 public sealed class WorldTabBar
 {
     private readonly TabDragGesture _drag = new();
-    private readonly TrainTabStrip<HuntTrainWorld> _strip = new(w => w.WorldID, w => $"{w.WorldName} ({w.Count})");
+    // The label only reserves room: the name is drawn at the left and the count inside a badge at the right.
+    private readonly TrainTabStrip<HuntTrainWorld> _strip = new(w => w.WorldID, w => $"{w.WorldName}    {w.Count}");
     private readonly List<WorldTabBounds> _bounds = new();
     internal IReadOnlyList<WorldTabBounds> VisibleTabs => _bounds;
 
@@ -28,17 +30,18 @@ public sealed class WorldTabBar
 
         // Buttons avoid the native tab bar's cached display order. No drag/drop payload
         // is used, so ImGui cannot add its yellow drop target or floating preview.
-        if (_strip.Begin("HuntTrainServerTabs", order, scale, out var height))
+        if (_strip.Begin("HuntTrainServerTabs", order, scale, out var height, pill: true))
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
-            var neutral = new TrainTheme(TrainButtonTone.Neutral);
-            foreach (var (worldId, _, label, width) in _strip.Tabs)
+            var neutral = new TrainTheme(TrainButtonTone.Ghost);
+            foreach (var (worldId, world, _, width) in _strip.Tabs)
             {
                 if (_bounds.Count != 0) ImGui.SameLine();
                 var theme = worldId == selected ? accent : neutral;
-                var clicked = theme.Button($"{label}###Server{worldId}", new(width, height));
+                var clicked = theme.Button($"###Server{worldId}", new(width, height));
                 var min = ImGui.GetItemRectMin();
                 var max = ImGui.GetItemRectMax();
+                DrawCountLabel(world.WorldName, world.Count, min, max, theme.LabelColor, scale);
                 _bounds.Add(new(worldId, min, max, ImGui.IsMouseHoveringRect(min, max)));
                 _drag.RegisterItem(worldId);
                 if (clicked && !_drag.Dragging) selection = worldId;
@@ -61,5 +64,22 @@ public sealed class WorldTabBar
         _strip.End();
         _drag.EndFrame();
         return new(selection, deletion, changed);
+    }
+
+    /// <summary>Draws "name [count]" inside a capsule button; the count sits in a darker rounded badge.</summary>
+    internal static void DrawCountLabel(string name, int count, Vector2 min, Vector2 max, uint color, float scale)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        var line = ImGui.GetTextLineHeight();
+        var y = min.Y + MathF.Floor((max.Y - min.Y - line) / 2);
+        var number = count.ToString();
+        var numberWidth = ImGui.CalcTextSize(number).X;
+        var badgeMax = new Vector2(max.X - 4 * scale, max.Y - 3 * scale);
+        var badgeMin = new Vector2(badgeMax.X - numberWidth - 10 * scale, min.Y + 3 * scale);
+        draw.PushClipRect(min, max, true);
+        draw.AddText(new(min.X + ImGui.GetStyle().FramePadding.X, y), color, name);
+        draw.AddRectFilled(badgeMin, badgeMax, ImGui.GetColorU32(new Vector4(0, 0, 0, .26f)), (badgeMax.Y - badgeMin.Y) / 2);
+        draw.AddText(new(badgeMin.X + 5 * scale, y), color, number);
+        draw.PopClipRect();
     }
 }

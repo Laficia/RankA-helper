@@ -27,11 +27,12 @@ internal sealed class TrainTabStrip<T>(Func<T, uint> keyOf, Func<T, string> labe
         return WorldTabOrder.SynchronizeUnique(order, keys);
     }
 
-    public bool Begin(string id, List<uint> order, float scale, out float buttonHeight)
+    public bool Begin(string id, List<uint> order, float scale, out float buttonHeight, bool pill = false)
     {
         var scrollbar = 8 * scale;
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(9, 4) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4 * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(pill ? 10 : 7, 3) * scale);
+        // Draw calls clamp the radius to half the button height, so a large value yields a capsule.
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, (pill ? 16 : 4) * scale);
         ImGui.PushStyleVar(ImGuiStyleVar.ScrollbarSize, scrollbar);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
 
@@ -48,7 +49,7 @@ internal sealed class TrainTabStrip<T>(Func<T, uint> keyOf, Func<T, string> labe
             Tabs.Add((key, item, label, width));
         }
         var overflow = totalWidth > MathF.Floor(ImGui.GetContentRegionAvail().X);
-        buttonHeight = MathF.Ceiling(Math.Max(27 * scale, ImGui.GetFrameHeight()));
+        buttonHeight = MathF.Ceiling(Math.Max(22 * scale, ImGui.GetFrameHeight()));
         var height = buttonHeight + (overflow ? scrollbar + 3 * scale : 0);
         var flags = overflow ? ImGuiWindowFlags.HorizontalScrollbar : ImGuiWindowFlags.NoScrollbar;
         var visible = ImGui.BeginChild(id, new Vector2(0, height), false, flags);

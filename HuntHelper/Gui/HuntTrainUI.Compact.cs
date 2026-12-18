@@ -1,6 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using HuntHelper.Gui.Native;
 using HuntHelper.Managers.Hunts.Models;
 using HuntHelper.Utilities;
@@ -38,10 +39,10 @@ public partial class HuntTrainUI
         var scale = ImGuiHelpers.GlobalScale;
         using var polish = TrainTheme.Polish(scale);
         var (current, worlds, view) = PrepareTrainTabs();
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 8) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(8, 5) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(4, 8) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 8) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 5) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(7, 4) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(4, 6) * scale);
         var leading = _isS && _settings.STrainLeaderEnabled;
         if (leading != _compactWasLeading || _applyCompactWindowBounds)
         {
@@ -76,7 +77,7 @@ public partial class HuntTrainUI
                 leaderRequest = new(NativeTrainAction.LeaderToggle);
             if (leader is { Enabled: true } && CompactTrainLeader.Draw(leader, scale, copyFont: CopyLabelFont) is { } action)
                 leaderRequest = new(action, Key: leader.CurrentKey);
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 5) * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4) * scale);
             view = DrawWorldTabs(current, worlds, view);
             view = DrawVersionTabs(view);
             ImGui.PopStyleVar();
@@ -112,7 +113,7 @@ public partial class HuntTrainUI
             return false;
         }
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var height = 28 * scale;
+        var height = 24 * scale;
         ImGui.TableSetupColumn("##actions", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("##settings", ImGuiTableColumnFlags.WidthFixed, height + 6 * scale + spacing);
         ImGui.TableNextRow();
@@ -121,7 +122,7 @@ public partial class HuntTrainUI
         string finder = _isS ? "狭缝点位" : "找怪";
         string otherRank = _isS ? "A车" : "S车";
         var neutral = new TrainTheme(TrainButtonTone.Neutral);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 5) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 3) * scale);
         float MinWidth(string label) => MathF.Ceiling(ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X);
         float finderMin = MinWidth(finder);
         float functionMin = MinWidth("功能");
@@ -135,20 +136,20 @@ public partial class HuntTrainUI
         float reserved = leader != null && minimum + spacing + toggleWidth <= available ? toggleWidth + spacing : 0;
         float fraction = Math.Clamp((available - reserved - minimum) / Math.Max(1, preferred - minimum), 0, 1);
         bool first = true;
-        bool Button(TrainTheme theme, string label, float min, float ideal)
+        bool Button(TrainTheme theme, FontAwesomeIcon icon, string label, float min, float ideal)
         {
             float width = MathF.Floor(min + Math.Max(0, ideal * scale - min) * fraction);
             if (!first && ImGui.GetItemRectMax().X + spacing + width <= right + .5f)
                 ImGui.SameLine();
             first = false;
-            return theme.Button(label, new Vector2(width, height));
+            return IconLabelButton(theme, icon, label, new Vector2(width, height), scale);
         }
 
         var world = DisplayWorldId;
-        if (Button(new TrainTheme(TrainButtonTone.Accent), finder, finderMin, 88))
+        if (Button(new TrainTheme(TrainButtonTone.Accent), FontAwesomeIcon.Search, finder, finderMin, 88))
             NativeDispatch(new(_isS ? NativeTrainAction.NarrowRift : NativeTrainAction.Finder, world));
-        if (Button(neutral, "功能", functionMin, 68)) _toggleMacros?.Invoke();
-        if (Button(neutral, otherRank, otherMin, 86)) _toggleOther?.Invoke();
+        if (Button(neutral, FontAwesomeIcon.SlidersH, "功能", functionMin, 68)) _toggleMacros?.Invoke();
+        if (Button(neutral, _isS ? FontAwesomeIcon.Paw : FontAwesomeIcon.Crown, otherRank, otherMin, 86)) _toggleOther?.Invoke();
         var toggle = false;
         if (leader != null)
         {
@@ -162,7 +163,7 @@ public partial class HuntTrainUI
         ImGui.TableSetColumnIndex(1);
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + spacing);
         ImGui.PushFont(UiBuilder.IconFont);
-        var settingsClicked = neutral.Button(FontAwesomeIcon.Cog.ToIconString() + "###CompactTrainSettings", new Vector2(height + 6 * scale, height));
+        var settingsClicked = new TrainTheme(TrainButtonTone.Ghost).Button(FontAwesomeIcon.Cog.ToIconString() + "###CompactTrainSettings", new Vector2(height + 6 * scale, height));
         ImGui.PopFont();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("设置");
         if (settingsClicked) NativeDispatch(new(NativeTrainAction.Settings, world));
@@ -178,15 +179,16 @@ public partial class HuntTrainUI
         var visible = view.Visible;
         var missing = _settings.HuntTrainShowMissingRoster && _rosterSnapshot != null ? _rosterSnapshot.Missing : Array.Empty<HuntRosterSlot>();
         bool showStatus = _trainManager.ActionError != null || _trainActionMessage.Length > 0 || _automation.CrystalTravelStatus.Length > 0 || _trainManager.PersistenceError != null;
-        float footerHeight = CompactTrainToolbar.Height(scale) + (showStatus ? 60 : 38) * scale;
+        // Toolbar, one status line with its progress bar, and an optional message line.
+        var statusLine = ImGui.GetTextLineHeightWithSpacing();
+        float footerHeight = CompactTrainToolbar.Height(scale) + statusLine + 8 * scale + (showStatus ? statusLine : 0);
         float height = Math.Max(42 * scale, ImGui.GetContentRegionAvail().Y - footerHeight);
         if (visible.Count == 0 && missing.Count == 0)
         {
             _rowDrag.Cancel();
             _compactColumn.Cancel();
             _compactLocationColumn.Cancel();
-            ImGui.TextDisabled("暂无记录");
-            ImGui.Dummy(new(0, Math.Max(0, ImGui.GetContentRegionAvail().Y - footerHeight)));
+            DrawCompactEmptyState(scale, Math.Max(0, ImGui.GetContentRegionAvail().Y - footerHeight));
             return;
         }
         var records = _mobList;
@@ -219,6 +221,9 @@ public partial class HuntTrainUI
         var worldColumn = mergedS && !stackedWorld;
         int locationColumn = worldColumn ? 3 : 2;
         int actionColumn = locationColumn + (showLocation ? 2 : 0);
+        // Quiet column captions: muted text on the window background instead of a filled header bar.
+        ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, Vector4.Zero);
+        ImGui.PushStyleColor(ImGuiCol.Text, Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .6f));
         ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
         ImGui.TableSetColumnIndex(0); ImGui.TableHeader("怪物");
         var openColumns = ImGui.IsItemClicked(ImGuiMouseButton.Right);
@@ -248,32 +253,31 @@ public partial class HuntTrainUI
         }
         ImGui.TableSetColumnIndex(actionColumn);
         var buttonSize = CompactTrainTable.ActionButtonSize(scale);
-        var rowAction = new TrainTheme(TrainButtonTone.Row);
+        var rowAction = new TrainTheme(TrainButtonTone.Ghost);
         var text = TrainTheme.Color(ImGuiCol.Text);
         var mutedText = TrainTheme.Color(ImGuiCol.TextDisabled);
         var locationText = Vector4.Lerp(text, mutedText, .33f);
         var accent = ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.CheckMark), .55f));
+        var stripe = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
         ImGui.TableHeader("操作");
         openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
         ImGui.TableSetColumnIndex(actionColumn + 1); ImGui.TableHeader("死亡");
         openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        ImGui.PopStyleColor(2);
         var cellPadding = ImGui.GetStyle().CellPadding.Y;
         var rowHeight = CompactTrainTable.RowHeight(scale, stackedWorld);
         var innerHeight = rowHeight - 2 * cellPadding;
         var textOffset = Math.Max(0, (innerHeight - ImGui.GetTextLineHeight()) / 2);
         var checkOffset = Math.Max(0, (innerHeight - ImGui.GetFrameHeight()) / 2);
         var drawList = ImGui.GetWindowDrawList();
+        var mouseY = ImGui.GetMousePos().Y;
+        var tableHovered = ImGui.IsWindowHovered();
         bool changed = false;
         for (int row = 0; row < visible.Count; row++)
         {
             var index = visible[row]; var mob = mobs[row];
             if (groupHeaders > 0 && (row == 0 || mobs[row - 1].WorldID != mob.WorldID))
-            {
-                ImGui.TableNextRow();
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg));
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted(mob.WorldName);
-            }
+                DrawCompactWorldGroup(mob, mobs, row, scale, locationText);
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight); ImGui.TableSetColumnIndex(0);
             var rowY = ImGui.GetCursorPosY();
             var rowTop = ImGui.GetCursorScreenPos().Y - cellPadding;
@@ -282,28 +286,35 @@ public partial class HuntTrainUI
             ImGui.PushID(NativeKey(mob));
             ImGui.SetCursorPosY(rowY + (stackedWorld ? 0 : textOffset));
             var current = leading && IsLeaderCurrent(mob);
-            if (current)
+            var selectedRow = _selectedIndex == index;
+            var dragged = _rowDrag.IsDragging(mob);
+            if (current || selectedRow || dragged)
             {
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.Header));
-                var x = ImGui.GetCursorScreenPos().X - scale;
-                drawList.AddLine(new(x, rowTop), new(x, rowTop + rowHeight), accent, 2 * scale);
+                // Selected / current rows get a soft accent background and a rounded bar at the left edge.
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.Header, current || dragged ? 1 : .7f));
+                var x = ImGui.GetCursorScreenPos().X - ImGui.GetStyle().CellPadding.X;
+                drawList.AddRectFilled(new(x, rowTop + 4 * scale), new(x + 3 * scale, rowTop + rowHeight - 4 * scale), stripe, 1.5f * scale);
             }
+            else if (tableHovered && !_rowDrag.Dragging && mouseY >= rowTop && mouseY < rowTop + rowHeight)
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg, .55f));
             var trigger = _isS ? TriggerLabel(mob) : "";
             var glyph = mob.Instance.GetInstanceGlyph();
             var name = glyph.Length == 0 ? mob.Name : mob.Name + " " + glyph;
-            var origin = _isS ? ImGui.GetCursorScreenPos() : default;
-            var nameWidth = _isS ? ImGui.GetContentRegionAvail().X : 0;
+            var origin = ImGui.GetCursorScreenPos();
+            var nameWidth = ImGui.GetContentRegionAvail().X;
             var icon = CompactTrainTable.TriggerButton(scale, name, trigger);
             var rowText = mob.Dead ? mutedText : text;
-            ImGui.PushStyleColor(ImGuiCol.Text, rowText);
-            if (_rowDrag.Selectable(mob, _isS ? "##Name" : name, _selectedIndex == index, rowTop, rowHeight,
+            // The row background already shows selection and hover; keep the name cell transparent.
+            ImGui.PushStyleColor(ImGuiCol.Header, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.HeaderHovered, Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.HeaderActive, Vector4.Zero);
+            if (_rowDrag.Selectable(mob, "##Name", selectedRow, rowTop, rowHeight,
                 stackedWorld ? new Vector2(0, innerHeight) : default) && !icon.Hovered)
                 SelectRecordAndOpenMap(index);
-            ImGui.PopStyleColor();
-            if (_isS)
-                CompactTrainTable.DrawSName(origin, nameWidth, scale, name, stackedWorld ? mob.WorldName : null,
-                    icon, ImGui.GetColorU32(rowText), ImGui.GetColorU32(mob.Dead ? mutedText : locationText),
-                    mob.Dead ? ImGui.GetColorU32(mutedText) : accent);
+            ImGui.PopStyleColor(3);
+            CompactTrainTable.DrawSName(origin, nameWidth, scale, name, stackedWorld ? mob.WorldName : null,
+                icon, ImGui.GetColorU32(rowText), ImGui.GetColorU32(mob.Dead ? mutedText : locationText),
+                mob.Dead ? ImGui.GetColorU32(mutedText) : accent, strike: mob.Dead);
             if (icon.Clicked && !_rowDrag.Dragging) OpenTriggerThanks(mob);
             if (!icon.Hovered && !_rowDrag.Dragging && ImGui.IsItemHovered())
             {
@@ -351,21 +362,25 @@ public partial class HuntTrainUI
                 if (ImGui.IsItemHovered() && !_rowDrag.Dragging) HuntRecordTooltip.Draw(mob, map);
             }
             ImGui.TableSetColumnIndex(actionColumn);
-            if (stackedWorld) ImGui.SetCursorPosY(rowY + (innerHeight - buttonSize.Y) / 2);
+            ImGui.SetCursorPosY(rowY + Math.Max(0, (innerHeight - buttonSize.Y) / 2));
             var teleportProblem = _automation.GetHuntTeleportProblem(mob, !_isS);
-            var travelLabel = _automation.IsTravelTarget(mob) ? "取消" : "传送";
-            if (DrawCompactAction(rowAction, travelLabel, buttonSize, teleportProblem.Length == 0, TeleportTooltip(mob, teleportProblem)))
+            var travelling = _automation.IsTravelTarget(mob);
+            var travelTheme = travelling ? TrainTheme.Tinted(TrainTheme.Warning, .4f) : rowAction;
+            if (DrawCompactAction(travelTheme, travelling ? FontAwesomeIcon.Times : FontAwesomeIcon.Gem, travelling ? "取消" : "传送",
+                buttonSize, teleportProblem.Length == 0, TeleportTooltip(mob, teleportProblem), scale))
                 TeleportRecord(mob, false);
             ImGui.SameLine();
             var reason = GetMoveProblem(mob);
-            if (DrawCompactAction(rowAction, "移动", buttonSize, reason.Length == 0, reason.Length == 0 ? "使用 vnavmesh 前往该点位" : reason))
+            if (DrawCompactAction(rowAction, FontAwesomeIcon.LocationArrow, "移动", buttonSize, reason.Length == 0,
+                reason.Length == 0 ? "使用 vnavmesh 前往该点位" : reason, scale))
                 _navigation.TryMoveToHunt(mob);
             ImGui.SameLine();
-            if (DrawCompactAction(rowAction, "坐标", buttonSize, !mob.Dead, "发送点位预设宏")) _macros?.Send(mob, _rankLabel);
+            if (DrawCompactAction(rowAction, FontAwesomeIcon.MapMarkerAlt, "坐标", buttonSize, !mob.Dead, "发送点位预设宏", scale))
+                _macros?.Send(mob, _rankLabel);
             ImGui.TableSetColumnIndex(actionColumn + 1);
             ImGui.SetCursorPosY(rowY + checkOffset);
             var dead = mob.Dead;
-            if (!changed && ImGui.Checkbox("##dead", ref dead)) { _trainManager.SetDead(mob, dead); if (dead && index == _selectedIndex) SelectNext(); }
+            if (!changed && DeadToggle(ref dead, scale)) { _trainManager.SetDead(mob, dead); if (dead && index == _selectedIndex) SelectNext(); }
             ImGui.PopID(); if (changed) break;
         }
         if (!changed) foreach (var slot in missing)
@@ -373,7 +388,9 @@ public partial class HuntTrainUI
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rowHeight); ImGui.TableSetColumnIndex(0);
             var textY = ImGui.GetCursorPosY() + textOffset;
             ImGui.SetCursorPosY(textY);
-            ImGui.TextColored(new Vector4(.92f, .3f, .3f, 1), slot.Entry.Name + " · 未发现");
+            DrawStatusTag("未发现", TrainTheme.Warning, scale);
+            ImGui.SameLine(0, 5 * scale);
+            ImGui.TextColored(locationText, slot.Entry.Name);
             if (showLocation)
             {
                 ImGui.TableSetColumnIndex(locationColumn);
@@ -398,31 +415,107 @@ public partial class HuntTrainUI
         }
     }
 
+    // A server caption inside the "全部" view: muted name, record count and a hairline to the right edge.
+    private static void DrawCompactWorldGroup(HuntTrainMob mob, List<HuntTrainMob> mobs, int row, float scale, Vector4 color)
+    {
+        int count = 0;
+        for (int i = row; i < mobs.Count && mobs[i].WorldID == mob.WorldID; i++) count++;
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        var label = $"{mob.WorldName}  {count}";
+        var start = ImGui.GetCursorScreenPos();
+        ImGui.TextColored(color, label);
+        var y = MathF.Round(start.Y + ImGui.GetTextLineHeight() / 2);
+        var left = start.X + ImGui.CalcTextSize(label).X + 8 * scale;
+        var right = ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X;
+        if (right <= left) return;
+        var draw = ImGui.GetWindowDrawList();
+        draw.PushClipRect(new(left, y - scale), new(right, y + scale), false);
+        draw.AddLine(new(left, y), new(right, y), ImGui.GetColorU32(ImGuiCol.Separator), Math.Max(1, scale));
+        draw.PopClipRect();
+    }
+
+    private void DrawCompactEmptyState(float scale, float height)
+    {
+        var start = ImGui.GetCursorScreenPos();
+        var width = ImGui.GetContentRegionAvail().X;
+        ImGui.Dummy(new(width, height));
+        var line = ImGui.GetTextLineHeight();
+        var radius = 18 * scale;
+        var block = 2 * radius + 10 * scale + 3 * line + 4 * scale;
+        if (height < block || width < 120 * scale)
+        {
+            // A very small window: keep the old single caption.
+            if (height >= line) ImGui.GetWindowDrawList().AddText(start, ImGui.GetColorU32(ImGuiCol.TextDisabled), "暂无记录");
+            return;
+        }
+        var draw = ImGui.GetWindowDrawList();
+        var centerX = start.X + width / 2;
+        var top = start.Y + MathF.Floor((height - block) / 2);
+        var circle = new Vector2(centerX, top + radius);
+        draw.AddCircleFilled(circle, radius, ImGui.GetColorU32(ImGuiCol.FrameBg, .7f));
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+        {
+            var glyph = FontAwesomeIcon.MapMarkedAlt.ToIconString();
+            var size = ImGui.CalcTextSize(glyph);
+            draw.AddText(circle - size / 2, ImGui.GetColorU32(ImGuiCol.TextDisabled), glyph);
+        }
+        var y = top + 2 * radius + 10 * scale;
+        void Centered(string value, uint color)
+        {
+            var size = ImGui.CalcTextSize(value);
+            draw.AddText(new(MathF.Round(centerX - size.X / 2), y), color, value);
+            y += line + 2 * scale;
+        }
+        Centered("还没有记录", TrainTheme.Muted(.2f));
+        var muted = ImGui.GetColorU32(ImGuiCol.TextDisabled);
+        if (_isS)
+        {
+            Centered("开启录制后自动收录 Sonar 播报的 S 怪", muted);
+            Centered("也可以从剪贴板导入车序", muted);
+        }
+        else
+        {
+            Centered("点「找怪」自动巡图，或点右下角录制按钮", muted);
+            Centered("也可以从剪贴板导入车序", muted);
+        }
+    }
+
     private void DrawCompactStatus(float scale, TrainLeaderView? leader)
     {
         var recording = _trainManager.CanRecord;
         var dot = ImGui.GetCursorScreenPos() + new Vector2(4 * scale, ImGui.GetTextLineHeight() / 2);
         var draw = ImGui.GetWindowDrawList();
-        if (recording) draw.AddCircleFilled(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.CheckMark));
-        else draw.AddCircle(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled));
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 12 * scale);
+        if (recording)
+        {
+            draw.AddCircleFilled(dot, 6 * scale, ImGui.GetColorU32(TrainTheme.Success with { W = .2f }));
+            draw.AddCircleFilled(dot, 3.5f * scale, ImGui.GetColorU32(TrainTheme.Success));
+        }
+        else draw.AddCircle(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled), 0, 1.3f * scale);
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 14 * scale);
         if (recording) ImGui.TextUnformatted(_trainManager.ManualARecording ? $"录制中 · {_trainManager.RecordingSummary}" : "正在录制");
         else ImGui.TextDisabled(_trainManager.RecordingSuppressed ? "巡逻中 · 暂停录制" : "录制关闭");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {_compactRows.Count} 条\n{HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode)}\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
-        string progress;
-        if (leader is { Enabled: true }) progress = leader.Progress;
-        else
-        {
-            int dead = 0;
-            foreach (var row in _compactRows) if (row.Dead) dead++;
-            progress = $"已击杀 {dead} · 剩余 {_compactRows.Count - dead}";
-        }
+        int dead = 0;
+        foreach (var row in _compactRows) if (row.Dead) dead++;
+        var progress = leader is { Enabled: true } ? leader.Progress : $"已击杀 {dead} / {_compactRows.Count}";
         var x = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(progress).X;
-        if (x >= ImGui.GetCursorPosX() + 12 * scale + ImGui.GetItemRectSize().X + ImGui.GetStyle().ItemSpacing.X)
+        if (x >= ImGui.GetCursorPosX() + 14 * scale + ImGui.GetItemRectSize().X + ImGui.GetStyle().ItemSpacing.X)
             ImGui.SameLine();
         ImGui.SetCursorPosX(Math.Max(x, ImGui.GetCursorPosX()));
         ImGui.TextColored(Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .33f), progress);
+
+        // Thin kill-progress bar under the status line.
+        var barStart = ImGui.GetCursorScreenPos();
+        var barWidth = ImGui.GetContentRegionAvail().X;
+        var barHeight = MathF.Max(2, MathF.Round(3 * scale));
+        var end = barStart + new Vector2(barWidth, barHeight);
+        draw.AddRectFilled(barStart, end, ImGui.GetColorU32(ImGuiCol.FrameBg), barHeight / 2);
+        if (_compactRows.Count > 0 && dead > 0)
+            draw.AddRectFilled(barStart, barStart + new Vector2(barWidth * dead / _compactRows.Count, barHeight),
+                ImGui.GetColorU32(ImGuiCol.ButtonHovered), barHeight / 2);
+        ImGui.Dummy(new(barWidth, barHeight));
     }
 
     private void DrawCompactToolbar(float scale)
@@ -430,7 +523,6 @@ public partial class HuntTrainUI
         ImGui.Separator();
         var order = _settings.HuntTrainToolbarOrder ??= new();
         var clicked = _compactToolbar.Draw(order, scale, DrawCompactToolIcon, out var reordered);
-        ImGui.Separator();
         if (reordered) _config.Save();
         if (clicked is not { } action) return;
         if (action == NativeTrainAction.Clear) ClearDisplayedRecords(VisibleMobs);
@@ -455,7 +547,16 @@ public partial class HuntTrainUI
             NativeTrainAction.Export => (FontAwesomeIcon.SignOutAlt, "导出\n点击选择车序导出范围，再点关闭。"),
             _ => (FontAwesomeIcon.SignInAlt, "导入\n从剪贴板读取狩猎车序代码。"),
         };
-        var theme = new TrainTheme(TrainButtonTone.Accent);
+        // Only recording keeps a strong color: accent when idle, red while recording, amber while patrol pauses it.
+        var theme = action switch
+        {
+            NativeTrainAction.Recording when _trainManager.RecordingSuppressed => TrainTheme.Tinted(TrainTheme.Warning, .45f),
+            NativeTrainAction.Recording when _trainManager.RecordTrain => TrainTheme.Tinted(TrainTheme.Danger, .55f),
+            NativeTrainAction.Recording => new TrainTheme(TrainButtonTone.Accent),
+            NativeTrainAction.Clear => new TrainTheme(TrainButtonTone.Ghost).WithHover(
+                Vector4.Lerp(TrainTheme.Color(ImGuiCol.FrameBg) with { W = 1 }, TrainTheme.Danger, .6f)),
+            _ => new TrainTheme(TrainButtonTone.Ghost),
+        };
         ImGui.PushFont(UiBuilder.IconFont);
         var clicked = theme.Button($"{icon.ToIconString()}###CompactTrainTool{(uint)action}", size);
         ImGui.PopFont();
@@ -465,12 +566,115 @@ public partial class HuntTrainUI
         return clicked;
     }
 
-    private static bool DrawCompactAction(TrainTheme theme, string label, Vector2 size, bool enabled, string hint)
+    private static bool DrawCompactAction(TrainTheme theme, FontAwesomeIcon icon, string label, Vector2 size, bool enabled, string hint, float scale)
     {
         ImGui.BeginDisabled(!enabled);
-        var clicked = theme.Button(label, size);
+        var clicked = IconLabelButton(theme, icon, label, size, scale);
         ImGui.EndDisabled();
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip(hint);
+        return clicked;
+    }
+
+    /// <summary>
+    /// A theme button showing an icon before its text. Narrow buttons fall back to the text alone,
+    /// so the minimum widths used by the layout code are unchanged.
+    /// </summary>
+    private static bool IconLabelButton(TrainTheme theme, FontAwesomeIcon icon, string label, Vector2 size, float scale)
+    {
+        ImGui.PushID(label);
+        var clicked = theme.Button("##IconLabel", size);
+        ImGui.PopID();
+        var min = ImGui.GetItemRectMin();
+        var box = ImGui.GetItemRectSize();
+        var color = theme.LabelColor;
+        var textSize = ImGui.CalcTextSize(label);
+        var glyph = icon.ToIconString();
+        var iconFont = UiBuilder.IconFont;
+        var iconSize = MathF.Round(ImGui.GetFontSize() * .82f);
+        Vector2 glyphSize;
+        float nativeSize;
+        using (ImRaii.PushFont(iconFont))
+        {
+            glyphSize = ImGui.CalcTextSize(glyph);
+            nativeSize = ImGui.GetFontSize();
+        }
+        glyphSize *= iconSize / Math.Max(1, nativeSize);
+        var gap = 4 * scale;
+        var withIcon = glyphSize.X + gap + textSize.X <= box.X - 8 * scale;
+        var total = withIcon ? glyphSize.X + gap + textSize.X : textSize.X;
+        var x = min.X + MathF.Floor((box.X - total) / 2);
+        var draw = ImGui.GetWindowDrawList();
+        draw.PushClipRect(min, min + box, true);
+        if (withIcon)
+        {
+            draw.AddText(iconFont, iconSize, new(x, min.Y + MathF.Floor((box.Y - glyphSize.Y) / 2)), color, glyph, 0);
+            x += glyphSize.X + gap;
+        }
+        draw.AddText(new(x, min.Y + MathF.Floor((box.Y - textSize.Y) / 2)), color, label);
+        draw.PopClipRect();
+        return clicked;
+    }
+
+    private void DrawNearbyChip(float scale, float height)
+    {
+        var label = NearbyPlayersText.StartsWith("附近人数：", StringComparison.Ordinal)
+            ? "附近 " + NearbyPlayersText["附近人数：".Length..] : NearbyPlayersText;
+        var glyph = FontAwesomeIcon.Users.ToIconString();
+        var iconSize = MathF.Round(ImGui.GetFontSize() * .78f);
+        Vector2 glyphSize;
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            glyphSize = ImGui.CalcTextSize(glyph) * (iconSize / Math.Max(1, ImGui.GetFontSize()));
+        var textSize = ImGui.CalcTextSize(label);
+        var padding = 9 * scale;
+        var gap = 5 * scale;
+        var size = new Vector2(MathF.Ceiling(padding * 2 + glyphSize.X + gap + textSize.X), height);
+        var min = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(size);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("附近玩家数量（不含自己）");
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(min, min + size, ImGui.GetColorU32(ImGuiCol.FrameBg, .45f), height / 2);
+        var color = TrainTheme.Muted(.3f);
+        draw.AddText(UiBuilder.IconFont, iconSize, new(min.X + padding, min.Y + MathF.Floor((height - glyphSize.Y) / 2)), color, glyph, 0);
+        draw.AddText(new(min.X + padding + glyphSize.X + gap, min.Y + MathF.Floor((height - textSize.Y) / 2)), color, label);
+    }
+
+    private static void DrawStatusTag(string label, Vector4 hue, float scale)
+    {
+        var textSize = ImGui.CalcTextSize(label);
+        var size = new Vector2(textSize.X + 10 * scale, textSize.Y + 2 * scale);
+        var min = ImGui.GetCursorScreenPos() - new Vector2(0, scale);
+        ImGui.Dummy(new(size.X, textSize.Y));
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(min, min + size, ImGui.GetColorU32(hue with { W = .16f }), 3 * scale);
+        draw.AddText(min + new Vector2(5 * scale, scale), ImGui.GetColorU32(hue), label);
+    }
+
+    /// <summary>Round kill marker: an empty ring while alive, a filled red check once killed.</summary>
+    private static bool DeadToggle(ref bool dead, float scale)
+    {
+        var side = ImGui.GetFrameHeight();
+        var min = ImGui.GetCursorScreenPos();
+        var clicked = ImGui.InvisibleButton("##dead", new(side, side));
+        var hovered = ImGui.IsItemHovered();
+        if (hovered) ImGui.SetTooltip(dead ? "取消死亡标记" : "标记为已击杀");
+        if (clicked) dead = !dead;
+        var draw = ImGui.GetWindowDrawList();
+        var center = min + new Vector2(side / 2);
+        var radius = MathF.Min(side * .42f, 8.5f * scale);
+        if (dead)
+        {
+            draw.AddCircleFilled(center, radius, ImGui.GetColorU32(hovered ? Vector4.Lerp(TrainTheme.Danger, Vector4.One, .15f) : TrainTheme.Danger));
+            var r = radius * .5f;
+            var white = ImGui.GetColorU32(new Vector4(1, 1, 1, 1));
+            var stroke = MathF.Max(1.5f, 1.8f * scale);
+            draw.AddLine(center + new Vector2(-r, 0), center + new Vector2(-r * .3f, r * .7f), white, stroke);
+            draw.AddLine(center + new Vector2(-r * .3f, r * .7f), center + new Vector2(r, -r * .6f), white, stroke);
+        }
+        else
+        {
+            if (hovered) draw.AddCircleFilled(center, radius, ImGui.GetColorU32(ImGuiCol.FrameBgHovered));
+            draw.AddCircle(center, radius, hovered ? ImGui.GetColorU32(ImGuiCol.Text) : TrainTheme.Muted(.6f), 0, MathF.Max(1.2f, 1.5f * scale));
+        }
         return clicked;
     }
 }
