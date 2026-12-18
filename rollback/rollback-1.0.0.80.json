@@ -1,0 +1,45 @@
+[
+  {
+    "Author": "img02 / Laficia",
+    "Name": "RankA/S Helper",
+    "InternalName": "RankA helper",
+    "AssemblyVersion": "1.0.0.80",
+    "Description": "HuntHelper 跨服找A，S车报点",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/Laficia/RankA-helper",
+    "Tags": [
+      "RankA helper",
+      "hht",
+      "hunthelper",
+      "hunt helper",
+      "hunt",
+      "radar",
+      "the hunt",
+      "train",
+      "s rank",
+      "map",
+      "mob"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "ImageUrls": [
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image1.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image2.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image3.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image4.png"
+    ],
+    "IconUrl": "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/icon.png",
+    "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
+    "Changelog": "1. 全面美化原版与游戏原生风格全套窗口（A/S车、S车带车卡片、找怪双栏、开始录制、功能宏、纯原生设置窗与狩猎地图自动换肤），新增设置内一键切换原版/原生界面与紧凑模式开关；2. 修复原生窗口被热键栏/状态图标穿窗、空提示截断与 160ms 无变化重排掉帧，优化撤销快照性能；3. 支持指定地图巡逻（原版/原生均可选图 + 本图一键）、找怪/巡逻手动暂停与断点续跑、仅导出存活怪、游戏原生宏占位符（<targethpp>/<pos> 等）识别；4. 找怪与录制弹窗独立记忆默认尺寸，地图默认按 7.0→2.0 与带车顺序排列，快捷巡逻按钮更名为「巡逻列表」，狩猎地图底部常规页精简并将预设与计数/采集入口收纳至「更多」。",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.80/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.80/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.80/latest.zip",
+    "LastUpdate": 1797612747,
+    "IsHide": false,
+    "IsTestingExclusive": false
+  }
+]

@@ -136,6 +136,20 @@ public partial class HuntTrainUI
             if (!_backupWindow.IsOpen) { _pendingRestore = null; _openRestore = false; }
             return;
         }
+        if (request.Action == NativeTrainAction.Settings)
+        {
+            if (NativePresentation)
+            {
+                _nativeSettingsOpen = !_nativeSettingsOpen;
+                if (_nativeSettingsOpen) _nativeSettingsFocusId++;
+            }
+            else
+            {
+                _nativePanel = _nativePanel == "设置" ? null : "设置";
+                _focusTrainSettings = _nativePanel != null;
+            }
+            return;
+        }
         // Discard stale row actions if the player changes tabs before a native click is processed.
         if (request.World != DisplayWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);
@@ -162,10 +176,6 @@ public partial class HuntTrainUI
                 var code = ""; try { code = ImGui.GetClipboardText(); } catch { }
                 _trainManager.Import(code); _nativePanel = "导入";
                 _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"; break;
-            case NativeTrainAction.Settings:
-                _nativeSettingsOpen = !_nativeSettingsOpen;
-                if (_nativeSettingsOpen) _nativeSettingsFocusId++;
-                break;
             case NativeTrainAction.ClearDead: ClearDeadAcrossWorlds(); break;
             case NativeTrainAction.Revive:
                 var count = _trainManager.RestoreRecords(VisibleMobs, AllWorldsSelected);

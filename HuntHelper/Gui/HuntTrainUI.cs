@@ -375,7 +375,10 @@ public partial class HuntTrainUI : IDisposable
         TrainTheme.DrawSectionHeader("显示与窗口", scale, compact ? "紧凑间距" : "宽松间距");
         var useNative = _config.UseNativeHuntWindows;
         if (ImGui.Checkbox("使用游戏原生风格界面（/hht native）", ref useNative))
+        {
+            if (useNative) _nativePanel = null;
             _config.SetNativeHuntWindows(useNative);
+        }
         ImGuiUtil.ImGui_HoveredToolTip("勾选后使用 FFXIV 游戏原装 UI 风格窗口并自动跟随游戏界面主题；随时可取消切回原版。");
         if (!NativePresentation)
         {
