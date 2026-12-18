@@ -150,6 +150,15 @@ public partial class HuntTrainUI
             }
             return;
         }
+        if (request.Action == NativeTrainAction.Import)
+        {
+            var code = ""; try { code = ImGui.GetClipboardText(); } catch { }
+            _trainManager.Import(code); _nativePanel = "导入";
+            _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup";
+            return;
+        }
+        if (request.Action == NativeTrainAction.ClearDead) { ClearDeadAcrossWorlds(); return; }
+        if (request.Action == NativeTrainAction.ClearAll) { RequestNativeClear(allWorlds: true); return; }
         // Discard stale row actions if the player changes tabs before a native click is processed.
         if (request.World != DisplayWorldId) return;
         var index = _mobList.FindIndex(m => NativeKey(m) == request.Key);
@@ -172,18 +181,11 @@ public partial class HuntTrainUI
             case NativeTrainAction.Coordinates when mob != null: _selectedIndex = index; _macros?.Send(mob, _rankLabel); break;
             case NativeTrainAction.Dead when mob != null:
                 _trainManager.SetDead(mob, request.Value); if (mob.Dead && index == _selectedIndex) SelectNext(); break;
-            case NativeTrainAction.Import:
-                var code = ""; try { code = ImGui.GetClipboardText(); } catch { }
-                _trainManager.Import(code); _nativePanel = "导入";
-                _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"; break;
-            case NativeTrainAction.ClearDead: ClearDeadAcrossWorlds(); break;
             case NativeTrainAction.Revive:
                 var count = _trainManager.RestoreRecords(VisibleMobs, AllWorldsSelected);
                 _trainActionMessage = _trainManager.ActionError ?? $"已恢复 {count} 条记录为存活"; break;
             case NativeTrainAction.Clear:
                 RequestNativeClear(); break;
-            case NativeTrainAction.ClearAll:
-                RequestNativeClear(allWorlds: true); break;
             case NativeTrainAction.ClearVersion:
                 if (uint.TryParse(request.Key, out var clearVersion))
                 {

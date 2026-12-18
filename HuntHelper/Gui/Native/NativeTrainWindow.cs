@@ -120,7 +120,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     private readonly List<Item> items = new();
     private readonly HashSet<string> collapsed = new();
     private readonly Dictionary<NodeBase, string> tabKeys = new();
-    private NativeTrainSnapshot? snapshot;
+    private NativeTrainSnapshot? snapshot, lastLaidOutSnapshot;
     // Only the immutable row crosses into DrawUI. Native node pointers stay on the framework tick.
     internal volatile NativeTrainRow? HoveredRecord;
     private ResNode? body;
@@ -169,7 +169,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
             if (prev?.NearbyPlayersText != value.NearbyPlayersText) UpdateSubtitle(value);
             return;
         }
-        if (prev != null && prev.ContentEquals(value) && Size == lastSize && layoutThemeGen == themeGen) return;
+        if (lastLaidOutSnapshot != null && lastLaidOutSnapshot.ContentEquals(value) && Size == lastSize && layoutThemeGen == themeGen) return;
         layoutThemeGen = themeGen;
         Layout();
     }
@@ -644,7 +644,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
                     item.World.String = item.World.TextTooltip = row.WorldName;
                     item.World.TextColor = row.Dead ? Muted() : NativeUiStyle.TextColor();
                 }
-                item.Name.IsChecked = row.Selected; item.Name.IsEnabled = !row.Missing;
+                // Row background handles full-width selection highlight; avoid double-tinting the left name cell.
+                item.Name.IsChecked = false; item.Name.IsEnabled = !row.Missing;
                 item.Name.LabelNode.AlignmentType = AlignmentType.Left;
                 item.Name.Paint(row.Missing ? Semantic(false) : row.Dead ? Muted() : highlighted ? Accent() : NativeUiStyle.TextColor(), Accent());
 
@@ -721,6 +722,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
 
         resize!.Position = Size - new Vector2(22, 22);
         lastSize = Size;
+        lastLaidOutSnapshot = snapshot;
         contextFrame?.RefreshTheme();
     }
 
@@ -853,9 +855,11 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     private void EndPointer()
     {
         pointer?.Dispose(); pointer = null; pressNode = null; press.Cancel(); dragDone = false;
-        if (pressedRow != null) pressedRow.Name.IsChecked = pressedRow.Row?.Selected == true;
+        if (pressedRow != null) pressedRow.Name.IsChecked = false;
         pressedRow = null;
         if (dropCue != null) dropCue.IsVisible = false;
+        if (setup && snapshot != null && (lastLaidOutSnapshot == null || !lastLaidOutSnapshot.ContentEquals(snapshot)))
+            Layout();
     }
 
     protected override unsafe void OnUpdate(AtkUnitBase* addon)
@@ -863,7 +867,12 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         base.OnUpdate(addon); if (dragDone) EndPointer(); if (setup && Size != lastSize) Layout();
         if (pointer != null) press.Move(pointerPosition);
         if (pressedRow != null && press.Held) pressedRow.Name.IsChecked = true;
-        if (contextClosePending) { if (contextPanel != null) contextPanel.IsVisible = false; contextPointer?.Dispose(); contextPointer = null; contextClosePending = false; }
+        if (contextClosePending)
+        {
+            if (contextPanel != null) contextPanel.IsVisible = false;
+            contextPointer?.Dispose(); contextPointer = null; contextClosePending = false;
+            if (more != null) NativeUiStyle.StyleButton(more, enabled: true, active: false);
+        }
         var stage = AtkStage.Instance();
         var collision = stage == null ? null : stage->AtkCollisionManager;
         var hit = collision != null && collision->IntersectingAddon == addon && pointer == null &&
@@ -903,7 +912,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     protected override unsafe void OnFinalize(AtkUnitBase* addon)
     {
         HoveredRecord = null;
-        setup = false; EndPointer(); worldTabs.Clear(); versionButtons.Clear(); items.Clear(); tabKeys.Clear();
+        setup = false; lastLaidOutSnapshot = null; EndPointer(); worldTabs.Clear(); versionButtons.Clear(); items.Clear(); tabKeys.Clear();
         contextPointer?.Dispose(); contextPointer = null; contextButtons.Clear(); contextPanel = null; contextFrame = null; dropCue = null;
         listFrame = null; rosterHeader = null; toolbarRule = null; worldTabRule = null; footerRule = null;
         allWorldsTab = null; footerRight = null;

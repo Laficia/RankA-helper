@@ -10,15 +10,22 @@ namespace HuntHelper.Gui.Native;
 internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, Func<uint> interactiveWorld)
     : NativePersistentAddon(cancel, interactiveWorld)
 {
-    private NativeClearSnapshot? snapshot;
+    private NativeClearSnapshot? snapshot, lastLaidOutSnapshot;
+    private int layoutThemeGen = -1;
     private ResNode? body;
     private NativeUiStyle.NativeListFrame? card;
     private TextNode? scope, count, boundary, recovery, footerHint;
     private HorizontalLineNode? footerRule;
     private TextButtonNode? accept, reject;
 
-    internal void Apply(NativeClearSnapshot value)
-    { snapshot = value; if (accept != null) Layout(); }
+    internal void Apply(NativeClearSnapshot value, int themeGen = 0)
+    {
+        snapshot = value;
+        if (accept == null) return;
+        if (lastLaidOutSnapshot == value && layoutThemeGen == themeGen) return;
+        layoutThemeGen = themeGen;
+        Layout();
+    }
 
     protected override unsafe void OnSetup(AtkUnitBase* addon, Span<AtkValue> values)
     {
@@ -82,11 +89,12 @@ internal sealed class NativeClearWindow(Action cancel, Action<string> confirm, F
 
         NativeUiStyle.Place(reject!, start.X + width - acceptW - rejectW - 6, buttonY, rejectW, 26);
         NativeUiStyle.StyleButton(reject!, enabled: true);
+        lastLaidOutSnapshot = snapshot;
     }
 
     protected override unsafe void OnFinalize(AtkUnitBase* addon)
     {
-        body = null; card = null; footerRule = null; footerHint = null;
+        lastLaidOutSnapshot = null; body = null; card = null; footerRule = null; footerHint = null;
         scope = count = boundary = recovery = null; accept = reject = null;
         base.OnFinalize(addon);
     }

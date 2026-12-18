@@ -32,7 +32,7 @@ internal static class NativeUiStyle
         DarkText(true) ? new(.34f, .21f, .03f, 1f) : new(1f, .95f, .82f, 1f);
 
     internal static Vector4 TabSelectedText() =>
-        DarkText() ? new(.38f, .24f, .04f, 1f) : new(1f, .90f, .62f, 1f);
+        DarkText(true) ? new(.38f, .24f, .04f, 1f) : new(1f, .92f, .64f, 1f);
 
     internal static Vector4 TabUnselectedText() =>
         DarkText(true) ? new(.24f, .22f, .20f, .92f) : new(.92f, .93f, .95f, .92f);
@@ -113,11 +113,20 @@ internal static class NativeUiStyle
         return node;
     }
 
+    internal static Vector4 ListBorder() =>
+        DarkText() ? new(.56f, .53f, .47f, .58f) : new(.58f, .54f, .44f, .42f);
+
+    internal static Vector4 PopupBorder() =>
+        DarkText() ? new(.48f, .45f, .40f, .78f) : new(.74f, .64f, .40f, .62f);
+
+    internal static Vector4 DisabledButtonText() =>
+        DarkText() ? new(.28f, .27f, .25f, .92f) : new(.76f, .76f, .78f, .86f);
+
     internal static void StyleButton(TextButtonNode button, bool enabled = true, bool active = false, bool primary = false)
     {
         button.IsEnabled = enabled;
         button.IsChecked = active;
-        button.Alpha = enabled ? 1f : 0.42f;
+        button.Alpha = enabled ? 1f : (DarkText() ? 0.78f : 0.65f);
         // In FFXIV Clear White / Dark themes, ButtonB is the official golden-accent button skin
         // while ButtonA is the crisp neutral metallic button skin.
         var wantedTexture = enabled && (primary || active) ? ButtonTextureType.ButtonB : ButtonTextureType.ButtonA;
@@ -125,7 +134,7 @@ internal static class NativeUiStyle
         button.BackgroundNode.AddColor = Vector3.Zero;
         if (!enabled)
         {
-            button.LabelNode.TextColor = Muted(true);
+            button.LabelNode.TextColor = DisabledButtonText();
             return;
         }
         if (primary || active)
@@ -170,12 +179,12 @@ internal static class NativeUiStyle
         if (node is NativeTrainText text) text.Arrange();
     }
 
-    /// <summary>Native inset container built from a subtle translucent backdrop and game ListB border.</summary>
+    /// <summary>Pixel-exact inset frame using theme backdrop and crisp 1px outer borders without nine-grid glow inset clipping.</summary>
     internal sealed class NativeListFrame
     {
         private readonly ResNode root = new();
         private readonly ColorImageNode backdrop = new();
-        private readonly BorderNineGridNode border = new();
+        private readonly ColorImageNode borderTop = new(), borderBottom = new(), borderLeft = new(), borderRight = new();
         private readonly bool popup;
 
         internal NativeListFrame(NodeBase parent, bool popup = false)
@@ -183,7 +192,10 @@ internal static class NativeUiStyle
             this.popup = popup;
             root.AttachNode(parent);
             backdrop.AttachNode(root);
-            border.AttachNode(root);
+            borderTop.AttachNode(root);
+            borderBottom.AttachNode(root);
+            borderLeft.AttachNode(root);
+            borderRight.AttachNode(root);
             RefreshTheme();
         }
 
@@ -197,14 +209,24 @@ internal static class NativeUiStyle
             if (root.Size != size) root.Size = size;
             backdrop.Position = new(1, 1);
             backdrop.Size = new(MathF.Max(4, size.X - 2), MathF.Max(4, size.Y - 2));
-            backdrop.Color = customBackdrop ?? (popup ? PopupBackdrop() : ListBackdrop());
-            border.Position = Vector2.Zero;
-            border.Size = size;
+            borderTop.Position = Vector2.Zero;
+            borderTop.Size = new(size.X, 1);
+            borderBottom.Position = new(0, size.Y - 1);
+            borderBottom.Size = new(size.X, 1);
+            borderLeft.Position = Vector2.Zero;
+            borderLeft.Size = new(1, size.Y);
+            borderRight.Position = new(size.X - 1, 0);
+            borderRight.Size = new(1, size.Y);
+            RefreshTheme(customBackdrop);
             root.IsVisible = true;
         }
 
-        internal void RefreshTheme(Vector4? customBackdrop = null) =>
+        internal void RefreshTheme(Vector4? customBackdrop = null)
+        {
             backdrop.Color = customBackdrop ?? (popup ? PopupBackdrop() : ListBackdrop());
+            var edge = popup ? PopupBorder() : ListBorder();
+            borderTop.Color = borderBottom.Color = borderLeft.Color = borderRight.Color = edge;
+        }
     }
 
     /// <summary>FFXIV-style section heading with accent title, optional right hint, and WindowA_Line rule.</summary>

@@ -198,7 +198,7 @@ internal sealed class NativeTrainRuntime : IDisposable
                 Title = "确认清除记录", DepthLayer = 6, Size = new(440, 230) };
         }
         if (slot.ClearWindow == null) return;
-        if (snapshot != null) slot.ClearWindow.Apply(snapshot);
+        if (snapshot != null) slot.ClearWindow.Apply(snapshot, themeGeneration);
         slot.ClearWindow.SyncVisibility(snapshot != null && !slot.ClearClosed, canShow());
     }
 

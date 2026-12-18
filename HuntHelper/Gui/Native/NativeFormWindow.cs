@@ -67,6 +67,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     private readonly Action<Vector2> saveSize;
     private readonly string defaultTitle;
     private NativeFormSnapshot snapshot = NativeFormSnapshot.Hidden;
+    private NativeFormSnapshot? lastLaidOutSnapshot;
     private readonly Dictionary<string, Field> fields = new();
     private readonly List<TextButtonNode> toolbarButtons = new(), footerButtons = new(), menuButtons = new();
     private readonly List<TabBarRadioButtonNode> toolbarTabs = new();
@@ -112,10 +113,9 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             if (InternalAddon != null && IsOpen && InternalAddon->ShowHideFlags == 0 && InternalAddon->UiFlagsHideCount == 0)
                 InternalAddon->Focus();
         }
-        var prev = snapshot;
         snapshot = value;
         if (!setup || pointer != null) return;
-        if (prev.ContentEquals(value) && Size == lastSize && layoutThemeGen == themeGen) return;
+        if (lastLaidOutSnapshot != null && lastLaidOutSnapshot.ContentEquals(value) && Size == lastSize && layoutThemeGen == themeGen) return;
         layoutThemeGen = themeGen;
         Layout();
     }
@@ -519,9 +519,10 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                     tx += w + 3;
                 }
                 var addBtn = field.Buttons[0];
-                if (tx > 0 && tx + 28 > width) { tx = 0; ty += 26; }
-                Place(addBtn, tx, ty + 1, 28, 22);
-                addBtn.String = "+"; addBtn.TextTooltip = "新增自定义宏";
+                const float addW = 62f;
+                if (tx > 0 && tx + addW > width) { tx = 0; ty += 26; }
+                Place(addBtn, tx, ty + 1, addW, 22);
+                addBtn.String = "+ 新增"; addBtn.TextTooltip = "新增自定义宏";
                 NativeUiStyle.StyleButton(addBtn, enabled: true);
                 addBtn.OnClick = () => Send("add", "+");
                 for (int i = 1; i < field.Buttons.Count; i++) field.Buttons[i].IsVisible = false;
@@ -600,16 +601,17 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                     }
                     bx += w + 5;
                 }
-                var boxH = (choices.Count > 0 ? by - topY + (isCollection ? 24 : 23) + pad : 34);
+                var boxH = (choices.Count > 0 ? by - topY + (isCollection ? 24 : 23) + pad : 24) + (isCollection ? 24 : 0);
                 if (isCollection)
                 {
                     AcquireFrame().Arrange(x, y + topY, width, boxH);
                     if (field.DropZone != null)
                     {
-                        Place(field.DropZone, MathF.Max(0, width - 124), 0, 122, 18);
-                        field.DropZone.String = "+ 拖入宏标签";
+                        var dropY = topY + boxH - 22;
+                        Place(field.DropZone, 6, dropY, MathF.Max(80, width - 12), 20);
+                        field.DropZone.String = "+ 拖入下方宏标签到此处";
                         field.DropZone.LabelNode.FontSize = 11;
-                        field.DropZone.LabelNode.AlignmentType = AlignmentType.Right;
+                        field.DropZone.LabelNode.AlignmentType = AlignmentType.Center;
                         field.DropZone.Paint(NativeUiStyle.Muted(), NativeUiStyle.Accent());
                     }
                 }
@@ -793,13 +795,14 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 tabEntries.Add((t.Id, t.Label, t.Selected, t.Tooltip, t.Enabled));
             }
             while (toolbarTabs.Count < tabEntries.Count) toolbarTabs.Add(NativeUiStyle.Tab(body, "", () => { }));
+            float ty = 0;
             for (int i = 0; i < tabEntries.Count; i++)
             {
                 var entry = tabEntries[i];
                 var tab = toolbarTabs[i];
-                var w = Math.Clamp(ButtonWidth(entry.Label, 64), 62, 110);
-                if (tx > 0 && tx + w > width) { break; }
-                Place(tab, tx, 0, w, 24);
+                var w = Math.Clamp(ButtonWidth(entry.Label, 64), 62, MathF.Min(110, width));
+                if (tx > 0 && tx + w > width) { tx = 0; ty += 26; }
+                Place(tab, tx, ty, w, 24);
                 tab.String = entry.Label;
                 tab.TextTooltip = entry.Tooltip;
                 NativeUiStyle.StyleTab(tab, entry.Selected);
@@ -807,8 +810,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
                 tab.OnClick = () => { if (id.Length > 0) Send(id); };
                 tx += w + 3;
             }
-            Place(toolbarRule!, 0, 23, width, 4);
-            scrollTop = 30;
+            Place(toolbarRule!, 0, ty + 23, width, 4);
+            scrollTop = ty + 30;
         }
         else if (isSettings)
         {
@@ -903,6 +906,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
 
         resize!.Position = Size - new Vector2(22, 22);
         lastSize = Size;
+        lastLaidOutSnapshot = snapshot;
         menuFrame?.RefreshTheme();
         FinishDecorations();
     }
@@ -1182,6 +1186,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
     {
         float y = 0;
         var hasCustom = snapshot.Rows.Any(r => r.Kind == NativeFormKind.Pages);
+        var isCopyOnly = snapshot.Rows.Any(r => r.Key == "save-row" && r.Choices?.Any(c => c.Id == "copy-text") == true);
         foreach (var row in snapshot.Rows)
         {
             if (row.Key == "pages")
@@ -1191,8 +1196,8 @@ internal sealed class NativeFormWindow : NativePersistentAddon
             if (row.Key == focusInputKey) { focusInput = field.Input; focusRowY = y; }
             y += RenderGeneric(field, 0, y, width) + 4;
 
-            // Place quick placeholder insert chips right beneath the multiline macro body!
-            if (row.Kind == NativeFormKind.Multiline && hasCustom)
+            // Place quick placeholder insert chips right beneath the multiline macro body (skip on CopyOnly text pages).
+            if (row.Kind == NativeFormKind.Multiline && hasCustom && !isCopyOnly)
             {
                 activeMacroInputKey = row.Key;
                 float cx = 0, cy = y;
@@ -1346,7 +1351,13 @@ internal sealed class NativeFormWindow : NativePersistentAddon
         }
     }
 
-    private void EndPointer() { pointer?.Dispose(); pointer = null; dragDone = dragging = resizing = false; if (cue != null) cue.IsVisible = false; }
+    private void EndPointer()
+    {
+        pointer?.Dispose(); pointer = null; dragDone = dragging = resizing = false;
+        if (cue != null) cue.IsVisible = false;
+        if (setup && (lastLaidOutSnapshot == null || !lastLaidOutSnapshot.ContentEquals(snapshot)))
+            Layout();
+    }
 
     protected override unsafe void OnUpdate(AtkUnitBase* addon)
     {
@@ -1374,7 +1385,7 @@ internal sealed class NativeFormWindow : NativePersistentAddon
 
     protected override unsafe void OnFinalize(AtkUnitBase* addon)
     {
-        setup = false; EndPointer(); menuPointer?.Dispose(); menuPointer = null;
+        setup = false; lastLaidOutSnapshot = null; EndPointer(); menuPointer?.Dispose(); menuPointer = null;
         fields.Clear(); toolbarButtons.Clear(); toolbarTabs.Clear(); footerButtons.Clear();
         dragTargets.Clear(); menuButtons.Clear(); sectionPool.Clear(); framePool.Clear();
         versionQuickButtons.Clear(); macroChipButtons.Clear();
