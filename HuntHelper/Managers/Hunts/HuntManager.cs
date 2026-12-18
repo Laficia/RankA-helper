@@ -279,9 +279,14 @@ public class HuntManager : IDisposable
                 _flyTextGui.AddFlyText(FlyTextKind.DamageCritDh, 1, 1, 1, rankSB.BuiltString, nameSB.BuiltString, 16, 2, 0);
                 break;
             case HuntRank.S:
-            case HuntRank.SS:
                 rankSB.AddUiForeground("S RANK", _sFlyTextColour); // dark-red - different from chat msg (goldish) because it stands out more.
                 nameSB.AddUiForeground($"{mob.Name}", _sTextColour); //same gold as chat msg
+                _flyTextGui.AddFlyText(FlyTextKind.DamageCritDh, 1, 1, 1, rankSB.BuiltString, nameSB.BuiltString, 16, 2, 0);
+                break;
+            case HuntRank.SS:
+                var ssLabel = HuntMobMarkerPalette.IsSSMinion(mob.NameId) ? "SS MINION" : "SS RANK";
+                rankSB.AddUiForeground(ssLabel, _sFlyTextColour);
+                nameSB.AddUiForeground($"{mob.Name}", _sTextColour);
                 _flyTextGui.AddFlyText(FlyTextKind.DamageCritDh, 1, 1, 1, rankSB.BuiltString, nameSB.BuiltString, 16, 2, 0);
                 break;
         }
@@ -313,13 +318,14 @@ public class HuntManager : IDisposable
                     //idk just test random numbers lmao
                     if (rank == HuntRank.A) sb.AddUiForeground("A-Rank", _aTextColour); //red / pinkish
                     if (rank == HuntRank.B) sb.AddUiForeground("B-Rank", _bTextColour); //blue
-                    if (rank == HuntRank.S) sb.AddUiForeground("S-Rank", _sTextColour); //gold 
+                    if (rank == HuntRank.S) sb.AddUiForeground("S-Rank", _sTextColour); //gold
+                    if (rank == HuntRank.SS) sb.AddUiForeground(HuntMobMarkerPalette.IsSSMinion(mob.NameId) ? "SS-Minion" : "SS-Rank", _sTextColour);
                     break;
                 case "<name>":
                     var name = $"{mob.Name}{LocalizationUtil.GetInstanceGlyph(instance)}";
                     if (rank == HuntRank.A) sb.AddUiForeground(name, _aTextColour); //red / pinkish
                     if (rank == HuntRank.B) sb.AddUiForeground(name, _bTextColour); //blue
-                    if (rank == HuntRank.S) sb.AddUiForeground(name, _sTextColour); //gold 
+                    if (rank is HuntRank.S or HuntRank.SS) sb.AddUiForeground(name, _sTextColour); //gold
                     break;
                 case "<hpp>": //change colour based on initial hp? meh
                     if (Math.Abs(hpp - 100) < 1) sb.AddUiForeground($"{hpp:0}%", 67); //green - ~100% hp
@@ -459,7 +465,11 @@ public class HuntManager : IDisposable
             foreach (var (rank, monsters) in dictionary)
                 foreach (var monster in monsters)
                 {
-                    _rankByModelId.TryAdd(monster.ModelID, rank);
+                    var effectiveRank = string.Equals(monster.Rank, "SS", StringComparison.OrdinalIgnoreCase) ||
+                        HuntMobMarkerPalette.IsSSOrMinion(monster.ModelID)
+                        ? HuntRank.SS
+                        : rank;
+                    _rankByModelId.TryAdd(monster.ModelID, effectiveRank);
                     _englishNameByModelId.TryAdd(monster.ModelID, monster.Name);
                     if (ReferenceEquals(dictionary, _dtDict)) _dawntrailModelIds.Add(monster.ModelID);
                 }
@@ -547,6 +557,9 @@ public class HuntManager : IDisposable
 
     public HuntRank GetHuntRank(uint modelID) =>
         _rankByModelId.TryGetValue(modelID, out var rank) ? rank : HuntRank.B;
+
+    public HuntMobVisualKind GetMobVisualKind(uint modelID) =>
+        HuntMobMarkerPalette.Classify(modelID, GetHuntRank(modelID));
 
     private string DictToString(Dictionary<HuntRank, List<Mob>> dic)
     {

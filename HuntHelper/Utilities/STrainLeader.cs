@@ -127,12 +127,15 @@ internal sealed class STrainLeader(TrainManager manager, HuntTrainSettings setti
                 : FormattableString.Invariant($"{remaining / 60:00}:{remaining % 60:00}");
         }
         var progress = $"已击杀 {dead} · 剩余 {rows.Count - dead}";
+        var totalStations = rows.Count;
+        var currentIndex = current == null ? -1 : rows.IndexOf(current);
+        var currentStation = currentIndex >= 0 ? currentIndex + 1 : 0;
         return cached = new(true, CurrentKey, current == null ? (rows.Count == 0 ? "暂无记录" : "本轮已结束") : Describe(current),
             next == null ? (current == null ? "—" : "已是最后一站") : Describe(next),
             clock, count, progress, undo != null, now < clearAt ? feedback : "", canReport,
             canSend && next != null, current?.TriggerLabel ?? "", next?.TriggerLabel ?? "", BuildRoute(), time?.Countdown == true,
             canSend && thanks.CanThank, current == null ? "" : Report(), next == null ? "" : macros?.PreviewNextS(next) ?? "",
-            thanks.Preview, current == null ? "" : CurrentShout());
+            thanks.Preview, current == null ? "" : CurrentShout(), currentStation, totalStations, dead);
     }
 
     internal void Notify(string message, DateTimeOffset now)

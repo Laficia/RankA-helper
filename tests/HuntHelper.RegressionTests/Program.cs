@@ -56,6 +56,7 @@ internal static partial class Program
             .. AutomationChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. VersionTabChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             .. RosterChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
+            .. MapPaletteChecks.Tests.Select(t => (t.Name, Sync(t.Run))),
             ("Chinese resources cover every shipped English key with nonempty localized text", Sync(LocalizationCoverage)),
             ("same mob/instance coexists on different worlds", Sync(WorldIdentity)),
             ("browsing B keeps recording and scans in visited A", Sync(RecordingWhileBrowsing)),

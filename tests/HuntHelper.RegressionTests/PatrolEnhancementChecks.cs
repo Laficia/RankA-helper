@@ -40,6 +40,9 @@ internal static class PatrolEnhancementChecks
         ("Configuration persists RecordedPatrol mode and RecheckMissingOnce default true", ConfigPersistence),
         ("consecutive complete maps skip in a single tick without idle wait", ConsecutiveCompleteMapsSkipInSingleTick),
         ("HuntDeathMonitor short-circuits safely on empty or out-of-zone records", DeathMonitorShortCircuitSafety),
+        ("recorded patrol respects TerritoryFilter to patrol only specified maps", RecordedPatrolTerritoryFilter),
+        ("manual pause halts movement without timeout and resumes to completion", ManualPauseAndResume),
+        ("HuntTrainMob.Clone deep copies trigger lists independently", HuntTrainMobCloneDeepCopiesTriggers),
     ];
 
     private static void Check(bool condition, string message = "Patrol enhancement assertion failed")
@@ -728,6 +731,71 @@ internal static class PatrolEnhancementChecks
         session.Tick(0);
         Check(session.CurrentRoute?.TerritoryId == 12, $"Expected single tick to skip maps 10 & 11 directly to 12, got {session.CurrentRoute?.TerritoryId}");
         Check(host.TeleportedTerritories.SequenceEqual(new uint[] { 12 }), "Expected immediate teleport to map 12 on the same tick");
+    }
+
+    private static void RecordedPatrolTerritoryFilter()
+    {
+        var host = new Host();
+        host.Context = host.Context with { Territory = 10, Map = 110, Position = new(0, 0, 0) };
+        host.PatrolTargets[101] =
+        [
+            new(101, 10, 110, 0, 1001, "目标A", "地图10", 5, new(10, 10), new(20, 0, 0)),
+            new(101, 11, 111, 0, 1002, "目标B", "地图11", 5, new(12, 12), new(25, 0, 0)),
+        ];
+        var session = new PatrolSession(host);
+        var options = new PatrolOptions
+        {
+            RouteMode = PatrolRouteMode.RecordedPatrol,
+            Mount = false,
+            Takeoff = false,
+            WaitMs = 3000,
+            TerritoryFilter = new HashSet<uint> { 10 },
+        };
+        Check(session.Start(Array.Empty<PatrolRoute>(), options, 0));
+        Check(session.PatrolTotal == 1, $"Expected only 1 target in filtered territory, got {session.PatrolTotal}");
+        session.Tick(100);
+        host.Context = host.Context with { Position = new(20, 0, 0) };
+        session.Tick(200);
+        session.Tick(3300);
+        Check(session.State == PatrolState.Completed, $"Expected completed patrol, got {session.State}");
+        Check(session.PatrolMarkedDead == 1 && host.MarkedDead.SequenceEqual(new uint[] { 1001 }),
+            "Only the filtered map target should be checked and marked");
+        Check(!host.TeleportedTerritories.Contains(11u), "Unselected map 11 must never be visited");
+    }
+
+    private static void ManualPauseAndResume()
+    {
+        var host = new Host();
+        host.Context = host.Context with { Territory = 10, Map = 110, Position = Vector3.Zero };
+        var session = new PatrolSession(host);
+        Check(session.Start([Route(10, 200f)], PresetOptions(recheck: false), 0));
+        session.Tick(100);
+        session.Tick(200);
+        Check(session.State == PatrolState.Moving && host.Navigating, "Session should be actively navigating");
+        Check(session.Pause(300) && session.Paused && session.State == PatrolState.PausedManual && !host.Navigating,
+            "Manual pause must stop navigation immediately");
+        // Stay paused well beyond the normal 120s step deadline without timing out.
+        session.Tick(300_000);
+        Check(session.Paused && session.Active, "Manual pause must not time out");
+        Check(session.Resume(300_100) && !session.Paused && session.State == PatrolState.PreparingMove,
+            "Resume must restore movement preparation");
+        session.Tick(300_200);
+        Check(session.State == PatrolState.Moving && host.Navigating, "Resumed session must continue navigating");
+        host.Context = host.Context with { Position = new(200, 0, 0) };
+        host.ScanByMap[10] = [new PatrolDetection(1, true), new PatrolDetection(2, true)];
+        session.Tick(300_300);
+        Check(session.State == PatrolState.Completed, $"Expected completed after resume, got {session.State}");
+    }
+
+    private static void HuntTrainMobCloneDeepCopiesTriggers()
+    {
+        var original = new HuntTrainMob("内尤佐提", 13406, 1188, 862, 0, "亚克特尔树海", new(12.3f, 23.4f), DateTime.UtcNow, false, 1183, "银泪湖", "豆豆柴");
+        original.SetTriggers([new HuntTrigger("甲", 1183, "银泪湖"), new HuntTrigger("乙", 1186, "太阳海岸")]);
+        var copy = original.Clone();
+        copy.Dead = true;
+        copy.SetTriggers([new HuntTrigger("丙", 1183, "银泪湖")]);
+        Check(!original.Dead && original.TriggerLabel == "甲@银泪湖、乙@太阳海岸",
+            "Mutating cloned HuntTrainMob must never affect original record or trigger list");
     }
 
     private static void DeathMonitorShortCircuitSafety()

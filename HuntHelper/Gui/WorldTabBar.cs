@@ -20,7 +20,7 @@ public sealed class WorldTabBar
     private readonly List<WorldTabBounds> _bounds = new();
     internal IReadOnlyList<WorldTabBounds> VisibleTabs => _bounds;
 
-    public WorldTabAction Draw(IReadOnlyList<HuntTrainWorld> worlds, uint selected, List<uint> order, float scale = 1)
+    public WorldTabAction Draw(IReadOnlyList<HuntTrainWorld> worlds, uint selected, List<uint> order, float scale = 1, bool compact = true)
     {
         uint? selection = null;
         uint? deletion = null;
@@ -30,7 +30,8 @@ public sealed class WorldTabBar
 
         // Buttons avoid the native tab bar's cached display order. No drag/drop payload
         // is used, so ImGui cannot add its yellow drop target or floating preview.
-        if (_strip.Begin("HuntTrainServerTabs", order, scale, out var height, pill: true))
+        uint? focus = selected is 0 or uint.MaxValue ? null : selected;
+        if (_strip.Begin("HuntTrainServerTabs", order, scale, out var height, pill: true, compact: compact, focusKey: focus))
         {
             var accent = new TrainTheme(TrainButtonTone.Accent);
             var neutral = new TrainTheme(TrainButtonTone.Ghost);

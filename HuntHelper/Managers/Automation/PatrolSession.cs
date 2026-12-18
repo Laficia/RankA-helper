@@ -9,7 +9,7 @@ namespace HuntHelper.Managers.Automation;
 public enum PatrolState
 {
     Stopped, PreparingWorld, ChangingWorld, PreparingMap, Teleporting,
-    PreparingMove, Moving, Scanning, PausedCombat, Completed
+    PreparingMove, Moving, Scanning, PausedCombat, PausedManual, Completed
 }
 
 // A UI-thread state machine. Only normal crystal teleports and owned vnavmesh movement.
@@ -69,6 +69,7 @@ public sealed class PatrolSession
     }
     public string Message { get; private set; } = "未开始找怪";
     public bool Active => State is not (PatrolState.Stopped or PatrolState.Completed);
+    public bool Paused => State == PatrolState.PausedManual;
     public bool IsReviewPass => _worldReviewed;
     public int PointIndex { get; private set; }
     public int CompletedPoints => _coverage?.CoveredCount ?? _visited.Count;
@@ -89,7 +90,7 @@ public sealed class PatrolSession
     public DRPatrolPreview? GetDRPreview(PatrolContext context)
     {
         if (!Active || _options.RouteMode != PatrolRouteMode.DRCoverage || _coverage == null ||
-            State is PatrolState.Teleporting or PatrolState.PreparingWorld or PatrolState.ChangingWorld or PatrolState.PreparingMap or PatrolState.PausedCombat ||
+            State is PatrolState.Teleporting or PatrolState.PreparingWorld or PatrolState.ChangingWorld or PatrolState.PreparingMap or PatrolState.PausedCombat or PatrolState.PausedManual ||
             !context.LoggedIn || !context.Ready || context.World == 0 || context.World != _world ||
             CurrentRoute is not { } route || context.Territory != route.TerritoryId || context.Map != route.MapId ||
             context.Instance != _instance || !Utilities.NavigationRules.IsFinite(context.Position))
@@ -147,6 +148,7 @@ public sealed class PatrolSession
         if (worlds.Count > 80 || worlds.Any(w => w.WorldID == 0 || string.IsNullOrWhiteSpace(w.WorldName)))
         { Message = "请选择有效服务器"; return false; }
         _recordedPlan.Clear();
+        var territoryFilter = options.TerritoryFilter is { Count: > 0 } filter ? new HashSet<uint>(filter) : null;
         if (options.RouteMode == PatrolRouteMode.RecordedPatrol)
         {
             // Freeze the list before any travel, even for servers visited much later.
@@ -156,7 +158,8 @@ public sealed class PatrolSession
                 if (worldId == 0) continue;
                 var targets = _host.RecordedPatrolTargets(worldId, options.ExpansionFilter)
                     .Where(t => t.WorldId == worldId && t.TerritoryId != 0 && t.MapId != 0 && t.MobId != 0 &&
-                        (options.ExpansionFilter < 0 || t.Expansion == options.ExpansionFilter))
+                        (options.ExpansionFilter < 0 || t.Expansion == options.ExpansionFilter) &&
+                        (territoryFilter == null || territoryFilter.Contains(t.TerritoryId)))
                     .DistinctBy(t => (t.TerritoryId, t.MapId, t.Instance, t.MobId))
                     .ToArray();
                 if (targets.Length != 0) _recordedPlan.Add(worldId, targets);
@@ -245,6 +248,7 @@ public sealed class PatrolSession
             UseRecordedHunts = false,
             RecheckMissingOnce = false,
             ExpansionFilter = options.ExpansionFilter,
+            TerritoryFilter = options.TerritoryFilter is { Count: > 0 } tf ? new HashSet<uint>(tf) : null,
             TeleportSeconds = options.TeleportSeconds,
             Radius = RecordedPatrolArrivalHorizontal,
             WaitMs = Math.Clamp(options.WaitMs, 3000, 30000),
@@ -291,9 +295,78 @@ public sealed class PatrolSession
         ReleaseCoverageRange();
     }
 
+    public bool Pause(long now)
+    {
+        if (!Active || State == PatrolState.PausedManual) return false;
+        if (State != PatrolState.PausedCombat)
+            SuspendActiveMovement();
+        State = PatrolState.PausedManual;
+        _deadline = now + 120000;
+        Message = RouteMode == PatrolRouteMode.RecordedPatrol
+            ? "已暂停巡逻，点击「继续」从当前进度恢复"
+            : "已暂停找怪，点击「继续」从当前进度恢复";
+        return true;
+    }
+
+    public bool Resume(long now)
+    {
+        if (State != PatrolState.PausedManual) return false;
+        var c = _host.Context;
+        if (c.Dead || !c.LoggedIn) { Stop("角色状态无效，无法继续"); return false; }
+        if (c.InCombat)
+        {
+            State = PatrolState.PausedCombat;
+            _deadline = now + 120000;
+            Message = "仍在战斗中，脱战后自动继续";
+            return true;
+        }
+        var waitingWorld = _resumeState is PatrolState.PreparingWorld or PatrolState.ChangingWorld;
+        if (!waitingWorld && c.World != 0 && c.World != _world)
+        {
+            if (_worlds.Count > _worldIndex)
+            {
+                _resumeCoverage = false;
+                _coverage?.Stop(); _coverage = null;
+                State = PatrolState.PreparingWorld;
+                _deadline = now + 120000;
+                Message = "区服变化，正在重新切回目标服务器继续";
+                return true;
+            }
+            Stop("区服改变，已停止找怪");
+            return false;
+        }
+        var sameRoute = CurrentRoute is { } route && c.Ready &&
+            c.Territory == route.TerritoryId && c.Map == route.MapId && c.Instance == _instance;
+        if (_resumeCoverage && _coverage != null)
+        {
+            if (sameRoute)
+            {
+                _coverage.ResumeFromCombat(c, now);
+                State = _coverage.State;
+                Message = "已恢复找怪 · " + _coverage.Message;
+                _deadline = now + 180001;
+                _resumeCoverage = false;
+                return true;
+            }
+            _coverage.Stop(); _coverage = null; _resumeCoverage = false;
+            State = PatrolState.PreparingMap;
+            _deadline = now + 120000;
+            Message = "已恢复找怪，重新返回目标地图继续";
+            return true;
+        }
+
+        State = !waitingWorld && _resumeState is PatrolState.PreparingMove or PatrolState.Moving or PatrolState.Scanning && !sameRoute
+            ? PatrolState.PreparingMap
+            : _resumeState;
+        _travelConsidered = false;
+        _deadline = now + 120000;
+        Message = RouteMode == PatrolRouteMode.RecordedPatrol ? "已恢复巡逻，继续执行" : "已恢复找怪，继续执行";
+        return true;
+    }
+
     internal void AdvanceCoveragePlanning()
     {
-        if (State != PatrolState.PausedCombat && _coverage is { IsPlanning: true } coverage)
+        if (State is not (PatrolState.PausedCombat or PatrolState.PausedManual) && _coverage is { IsPlanning: true } coverage)
             coverage.AdvancePlanning(_host.Context);
     }
 
@@ -301,6 +374,7 @@ public sealed class PatrolSession
     {
         if (!Active) return;
         var c = _host.Context;
+        if (State == PatrolState.PausedManual) { TickPausedManual(c, now); return; }
         if (State == PatrolState.PausedCombat) { TickPausedCombat(c, now); return; }
         var worldTransition = State == PatrolState.ChangingWorld && (!c.LoggedIn || !c.Ready || c.World == 0);
         if (!worldTransition && c.Dead) { Stop("角色死亡，已停止找怪"); return; }
@@ -442,7 +516,7 @@ public sealed class PatrolSession
         }
     }
 
-    private void PauseForCombat(PatrolContext c, long now)
+    private void SuspendActiveMovement()
     {
         if (State == PatrolState.ChangingWorld)
         {
@@ -472,9 +546,21 @@ public sealed class PatrolSession
                 _ => PatrolState.PreparingMove,
             };
         }
+    }
+
+    private void PauseForCombat(PatrolContext c, long now)
+    {
+        SuspendActiveMovement();
         State = PatrolState.PausedCombat;
         _deadline = now + 120000;
         Message = "战斗中，已暂停找怪，脱战后自动继续";
+    }
+
+    private void TickPausedManual(PatrolContext c, long now)
+    {
+        if (c.Dead) { Stop("角色死亡，已停止找怪"); return; }
+        if (!c.LoggedIn) { Stop("角色已退出登录，已停止找怪"); return; }
+        _deadline = now + 120000;
     }
 
     private void TickPausedCombat(PatrolContext c, long now)

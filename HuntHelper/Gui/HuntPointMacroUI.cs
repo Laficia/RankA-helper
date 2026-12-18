@@ -24,9 +24,18 @@ public sealed partial class HuntPointMacroUI
     private readonly Dictionary<string, (string Name, string Text)> _drafts = new();
     private bool _open;
     private bool _expandOnOpen;
-    private const string VariableHelpText = "<服务器>/<sever>  <名字>/<name>  <地图>/<map>\n<等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>（本地等待）";
-    private const string GameCommandHelpText = "游戏命令：/ac /target /mount /mk /countdown /readycheck\n/wait 2 等待2秒；<pos> 玩家位置，<flag> 记录点位";
-    private const string GameCommandHelpTooltip = "普通游戏命令交由游戏解析，<me>、<t>、<se.1> 等保持原义。HHT 的 <name>、<lv> 等既有别名不变。/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
+    private const string VariableHelpText = "HHT 变量：<服务器>/<sever>  <名字>/<name>  <地图>/<map>  <等级>/<lv>  <分线>/<ins>  <flag>  <wait.数字>";
+    private const string GameCommandHelpText = "游戏实时替换：<t> 目标  <targethpp> 目标血量  <pos> 位置  <hpp> 自身血量  <me> ｜命令：/ac /target /mount /mk /wait 2";
+    private const string GameCommandHelpTooltip = "普通游戏命令与 <t>、<targethpp>、<pos>、<hpp>、<me>、<se.1> 等由游戏在发送时实时替换，HHT 保持原样。\n注意：<t>、<targethpp> 取当前选中目标，<pos> 取玩家当前位置；怪物记录点位请用 <flag>。\n/micon、/merror、/mlock 等宏栏专用命令会在发送前提示，请通过游戏宏栏执行。";
+    private static readonly (string Token, string Tip)[] CustomQuickTokens =
+    [
+        ("<名字>", "插入记录怪物名（HHT 替换）"),
+        ("<flag>", "插入记录点位链接（HHT 替换）"),
+        ("<t>", "当前选中目标（发送时由游戏替换）"),
+        ("<targethpp>", "当前目标血量%（发送时由游戏替换）"),
+        ("<pos>", "玩家当前位置（发送时由游戏替换）"),
+        ("<hpp>", "玩家自身血量%（发送时由游戏替换）"),
+    ];
     private const string TemplateLabel = "开发中";
     private readonly TrainToolWindow _templateWindow = new(TemplateLabel + "###HHTSTrainTemplates", 46);
     private string? _templateId;
@@ -101,7 +110,8 @@ public sealed partial class HuntPointMacroUI
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4.5f) * scale);
         if (ImGui.Begin(WindowTitle, ref _open))
         {
-            var neutral = new TrainTheme(TrainButtonTone.Neutral);
+            var actionTone = new TrainTheme(TrainButtonTone.Action);
+            var accentTone = new TrainTheme(TrainButtonTone.Accent);
             var headerCount = (OpenNativeUi == null ? 3 : 4) + (_busy() ? 1 : 0);
             var headerArea = ImGui.GetContentRegionAvail().X;
             var gap = ImGui.GetStyle().ItemSpacing.X;
@@ -109,25 +119,25 @@ public sealed partial class HuntPointMacroUI
             var columns = Math.Clamp((int)((headerArea + gap) / (minimumButton + gap)), 1, headerCount);
             var headerWidth = MathF.Floor((headerArea - (columns - 1) * gap) / columns);
             var headerIndex = 0;
-            if (OpenNativeUi != null && HeaderButton("原生窗口")) OpenNativeUi();
-            if (HeaderButton("ET 换算")) ToggleEtWindow();
+            if (OpenNativeUi != null && HeaderButton("原生窗口", false)) OpenNativeUi();
+            if (HeaderButton("ET 换算", _etWindow.IsOpen)) ToggleEtWindow();
             var etButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (HeaderButton(TemplateLabel)) ToggleTemplates();
+            if (HeaderButton(TemplateLabel, _templateWindow.IsOpen)) ToggleTemplates();
             var templateButtonBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (ImGui.IsItemHovered() && CurrentTemplate(_library.STrainTemplates) is { } current) ShowTemplateTooltip(current);
-            if (HeaderButton("喊话模板")) ToggleShouts();
+            if (HeaderButton("喊话模板", _shoutWindow.IsOpen)) ToggleShouts();
             var shoutBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
-            if (_busy() && HeaderButton("取消发送")) _cancel();
+            if (_busy() && HeaderButton("取消发送", true)) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
             ItemBounds["et-button"] = etButtonBounds;
             ItemBounds["templates-button"] = templateButtonBounds;
             ItemBounds["shouts-button"] = shoutBounds;
 
-            bool HeaderButton(string label)
+            bool HeaderButton(string label, bool active)
             {
                 if (headerIndex++ % columns != 0) ImGui.SameLine();
-                return neutral.Button(label, new Vector2(headerWidth, 28 * scale));
+                return (active ? accentTone : actionTone).Button(label, new Vector2(headerWidth, 28 * scale));
             }
             var entries = _library.Entries;
             SelectedCustom(entries);
@@ -239,14 +249,14 @@ public sealed partial class HuntPointMacroUI
 
     private void DrawCollection(IReadOnlyList<HuntMacroEntry> entries, float scale)
     {
-        ImGui.TextUnformatted("宏集合");
-        if (ImGui.GetContentRegionAvail().X > ImGui.CalcTextSize("宏集合 点击使用 · 按住拖动排序").X) ImGui.SameLine();
-        MutedWrapped("点击使用 · 按住拖动排序");
+        TrainTheme.DrawSectionHeader("宏集合", scale, "点击使用 · 按住拖动排序");
         var available = ImGui.GetContentRegionAvail().X;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var columns = Math.Max(1, (int)((available + spacing) / (145 * scale + spacing)));
         var width = Math.Min(175 * scale, (available - spacing * (columns - 1)) / columns);
-        var shortcutTheme = new TrainTheme(TrainButtonTone.Row);
+        var shortcutTheme = new TrainTheme(TrainButtonTone.Action);
+        var borderCol = ImGui.GetColorU32(TrainTheme.Color(ImGuiCol.Border) with { W = .45f });
+        var accentBar = ImGui.GetColorU32(TrainTheme.Color(ImGuiCol.Button) with { W = .75f });
         var n = 0;
         foreach (var id in _library.Collection.ToArray())
         {
@@ -256,6 +266,8 @@ public sealed partial class HuntPointMacroUI
             Remember("collection:" + id); _drag.Register(id, true);
             var min = ImGui.GetItemRectMin(); var max = ImGui.GetItemRectMax();
             var draw = ImGui.GetWindowDrawList();
+            draw.AddRect(min, max, borderCol, 4 * scale);
+            draw.AddRectFilled(min + new Vector2(1, 5 * scale), new(min.X + 3 * scale, max.Y - 5 * scale), accentBar, 1.5f * scale);
             draw.AddText(min + new Vector2(9, 6) * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled), "::");
             draw.AddText(min + new Vector2(24, 6) * scale, shortcutTheme.LabelColor, Fit(entry.Name, width - 46 * scale));
             draw.AddText(new(max.X - 17 * scale, min.Y + 6 * scale), ImGui.GetColorU32(ImGuiCol.TextDisabled), ">");
@@ -275,7 +287,8 @@ public sealed partial class HuntPointMacroUI
         var lo = ImGui.GetItemRectMin(); var hi = ImGui.GetItemRectMax();
         _drag.AppendZone(lo, hi);
         var list = ImGui.GetWindowDrawList();
-        list.AddRect(lo, hi, ImGui.GetColorU32(ImGuiCol.Border), 4 * scale);
+        list.AddRectFilled(lo, hi, ImGui.GetColorU32(TrainTheme.Color(ImGuiCol.FrameBg) with { W = .22f }), 4 * scale);
+        list.AddRect(lo, hi, borderCol, 4 * scale);
         var label = _settings.Custom.Count > 0 ? "+ 拖入下方宏标签" : "新增自定义宏后可拖入集合";
         list.AddText((lo + hi - ImGui.CalcTextSize(label)) / 2, ImGui.GetColorU32(ImGuiCol.TextDisabled), label);
         ImGui.Spacing();
@@ -286,7 +299,7 @@ public sealed partial class HuntPointMacroUI
         var startX = ImGui.GetCursorPosX();
         var right = ImGui.GetWindowContentRegionMax().X;
         var accent = new TrainTheme(TrainButtonTone.Accent);
-        var neutral = new TrainTheme(TrainButtonTone.Neutral);
+        var ghost = new TrainTheme(TrainButtonTone.Ghost);
         var first = true;
         foreach (var entry in entries)
         {
@@ -296,10 +309,19 @@ public sealed partial class HuntPointMacroUI
             if (!first && ImGui.GetCursorPosX() + ImGui.GetItemRectSize().X + width + ImGui.GetStyle().ItemSpacing.X <= right)
                 ImGui.SameLine();
             else if (!first) ImGui.SetCursorPosX(startX);
-            var theme = entry.Id == _selected ? accent : neutral;
+            var selected = entry.Id == _selected;
+            var theme = selected ? accent : ghost;
             var clicked = theme.Button(Fit(entry.Tab, width - ImGui.GetStyle().FramePadding.X * 2, tabWidth) + "###MacroPage-" + entry.Id,
                 new Vector2(width, 28 * scale));
             Remember("tab:" + entry.Id); _drag.Register(entry.Id, false);
+            if (selected)
+            {
+                var min = ImGui.GetItemRectMin(); var max = ImGui.GetItemRectMax();
+                ImGui.GetWindowDrawList().AddRectFilled(
+                    new(min.X + 4 * scale, max.Y - 2.5f * scale),
+                    new(max.X - 4 * scale, max.Y),
+                    ImGui.GetColorU32(TrainTheme.Color(ImGuiCol.ButtonHovered) with { W = 1f }), 1 * scale);
+            }
             if (ImGui.IsItemHovered() && !_drag.Dragging)
                 TextTooltip(PageTooltip(entry, entry.STrainTemplateId == null ? null : _selectedSMob?.Invoke(), _currentWorld?.Invoke() ?? 0));
             if (clicked && !_drag.SuppressClick) _selected = entry.Id;
@@ -316,7 +338,7 @@ public sealed partial class HuntPointMacroUI
         var addWidth = first ? 0 : 28 * scale;
         if (!first && ImGui.GetItemRectMax().X + addWidth + ImGui.GetStyle().ItemSpacing.X <= ImGui.GetWindowPos().X + right)
             ImGui.SameLine();
-        if (neutral.Button(first ? "+ 新增自定义宏###AddMacroPage" : "+###AddMacroPage", new(addWidth, 28 * scale))) AddCustom();
+        if (ghost.Button(first ? "+ 新增自定义宏###AddMacroPage" : "+###AddMacroPage", new(addWidth, 28 * scale))) AddCustom();
         Remember("add");
     }
 
@@ -334,7 +356,10 @@ public sealed partial class HuntPointMacroUI
         MutedWrapped(binding);
         var text = draft.Item2;
         var style = ImGui.GetStyle();
-        var helpHeight = ImGui.CalcTextSize(VariableHelpText, wrapWidth: available).Y
+        var showQuickTokens = !entry.CopyOnly;
+        var chipRowHeight = showQuickTokens ? MathF.Ceiling(ImGui.GetFontSize() + 4 * scale) + style.ItemSpacing.Y : 0f;
+        var helpHeight = chipRowHeight
+            + ImGui.CalcTextSize(VariableHelpText, wrapWidth: available).Y
             + ImGui.CalcTextSize(GameCommandHelpText, wrapWidth: available).Y;
         var saveHeight = 28 * scale;
         var remaining = ImGui.GetWindowSize().Y - style.WindowPadding.Y - ImGui.GetCursorPosY();
@@ -343,6 +368,8 @@ public sealed partial class HuntPointMacroUI
         var editorHeight = Math.Clamp(remaining - helpHeight - saveHeight - 3 * style.ItemSpacing.Y,
             minimumEditorHeight, fullEditorHeight);
         ImGui.InputTextMultiline("##MacroTemplate", ref text, 6000, new Vector2(-1, editorHeight)); Remember("text");
+        if (showQuickTokens && DrawTokenChips("insert:", CustomQuickTokens, scale, ref text, singleRow: true))
+            _status = "";
         _drafts[entry.Id] = (name, text);
         ImGui.TextWrapped(VariableHelpText);
         Remember("variables");
@@ -388,6 +415,39 @@ public sealed partial class HuntPointMacroUI
             ImGui.EndPopup();
         }
     }
+    private bool DrawTokenChips(string boundPrefix, (string Token, string Tip)[] tokens, float scale, ref string text, bool singleRow)
+    {
+        var inserted = false;
+        var gap = 4 * scale;
+        var padX = 5 * scale;
+        var height = MathF.Ceiling(ImGui.GetFontSize() + 4 * scale);
+        var theme = new TrainTheme(TrainButtonTone.Ghost);
+        var right = ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X;
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(padX, 2 * scale));
+        var first = true;
+        foreach (var (token, tip) in tokens)
+        {
+            var label = "+" + token;
+            var width = MathF.Ceiling(ImGui.CalcTextSize(label).X + 2 * padX);
+            if (!first)
+            {
+                var fitsSameLine = ImGui.GetItemRectMax().X + gap + width <= right + .5f;
+                if (fitsSameLine) ImGui.SameLine(0, gap);
+                else if (singleRow) break;
+            }
+            if (theme.Button($"{label}###Chip{boundPrefix}{token}", new Vector2(width, height)))
+            {
+                text += token;
+                inserted = true;
+            }
+            Remember(boundPrefix + token);
+            if (ImGui.IsItemHovered()) TextTooltip($"点击插入 {token}\n{tip}");
+            first = false;
+        }
+        ImGui.PopStyleVar();
+        return inserted;
+    }
+
     private void Remember(string key) => ItemBounds[key] = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
     private static void MutedWrapped(string text)
     {

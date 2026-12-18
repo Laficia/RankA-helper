@@ -63,6 +63,46 @@ internal static class TrainTabStripChecks
         Check(serverTabs.Tabs.Count == 1 && serverOrder.SequenceEqual(new uint[] { 0 }) &&
             versionTabs.Tabs.Count == 2, "deleted servers leave no stale bounds or labels");
         Console.WriteLine("PASS Reused tab strips refresh label widths and retain independent order after deletion");
+
+        // Verify selection auto-scrolls an offscreen tab into view and mouse wheel scrolls horizontally.
+        servers = ["World A (1)", "World B (2)", "World C (3)", "World D (4)", "World E (5)"];
+        serverOrder = [];
+        width = 210;
+        uint? focus = 0;
+        void FocusFrame(float wheel = 0)
+        {
+            if (wheel != 0) ImGui.GetIO().AddMouseWheelEvent(0, wheel);
+            ImGui.NewFrame();
+            ImGui.SetNextWindowPos(new(12, 20));
+            ImGui.SetNextWindowSize(new(width, 220));
+            ImGui.Begin("CompactTabsLayout", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);
+            var keys = Enumerable.Range(0, servers.Length).Select(i => (uint)i).ToArray();
+            serverTabs.Synchronize(keys, serverOrder);
+            if (serverTabs.Begin("ServerStrip", serverOrder, scale, out var bh, pill: true, compact: true, focusKey: focus))
+            {
+                foreach (var (k, _, lbl, w) in serverTabs.Tabs)
+                {
+                    if (k != serverOrder[0]) ImGui.SameLine();
+                    ImGui.Button(lbl, new(w, bh));
+                }
+                server = new(ImGui.GetWindowSize().Y, bh, ImGui.GetScrollX(), ImGui.GetScrollMaxX(), ImGui.GetScrollMaxY());
+            }
+            serverTabs.End();
+            ImGui.End();
+            ImGui.Render();
+        }
+        FocusFrame(); FocusFrame();
+        Check(server.MaxX > 0 && server.ScrollX == 0, "initial first tab keeps scroll at zero");
+        focus = 4;
+        FocusFrame(); FocusFrame();
+        Check(server.ScrollX > 0, "selecting a clipped server tab scrolls it into view");
+        var afterAuto = server.ScrollX;
+        ImGui.GetIO().AddMousePosEvent(80, 35);
+        FocusFrame();
+        FocusFrame(wheel: 1); FocusFrame();
+        Check(server.ScrollX < afterAuto, "scrolling mouse wheel up scrolls the tab strip back left");
+        ImGui.GetIO().AddMousePosEvent(-100, -100);
+        Console.WriteLine("PASS Overflowing tab strip auto-scrolls newly selected tabs and supports mouse-wheel horizontal scrolling");
     }
 
     private static Strip Draw(string id, TrainTabStrip<uint> tabs, List<uint> order, int count, float scale, bool scroll)

@@ -14,7 +14,7 @@ namespace HuntHelper
         public int Version { get; set; } = 0;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
         public bool UseNativeHuntWindows { get; private set; }
-        public Vector2 NativeFinderWindowSize { get; set; } = new(600, 540);
+        public Vector2 NativeFinderWindowSize { get; set; } = new(610, 640);
         public Vector2 NativeMacroWindowSize { get; set; } = new(508, 612);
         public Utilities.HuntPointMacroSettings PointMacros { get; set; } = new();
         [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -75,7 +75,14 @@ namespace HuntHelper
 
         #region icon stuff
         public Vector4 SpawnPointColour { get; set; } = new Vector4(0.24706f, 0.309804f, 0.741176f, 1); //purty blue
-        public Vector4 MobColour { get; set; } = new Vector4(0.4f, 1f, 0.567f, 1f); //green
+        public Vector4 MobColour { get; set; } = new Vector4(0.4f, 1f, 0.567f, 1f); //green (legacy single-colour fallback)
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+        public bool UseRankMobColours { get; set; } = true;
+        public Vector4 BMobColour { get; set; } = Utilities.HuntMobMarkerPalette.DefaultBMobColour;
+        public Vector4 AMobColour { get; set; } = Utilities.HuntMobMarkerPalette.DefaultAMobColour;
+        public Vector4 SMobColour { get; set; } = Utilities.HuntMobMarkerPalette.DefaultSMobColour;
+        public Vector4 SSMobColour { get; set; } = Utilities.HuntMobMarkerPalette.DefaultSSMobColour;
+        public Vector4 SSMinionMobColour { get; set; } = Utilities.HuntMobMarkerPalette.DefaultSSMinionMobColour;
         public Vector4 PlayerIconColour { get; set; } = new Vector4(0f, 0f, 0f, 1f); //black
         public Vector4 PlayerIconBackgroundColour { get; set; } = new Vector4(0.117647f, 0.5647f, 1f, 0.7f); //blue
         public Vector4 DirectionLineColour { get; set; } = new Vector4(1f, 0.3f, 0.3f, 1f); //redish

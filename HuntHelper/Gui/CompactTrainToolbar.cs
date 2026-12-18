@@ -16,22 +16,27 @@ internal sealed class CompactTrainToolbar
         (uint)NativeTrainAction.Clear, (uint)NativeTrainAction.Export, (uint)NativeTrainAction.Import, (uint)NativeTrainAction.Recording,
     ];
     private static readonly uint[] PreviousDefault = [.. DefaultOrder[..4], DefaultOrder[^1], .. DefaultOrder[4..^1]];
-    private const float ButtonHeight = 24;
-    private const float ButtonWidth = 30;
+    private const float CompactButtonHeight = 24;
+    private const float CompactButtonWidth = 30;
+    private const float RelaxedButtonHeight = 28;
+    private const float RelaxedButtonWidth = 34;
     private readonly TabDragGesture drag = new(grabOnHold: true);
     private readonly List<(uint Id, Vector2 Min, Vector2 Max)> bounds = new(DefaultOrder.Length);
     private bool checkedOrder;
 
-    private static bool FitsSingleRow(float scale) =>
-        ImGui.GetContentRegionAvail().X >= 8 * (ButtonWidth * scale + ImGui.GetStyle().ItemSpacing.X);
+    private static float ButtonHeightFor(bool compact) => compact ? CompactButtonHeight : RelaxedButtonHeight;
+    private static float ButtonWidthFor(bool compact) => compact ? CompactButtonWidth : RelaxedButtonWidth;
 
-    public static float Height(float scale)
+    private static bool FitsSingleRow(float scale, bool compact) =>
+        ImGui.GetContentRegionAvail().X >= 8 * (ButtonWidthFor(compact) * scale + ImGui.GetStyle().ItemSpacing.X);
+
+    public static float Height(float scale, bool compact = true)
     {
-        var rows = FitsSingleRow(scale) ? 1 : 2;
-        return rows * ButtonHeight * scale + (rows + 2) * ImGui.GetStyle().ItemSpacing.Y + 2;
+        var rows = FitsSingleRow(scale, compact) ? 1 : 2;
+        return rows * ButtonHeightFor(compact) * scale + (rows + 2) * ImGui.GetStyle().ItemSpacing.Y + 2;
     }
 
-    public NativeTrainAction? Draw(List<uint> order, float scale, Func<NativeTrainAction, Vector2, bool> drawButton, out bool reordered)
+    public NativeTrainAction? Draw(List<uint> order, float scale, Func<NativeTrainAction, Vector2, bool> drawButton, out bool reordered, bool compact = true)
     {
         if (ImGui.IsKeyPressed(ImGuiKey.Escape)) drag.Cancel();
         var backupIndex = order.IndexOf((uint)NativeTrainAction.Backups);
@@ -43,12 +48,12 @@ internal sealed class CompactTrainToolbar
         if (migrateDefault) order.Clear();
         WorldTabOrder.SynchronizeUnique(order, DefaultOrder);
         bounds.Clear();
-        var single = FitsSingleRow(scale);
+        var single = FitsSingleRow(scale, compact);
         var available = ImGui.GetContentRegionAvail().X;
         var right = ImGui.GetCursorPosX() + available;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var width = Math.Min(ButtonWidth * scale, MathF.Floor(available / (single ? 8 : 4) - spacing));
-        var size = new Vector2(width, ButtonHeight * scale);
+        var width = Math.Min(ButtonWidthFor(compact) * scale, MathF.Floor(available / (single ? 8 : 4) - spacing));
+        var size = new Vector2(width, ButtonHeightFor(compact) * scale);
         NativeTrainAction? clicked = null;
 
         for (int index = 0; index < order.Count; index++)

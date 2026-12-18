@@ -17,7 +17,7 @@ public sealed partial class HuntFinderUI
         var active = _automation.Session.Active;
         var dr = _options.RouteMode == PatrolRouteMode.DRCoverage;
         var patrol = _options.RouteMode == PatrolRouteMode.RecordedPatrol;
-        var maps = _automation.GetMaps(patrol ? PatrolRouteMode.Preset : _options.RouteMode);
+        var maps = SortedMaps(_automation.GetMaps(patrol ? PatrolRouteMode.Preset : _options.RouteMode));
         var modeId = _options.RouteMode switch
         {
             PatrolRouteMode.DRCoverage => "dr",
@@ -46,27 +46,38 @@ public sealed partial class HuntFinderUI
             _worldPicker.AddNativeRows(rows, _worldCatalog, _automation.Context.World, order, !active);
             if (MapHelpers.WorldCatalogError.Length > 0) rows.Add(new("world-error", MapHelpers.WorldCatalogError, NativeFormKind.Label));
         }
+        if (active)
+        {
+            var paused = _automation.Session.Paused;
+            rows.Add(new("run-control", "", NativeFormKind.Buttons, Enabled: true,
+                Choices: [new(paused ? "resume" : "pause", paused ? "继续" : "暂停", paused,
+                    paused ? "从暂停进度继续执行" : "暂停当前找怪/巡逻并保留进度")]));
+        }
         rows.Add(new("version", "版本", NativeFormKind.Choice, _expansion.ToString(), !active,
-            new[] { new NativeFormChoice("-1", "全部版本") }.Concat(maps.Select(m => m.Expansion).Distinct().Order().Select(v => new NativeFormChoice(v.ToString(), $"{v + 2}.0"))).ToArray()));
+            new[] { new NativeFormChoice("-1", "全部版本") }.Concat(maps.Select(m => m.Expansion).Distinct().OrderDescending().Select(v => new NativeFormChoice(v.ToString(), $"{v + 2}.0"))).ToArray()));
+        rows.Add(new("map-actions", "", NativeFormKind.Buttons, Enabled: !active,
+            Choices: new[] {
+                new NativeFormChoice("maps-current", "仅当前图"),
+                new NativeFormChoice("maps-all", "全选本版本"),
+                new NativeFormChoice("maps-clear", "清空"),
+            }));
+        rows.Add(new("map", patrol
+                ? (_selectedMaps.Count > 0 ? $"巡逻地图 · 已选 {_selectedMaps.Count} 张" : "巡逻地图 · 未选则全图")
+                : $"地图 · 已选 {_selectedMaps.Count} 张",
+            NativeFormKind.CheckList, Enabled: !active,
+            Choices: maps.Where(MatchesExpansion)
+                .Select(m => new NativeFormChoice(m.TerritoryId.ToString(), $"{m.Expansion + 2}.0 · {m.Name}", _selectedMaps.Contains(m.TerritoryId))).ToArray()));
         if (patrol)
         {
             rows.Add(new("patrol-summary", RecordedPatrolSummary(), NativeFormKind.Label,
-                Tooltip: "按已记录的存活 A 怪点位逐一巡逻核对；确认目标丢失时仅标记为已击杀，不会删除记录。"));
-        }
-        else
-        {
-            rows.Add(new("map-actions", "", NativeFormKind.Buttons, Enabled: !active,
-                Choices: new[] { new NativeFormChoice("maps-all", "全选本版本"), new NativeFormChoice("maps-clear", "清空") }));
-            rows.Add(new("map", $"地图 · 已选 {_selectedMaps.Count} 张", NativeFormKind.CheckList, Enabled: !active,
-                Choices: maps.Where(MatchesExpansion)
-                    .Select(m => new NativeFormChoice(m.TerritoryId.ToString(), $"{m.Expansion + 2}.0 · {m.Name}", _selectedMaps.Contains(m.TerritoryId))).ToArray()));
+                Tooltip: "按已记录的存活 A 怪点位逐一巡逻核对；勾选地图可限定单图或多图巡逻，确认目标丢失仅标死不删除。", WrapLabel: true));
         }
         if (_compactOptions) AddNativeOptions(rows, active, dr, patrol);
         if (!quick && dr && _automation.CoverageDataError.Length > 0)
             rows.Add(new("coverage-error", _automation.CoverageDataError, NativeFormKind.Label, WrapLabel: true));
         return new(true, new[] {
             new NativeFormChoice(active && !quick ? "stop" : "start", FinderActionLabel, Enabled: !quick),
-            new NativeFormChoice(quick ? "stop-quick-patrol" : "quick-patrol", quick ? "停止巡逻" : "巡逻", quick,
+            new NativeFormChoice(quick ? "stop-quick-patrol" : "quick-patrol", quick ? "停止巡逻" : "巡逻列表", quick,
                 quick ? "停止本次 A车巡逻" : QuickPatrolHelp, !active || quick),
             new NativeFormChoice("settings", "设置", _compactOptions),
         }, rows, FinderStatus());
@@ -167,10 +178,16 @@ public sealed partial class HuntFinderUI
             if (_automation.Session.Active) ToggleFinderTask(request.Key == "stop-quick-patrol");
             return;
         }
+        if (request.Key is "pause" or "resume")
+        {
+            if (_automation.Session.Active && ((request.Key == "pause") != _automation.Session.Paused)) TogglePause();
+            return;
+        }
         if (request.Key == "monitor") { _config.HuntDeathMonitoring = request.Value == "True"; _config.Save(); return; }
         if (_automation.Session.Active) return;
         var value = request.Value == "True";
         _ = int.TryParse(request.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number);
+        var mapMode = _options.RouteMode == PatrolRouteMode.RecordedPatrol ? PatrolRouteMode.Preset : _options.RouteMode;
         switch (request.Key)
         {
             case "mode":
@@ -183,8 +200,9 @@ public sealed partial class HuntFinderUI
                 break;
             case "version": _expansion = number; break;
             case "dc": _worldPicker.DataCenter = request.Value; break;
-            case "map": if (uint.TryParse(request.Value, out var map) && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == map)) { if (!_selectedMaps.Add(map)) _selectedMaps.Remove(map); } break;
-            case "maps-all": SelectVisibleMaps(_automation.GetMaps(_options.RouteMode)); break;
+            case "map": if (uint.TryParse(request.Value, out var map) && _automation.GetMaps(mapMode).Any(m => m.TerritoryId == map)) { if (!_selectedMaps.Add(map)) _selectedMaps.Remove(map); } break;
+            case "maps-current": SelectCurrentMapOnly(_automation.GetMaps(mapMode)); break;
+            case "maps-all": SelectVisibleMaps(_automation.GetMaps(mapMode)); break;
             case "maps-clear": _selectedMaps.Clear(); break;
             case "multi": _config.HuntFinderMultiWorld = value; _config.Save(); break;
             case "world":

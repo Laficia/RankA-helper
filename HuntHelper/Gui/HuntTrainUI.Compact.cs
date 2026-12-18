@@ -37,12 +37,13 @@ public partial class HuntTrainUI
             return;
         }
         var scale = ImGuiHelpers.GlobalScale;
+        var compact = _settings.CompactLayoutMode;
         using var polish = TrainTheme.Polish(scale);
         var (current, worlds, view) = PrepareTrainTabs();
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 8) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 5) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(7, 4) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(4, 6) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, (compact ? new Vector2(10, 8) : new Vector2(14, 12)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, (compact ? new Vector2(6, 5) : new Vector2(6, 8)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, (compact ? new Vector2(7, 4) : new Vector2(8, 5)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, (compact ? new Vector2(4, 6) : new Vector2(4, 8)) * scale);
         var leading = _isS && _settings.STrainLeaderEnabled;
         if (leading != _compactWasLeading || _applyCompactWindowBounds)
         {
@@ -73,18 +74,18 @@ public partial class HuntTrainUI
                 _temporaryLeaderBounds = actual;
             }
             var leader = _isS ? GetLeaderView() : null;
-            if (DrawCompactHeader(scale, leader))
+            if (DrawCompactHeader(scale, leader, compact))
                 leaderRequest = new(NativeTrainAction.LeaderToggle);
-            if (leader is { Enabled: true } && CompactTrainLeader.Draw(leader, scale, copyFont: CopyLabelFont) is { } action)
+            if (leader is { Enabled: true } && CompactTrainLeader.Draw(leader, scale, copyFont: CopyLabelFont, compact: compact) is { } action)
                 leaderRequest = new(action, Key: leader.CurrentKey);
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4) * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, compact ? 4 : 7) * scale);
             view = DrawWorldTabs(current, worlds, view);
             view = DrawVersionTabs(view);
             ImGui.PopStyleVar();
             ImGui.Separator();
-            DrawCompactRows(scale, view, leader?.Enabled == true);
-            DrawCompactToolbar(scale);
-            DrawCompactStatus(scale, leader);
+            DrawCompactRows(scale, view, leader?.Enabled == true, compact);
+            DrawCompactToolbar(scale, compact);
+            DrawCompactStatus(scale, leader, compact);
             var message = _trainManager.ActionError ?? (_trainActionMessage.Length > 0 ? _trainActionMessage : _automation.CrystalTravelStatus);
             if (message.Length > 0) ImGui.TextWrapped(message);
             if (_trainManager.PersistenceError is { } error) ImGui.TextWrapped($"记录文件异常：{error}");
@@ -103,7 +104,7 @@ public partial class HuntTrainUI
         { SaveSettings(); _config.Save(); _savedWindowSize = _huntTrainWindowSize; _savedWindowPos = _huntTrainWindowPos; }
     }
 
-    private bool DrawCompactHeader(float scale, TrainLeaderView? leader)
+    private bool DrawCompactHeader(float scale, TrainLeaderView? leader, bool compact)
     {
         const ImGuiTableFlags flags = ImGuiTableFlags.NoPadOuterX | ImGuiTableFlags.NoPadInnerX;
         ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, Vector2.Zero);
@@ -113,7 +114,7 @@ public partial class HuntTrainUI
             return false;
         }
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var height = 24 * scale;
+        var height = (compact ? 24 : 28) * scale;
         ImGui.TableSetupColumn("##actions", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("##settings", ImGuiTableColumnFlags.WidthFixed, height + 6 * scale + spacing);
         ImGui.TableNextRow();
@@ -122,7 +123,7 @@ public partial class HuntTrainUI
         string finder = _isS ? "狭缝点位" : "找怪";
         string otherRank = _isS ? "A车" : "S车";
         var neutral = new TrainTheme(TrainButtonTone.Neutral);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 3) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, compact ? 3 : 5) * scale);
         float MinWidth(string label) => MathF.Ceiling(ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X);
         float finderMin = MinWidth(finder);
         float functionMin = MinWidth("功能");
@@ -172,7 +173,7 @@ public partial class HuntTrainUI
         return toggle;
     }
 
-    private void DrawCompactRows(float scale, TrainView view, bool leading)
+    private void DrawCompactRows(float scale, TrainView view, bool leading, bool compact)
     {
         _compactRows.Clear();
         _compactWorlds.Clear();
@@ -181,7 +182,7 @@ public partial class HuntTrainUI
         bool showStatus = _trainManager.ActionError != null || _trainActionMessage.Length > 0 || _automation.CrystalTravelStatus.Length > 0 || _trainManager.PersistenceError != null;
         // Toolbar, one status line with its progress bar, and an optional message line.
         var statusLine = ImGui.GetTextLineHeightWithSpacing();
-        float footerHeight = CompactTrainToolbar.Height(scale) + statusLine + 8 * scale + (showStatus ? statusLine : 0);
+        float footerHeight = CompactTrainToolbar.Height(scale, compact) + statusLine + (compact ? 8 : 12) * scale + (showStatus ? statusLine : 0);
         float height = Math.Max(42 * scale, ImGui.GetContentRegionAvail().Y - footerHeight);
         if (visible.Count == 0 && missing.Count == 0)
         {
@@ -206,11 +207,11 @@ public partial class HuntTrainUI
         float columnWidth = _compactColumn.Width(_settings.CompactMonsterColumnWidth);
         bool showLocation = _settings.CompactShowLocationColumn;
         float? locationWidth = showLocation ? _compactLocationColumn.Width(_settings.CompactLocationColumnWidth) : null;
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3, 2) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, 2) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, (compact ? new Vector2(3, 2) : new Vector2(4, 6)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, (compact ? new Vector2(4, 2) : new Vector2(6, 4)) * scale);
         var groupHeaders = mergedS ? 0 : _compactWorlds.Count;
         if (!CompactTrainTable.Begin(height, columnWidth, locationWidth, scale, visible.Count + missing.Count + groupHeaders,
-            worldWidth, out var stackedWorld))
+            worldWidth, out var stackedWorld, compact))
         {
             _rowDrag.Cancel();
             _compactColumn.Cancel();
@@ -223,7 +224,7 @@ public partial class HuntTrainUI
         int actionColumn = locationColumn + (showLocation ? 2 : 0);
         // Quiet column captions: muted text on the window background instead of a filled header bar.
         ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, Vector4.Zero);
-        ImGui.PushStyleColor(ImGuiCol.Text, Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .6f));
+        ImGui.PushStyleColor(ImGuiCol.Text, Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .45f));
         ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
         ImGui.TableSetColumnIndex(0); ImGui.TableHeader("怪物");
         var openColumns = ImGui.IsItemClicked(ImGuiMouseButton.Right);
@@ -252,20 +253,21 @@ public partial class HuntTrainUI
             }
         }
         ImGui.TableSetColumnIndex(actionColumn);
-        var buttonSize = CompactTrainTable.ActionButtonSize(scale);
-        var rowAction = new TrainTheme(TrainButtonTone.Ghost);
-        var text = TrainTheme.Color(ImGuiCol.Text);
-        var mutedText = TrainTheme.Color(ImGuiCol.TextDisabled);
-        var locationText = Vector4.Lerp(text, mutedText, .33f);
-        var accent = ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.CheckMark), .55f));
-        var stripe = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
+        var buttonSize = CompactTrainTable.ActionButtonSize(scale, compact);
         ImGui.TableHeader("操作");
         openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
         ImGui.TableSetColumnIndex(actionColumn + 1); ImGui.TableHeader("死亡");
         openColumns |= ImGui.IsItemClicked(ImGuiMouseButton.Right);
         ImGui.PopStyleColor(2);
+        // Read row colors AFTER popping the muted header style so rows and action buttons keep full brightness.
+        var rowAction = new TrainTheme(TrainButtonTone.Action);
+        var text = TrainTheme.Color(ImGuiCol.Text);
+        var mutedText = TrainTheme.Color(ImGuiCol.TextDisabled);
+        var locationText = Vector4.Lerp(text, mutedText, .22f);
+        var accent = ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.CheckMark), .55f));
+        var stripe = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
         var cellPadding = ImGui.GetStyle().CellPadding.Y;
-        var rowHeight = CompactTrainTable.RowHeight(scale, stackedWorld);
+        var rowHeight = CompactTrainTable.RowHeight(scale, stackedWorld, compact);
         var innerHeight = rowHeight - 2 * cellPadding;
         var textOffset = Math.Max(0, (innerHeight - ImGui.GetTextLineHeight()) / 2);
         var checkOffset = Math.Max(0, (innerHeight - ImGui.GetFrameHeight()) / 2);
@@ -290,10 +292,11 @@ public partial class HuntTrainUI
             var dragged = _rowDrag.IsDragging(mob);
             if (current || selectedRow || dragged)
             {
-                // Selected / current rows get a soft accent background and a rounded bar at the left edge.
-                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.Header, current || dragged ? 1 : .7f));
-                var x = ImGui.GetCursorScreenPos().X - ImGui.GetStyle().CellPadding.X;
-                drawList.AddRectFilled(new(x, rowTop + 4 * scale), new(x + 3 * scale, rowTop + rowHeight - 4 * scale), stripe, 1.5f * scale);
+                // Selected / current rows get a clear accent background and an inset rounded bar inside the cell clip rect.
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.Header, current || dragged ? 1 : .82f));
+                var x = ImGui.GetCursorScreenPos().X - ImGui.GetStyle().CellPadding.X + 1 * scale;
+                var inset = (compact ? 4 : 6) * scale;
+                drawList.AddRectFilled(new(x, rowTop + inset), new(x + 3 * scale, rowTop + rowHeight - inset), stripe, 1.5f * scale);
             }
             else if (tableHovered && !_rowDrag.Dragging && mouseY >= rowTop && mouseY < rowTop + rowHeight)
                 ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg, .55f));
@@ -380,7 +383,7 @@ public partial class HuntTrainUI
             ImGui.TableSetColumnIndex(actionColumn + 1);
             ImGui.SetCursorPosY(rowY + checkOffset);
             var dead = mob.Dead;
-            if (!changed && DeadToggle(ref dead, scale)) { _trainManager.SetDead(mob, dead); if (dead && index == _selectedIndex) SelectNext(); }
+            if (!changed && DeadToggle(ref dead, scale, compact)) { _trainManager.SetDead(mob, dead); if (dead && index == _selectedIndex) SelectNext(); }
             ImGui.PopID(); if (changed) break;
         }
         if (!changed) foreach (var slot in missing)
@@ -481,7 +484,7 @@ public partial class HuntTrainUI
         }
     }
 
-    private void DrawCompactStatus(float scale, TrainLeaderView? leader)
+    private void DrawCompactStatus(float scale, TrainLeaderView? leader, bool compact)
     {
         var recording = _trainManager.CanRecord;
         var dot = ImGui.GetCursorScreenPos() + new Vector2(4 * scale, ImGui.GetTextLineHeight() / 2);
@@ -504,12 +507,12 @@ public partial class HuntTrainUI
         if (x >= ImGui.GetCursorPosX() + 14 * scale + ImGui.GetItemRectSize().X + ImGui.GetStyle().ItemSpacing.X)
             ImGui.SameLine();
         ImGui.SetCursorPosX(Math.Max(x, ImGui.GetCursorPosX()));
-        ImGui.TextColored(Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .33f), progress);
+        ImGui.TextColored(Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .28f), progress);
 
         // Thin kill-progress bar under the status line.
         var barStart = ImGui.GetCursorScreenPos();
         var barWidth = ImGui.GetContentRegionAvail().X;
-        var barHeight = MathF.Max(2, MathF.Round(3 * scale));
+        var barHeight = MathF.Max(2, MathF.Round((compact ? 3 : 4) * scale));
         var end = barStart + new Vector2(barWidth, barHeight);
         draw.AddRectFilled(barStart, end, ImGui.GetColorU32(ImGuiCol.FrameBg), barHeight / 2);
         if (_compactRows.Count > 0 && dead > 0)
@@ -518,11 +521,11 @@ public partial class HuntTrainUI
         ImGui.Dummy(new(barWidth, barHeight));
     }
 
-    private void DrawCompactToolbar(float scale)
+    private void DrawCompactToolbar(float scale, bool compact)
     {
         ImGui.Separator();
         var order = _settings.HuntTrainToolbarOrder ??= new();
-        var clicked = _compactToolbar.Draw(order, scale, DrawCompactToolIcon, out var reordered);
+        var clicked = _compactToolbar.Draw(order, scale, DrawCompactToolIcon, out var reordered, compact);
         if (reordered) _config.Save();
         if (clicked is not { } action) return;
         if (action == NativeTrainAction.Clear) ClearDisplayedRecords(VisibleMobs);
@@ -615,7 +618,7 @@ public partial class HuntTrainUI
         return clicked;
     }
 
-    private void DrawNearbyChip(float scale, float height)
+    private void DrawNearbyChip(float scale, float height, bool compact)
     {
         var label = NearbyPlayersText.StartsWith("附近人数：", StringComparison.Ordinal)
             ? "附近 " + NearbyPlayersText["附近人数：".Length..] : NearbyPlayersText;
@@ -625,7 +628,7 @@ public partial class HuntTrainUI
         using (ImRaii.PushFont(UiBuilder.IconFont))
             glyphSize = ImGui.CalcTextSize(glyph) * (iconSize / Math.Max(1, ImGui.GetFontSize()));
         var textSize = ImGui.CalcTextSize(label);
-        var padding = 9 * scale;
+        var padding = (compact ? 9 : 11) * scale;
         var gap = 5 * scale;
         var size = new Vector2(MathF.Ceiling(padding * 2 + glyphSize.X + gap + textSize.X), height);
         var min = ImGui.GetCursorScreenPos();
@@ -633,7 +636,7 @@ public partial class HuntTrainUI
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("附近玩家数量（不含自己）");
         var draw = ImGui.GetWindowDrawList();
         draw.AddRectFilled(min, min + size, ImGui.GetColorU32(ImGuiCol.FrameBg, .45f), height / 2);
-        var color = TrainTheme.Muted(.3f);
+        var color = TrainTheme.Muted(.22f);
         draw.AddText(UiBuilder.IconFont, iconSize, new(min.X + padding, min.Y + MathF.Floor((height - glyphSize.Y) / 2)), color, glyph, 0);
         draw.AddText(new(min.X + padding + glyphSize.X + gap, min.Y + MathF.Floor((height - textSize.Y) / 2)), color, label);
     }
@@ -650,7 +653,7 @@ public partial class HuntTrainUI
     }
 
     /// <summary>Round kill marker: an empty ring while alive, a filled red check once killed.</summary>
-    private static bool DeadToggle(ref bool dead, float scale)
+    private static bool DeadToggle(ref bool dead, float scale, bool compact)
     {
         var side = ImGui.GetFrameHeight();
         var min = ImGui.GetCursorScreenPos();
@@ -660,7 +663,7 @@ public partial class HuntTrainUI
         if (clicked) dead = !dead;
         var draw = ImGui.GetWindowDrawList();
         var center = min + new Vector2(side / 2);
-        var radius = MathF.Min(side * .42f, 8.5f * scale);
+        var radius = compact ? MathF.Min(side * .42f, 8.0f * scale) : MathF.Min(side * .46f, 9.5f * scale);
         if (dead)
         {
             draw.AddCircleFilled(center, radius, ImGui.GetColorU32(hovered ? Vector4.Lerp(TrainTheme.Danger, Vector4.One, .15f) : TrainTheme.Danger));
@@ -673,7 +676,7 @@ public partial class HuntTrainUI
         else
         {
             if (hovered) draw.AddCircleFilled(center, radius, ImGui.GetColorU32(ImGuiCol.FrameBgHovered));
-            draw.AddCircle(center, radius, hovered ? ImGui.GetColorU32(ImGuiCol.Text) : TrainTheme.Muted(.6f), 0, MathF.Max(1.2f, 1.5f * scale));
+            draw.AddCircle(center, radius, hovered ? ImGui.GetColorU32(ImGuiCol.Text) : TrainTheme.Muted(.45f), 0, MathF.Max(1.2f, 1.5f * scale));
         }
         return clicked;
     }

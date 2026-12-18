@@ -221,17 +221,18 @@ public partial class HuntTrainUI : IDisposable
     private TrainView DrawWorldTabs(HuntTrainWorld current, IReadOnlyList<HuntTrainWorld> worlds, TrainView view)
     {
         var scale = ImGuiHelpers.GlobalScale;
-        var pillHeight = MathF.Ceiling(Math.Max(22 * scale, ImGui.GetFrameHeight()));
-        DrawNearbyChip(scale, pillHeight);
+        var compact = _settings.CompactLayoutMode;
+        var pillHeight = MathF.Ceiling(Math.Max((compact ? 22 : 26) * scale, ImGui.GetFrameHeight()));
+        DrawNearbyChip(scale, pillHeight, compact);
         ImGui.SameLine();
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 16 * scale);
-        var allWidth = MathF.Ceiling(ImGui.CalcTextSize("全部").X + 20 * scale);
+        var allWidth = MathF.Ceiling(ImGui.CalcTextSize("全部").X + (compact ? 20 : 24) * scale);
         var showAll = new TrainTheme(AllWorldsSelected ? TrainButtonTone.Accent : TrainButtonTone.Ghost)
             .Button("全部###AllTrainWorlds", new Vector2(allWidth, pillHeight));
         ImGui.PopStyleVar();
         if (showAll) SelectAllWorlds();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("按服务器标签顺序查看全部已录入记录");
-        var action = _worldTabs.Draw(worlds, DisplayWorldId, _settings.HuntTrainWorldTabOrder, ImGuiHelpers.GlobalScale);
+        var action = _worldTabs.Draw(worlds, DisplayWorldId, _settings.HuntTrainWorldTabOrder, scale, compact);
         if (action.Selected is { } selected) SelectDisplayedWorld(selected);
         if (action.Deleted is { } deleted)
         {
@@ -298,7 +299,7 @@ public partial class HuntTrainUI : IDisposable
         ClampSelection();
     }
 
-    private string? CreateExportCode(TrainExportScope scope)
+    private string? CreateExportCode(TrainExportScope scope, bool aliveOnly)
     {
         var records = scope switch
         {
@@ -306,6 +307,7 @@ public partial class HuntTrainUI : IDisposable
             TrainExportScope.Server => AllWorldsSelected ? new List<HuntTrainMob>() : _trainManager.HuntTrain,
             _ => _trainManager.GetAllTrainRecords(_settings.HuntTrainWorldTabOrder),
         };
+        if (aliveOnly) records = records.Where(m => !m.Dead).ToList();
         return records.Count > 0 ? ExportImport.Export(records) : null;
     }
 
@@ -334,7 +336,7 @@ public partial class HuntTrainUI : IDisposable
         var world = DisplayWorldId;
         if (!_settings.HuntTrainVersionTabOrders.TryGetValue(world, out var order))
             _settings.HuntTrainVersionTabOrders[world] = order = new();
-        var action = _versionTabs.Draw(view.Groups, view.Selected.Version, ImGuiHelpers.GlobalScale, order);
+        var action = _versionTabs.Draw(view.Groups, view.Selected.Version, ImGuiHelpers.GlobalScale, order, _settings.CompactLayoutMode);
         if (action.OrderChanged) _config.Save();
         if (action.Changed) { _versions.Select(world, action.Version); _trainActionMessage = string.Empty; }
         if (action.ClearVersion is { } clearVersion && view.Groups.Find(g => g.Version == clearVersion) is { Count: > 0 } target)
@@ -366,42 +368,92 @@ public partial class HuntTrainUI : IDisposable
 
     private void DrawTrainSettings()
     {
+        var scale = ImGuiHelpers.GlobalScale;
+        var compact = _settings.CompactLayoutMode;
         var changed = false;
-        if (ImGui.CollapsingHeader("显示与窗口", ImGuiTreeNodeFlags.DefaultOpen))
+
+        TrainTheme.DrawSectionHeader("显示与窗口", scale, compact ? "紧凑间距" : "宽松间距");
+        var useNative = _config.UseNativeHuntWindows;
+        if (ImGui.Checkbox("使用游戏原生风格界面（/hht native）", ref useNative))
+            _config.SetNativeHuntWindows(useNative);
+        ImGuiUtil.ImGui_HoveredToolTip("勾选后使用 FFXIV 游戏原装 UI 风格窗口并自动跟随游戏界面主题；随时可取消切回原版。");
+        if (!NativePresentation)
         {
-            if (!NativePresentation)
+            var location = _settings.CompactShowLocationColumn;
+            if (ImGui.Checkbox("显示地点列", ref location))
             {
-                var location = _settings.CompactShowLocationColumn;
-                if (ImGui.Checkbox("显示地点列", ref location))
-                {
-                    _settings.CompactShowLocationColumn = location;
-                    _compactLocationColumn.Cancel();
-                    changed = true;
-                }
-                if (HuntTrainWindowLayout.DrawSizeControls(ImGuiHelpers.GlobalScale, ref _huntTrainWindowSize, ref _huntTrainWindowPos))
-                    _applyCompactWindowBounds = true;
-            }
-            var missing = _settings.HuntTrainShowMissingRoster;
-            if (ImGui.Checkbox("显示未发现占位（已有记录的版本）", ref missing))
-            { _settings.HuntTrainShowMissingRoster = missing; changed = true; }
-            changed |= ImGui.Checkbox("在本地聊天栏显示下一站坐标", ref _showInChat);
-            var convertCoordinates = _config.ConvertTextMapCoordinates;
-            if (ImGui.Checkbox("发送时将文字坐标转为地图链接", ref convertCoordinates))
-            {
-                _config.ConvertTextMapCoordinates = convertCoordinates;
+                _settings.CompactShowLocationColumn = location;
+                _compactLocationColumn.Cancel();
                 changed = true;
             }
-            ImGuiUtil.ImGui_HoveredToolTip("例如：红玉海 (14.4, 13.9)。此设置对 A 车和 S 车共用。");
-            var separateNames = _config.PointMacros.SeparateFilteredHuntNames;
-            if (ImGui.Checkbox("地图和 S 怪名称遇屏蔽词自动加点", ref separateNames))
+            ImGui.SameLine(0, 14 * scale);
+            var compactMode = _settings.CompactLayoutMode;
+            if (ImGui.Checkbox("紧凑模式", ref compactMode))
             {
-                _config.PointMacros.SeparateFilteredHuntNames = separateNames;
+                _settings.CompactLayoutMode = compactMode;
                 changed = true;
             }
-            ImGuiUtil.ImGui_HoveredToolTip("仅处理车序和宏里的名称，原始记录与地图链接保持不变。");
+            ImGuiUtil.ImGui_HoveredToolTip("勾选后使用更紧凑的间距与行高；取消勾选切换为宽松舒适间距（A 车与 S 车各自独立记忆）。");
+            if (HuntTrainWindowLayout.DrawSizeControls(scale, ref _huntTrainWindowSize, ref _huntTrainWindowPos))
+                _applyCompactWindowBounds = true;
+        }
+        var missing = _settings.HuntTrainShowMissingRoster;
+        if (ImGui.Checkbox("显示未发现占位（已有记录的版本）", ref missing))
+        { _settings.HuntTrainShowMissingRoster = missing; changed = true; }
+        changed |= ImGui.Checkbox("在本地聊天栏显示下一站坐标", ref _showInChat);
+        var convertCoordinates = _config.ConvertTextMapCoordinates;
+        if (ImGui.Checkbox("发送时将文字坐标转为地图链接", ref convertCoordinates))
+        {
+            _config.ConvertTextMapCoordinates = convertCoordinates;
+            changed = true;
+        }
+        ImGuiUtil.ImGui_HoveredToolTip("例如：红玉海 (14.4, 13.9)。此设置对 A 车和 S 车共用。");
+        var separateNames = _config.PointMacros.SeparateFilteredHuntNames;
+        if (ImGui.Checkbox("地图和 S 怪名称遇屏蔽词自动加点", ref separateNames))
+        {
+            _config.PointMacros.SeparateFilteredHuntNames = separateNames;
+            changed = true;
+        }
+        ImGuiUtil.ImGui_HoveredToolTip("仅处理车序和宏里的名称，原始记录与地图链接保持不变。");
+
+        ImGui.Spacing();
+        TrainTheme.DrawSectionHeader("录制与情报", scale);
+        var twoCols = ImGui.GetContentRegionAvail().X >= 320 * scale;
+        if (twoCols && ImGui.BeginTable("##TrainRecordSettingsGrid", 2, ImGuiTableFlags.SizingStretchSame))
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            DrawSonarCaptureCheck();
+            ImGui.TableSetColumnIndex(1);
+            DrawNestCaptureCheck();
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            DrawSyncKillsCheck();
+            ImGui.TableSetColumnIndex(1);
+            DrawDeathMonitorCheck();
+            ImGui.EndTable();
+        }
+        else
+        {
+            DrawSonarCaptureCheck();
+            DrawNestCaptureCheck();
+            DrawSyncKillsCheck();
+            DrawDeathMonitorCheck();
         }
 
-        if (ImGui.CollapsingHeader("录制与情报"))
+        ImGui.Spacing();
+        TrainTheme.DrawSectionHeader("传送与插件联动", scale);
+        changed |= ImGui.Checkbox("在下一站命令中打开地图", ref _openMap);
+        var next = _isS ? "/hhsn" : "/hhn";
+        changed |= ImGui.Checkbox($"使用 {next} 时传送到最近的水晶", ref _teleportMeOnCommand);
+        if (!_isS) changed |= ImGui.Checkbox("外部导入时打开狩猎车", ref _showTrainUIDuringIPCImport);
+        if (!_patrolActive() && _navigation.OwnsMovement && new TrainTheme(TrainButtonTone.Neutral).Button("停止移动"))
+            _navigation.Stop();
+        if (!changed) return;
+        SaveSettings();
+        _config.Save();
+
+        void DrawSonarCaptureCheck()
         {
             var capture = _settings.HuntTrainCaptureSonar;
             if (ImGui.Checkbox($"录制 Sonar 的 {_rankLabel} 怪", ref capture))
@@ -409,13 +461,20 @@ public partial class HuntTrainUI : IDisposable
             ImGuiUtil.ImGui_HoveredToolTip(_isS
                 ? "开启录制时补录 Sonar 列表中存活的 S 怪，同服按发现时间排列。录制中也会接收聊天播报。"
                 : "开录时补录 Sonar 存活列表，之后接收聊天播报。只收所选服和版本，找怪时按任务地图筛选。");
+        }
 
+        void DrawNestCaptureCheck()
+        {
             var nest = _settings.HuntTrainCaptureNest;
             if (ImGui.Checkbox($"录制雀巢的存活 {_rankLabel} 怪", ref nest))
             { _settings.HuntTrainCaptureNest = nest; changed = true; }
             ImGuiUtil.ImGui_HoveredToolTip(_isS
                 ? "开录时读取雀巢全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
                 : "每 30 秒读取录制范围内近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。");
+        }
+
+        void DrawSyncKillsCheck()
+        {
             var syncKills = _isS ? _config.SonarSyncSKills : _config.SonarSyncAKills;
             if (ImGui.Checkbox(_isS ? "同步 Sonar S 怪击杀标记" : "同步 A 怪击杀标记", ref syncKills))
             {
@@ -424,6 +483,10 @@ public partial class HuntTrainUI : IDisposable
                 changed = true;
             }
             if (!_isS) ImGuiUtil.ImGui_HoveredToolTip("开录时按所选服务器和版本核对已录入的 A 怪。\n使用已开启的 Sonar 和雀巢，雀巢击杀查询间隔至少 2 分钟。\nSonar 聊天击杀播报仍可在停录时同步。");
+        }
+
+        void DrawDeathMonitorCheck()
+        {
             var monitor = _isS ? _config.HuntSDeathMonitoring : _config.HuntDeathMonitoring;
             if (ImGui.Checkbox($"自动监测 {_rankLabel} 怪死亡", ref monitor))
             {
@@ -432,19 +495,6 @@ public partial class HuntTrainUI : IDisposable
                 changed = true;
             }
         }
-
-        if (ImGui.CollapsingHeader("传送与插件联动"))
-        {
-            changed |= ImGui.Checkbox("在下一站命令中打开地图", ref _openMap);
-            var next = _isS ? "/hhsn" : "/hhn";
-            changed |= ImGui.Checkbox($"使用 {next} 时传送到最近的水晶", ref _teleportMeOnCommand);
-            if (!_isS) changed |= ImGui.Checkbox("外部导入时打开狩猎车", ref _showTrainUIDuringIPCImport);
-        }
-        if (!_patrolActive() && _navigation.OwnsMovement && ImGui.Button("停止移动"))
-            _navigation.Stop();
-        if (!changed) return;
-        SaveSettings();
-        _config.Save();
     }
 
     private void ApplyTrainChange(Action change)
@@ -542,9 +592,14 @@ public partial class HuntTrainUI : IDisposable
 
     private void DrawImportWindowModal()
     {
+        var scale = ImGuiHelpers.GlobalScale;
+        using var surface = TrainTheme.NativeSurface(scale);
+        using var polish = TrainTheme.Polish(scale);
+        var accent = new TrainTheme(TrainButtonTone.Accent);
+        var neutral = new TrainTheme(TrainButtonTone.Neutral);
         var center = ImGui.GetWindowPos() + ImGui.GetWindowSize() / 2;
         ImGui.SetNextWindowPos(center, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
-        ImGui.SetNextWindowSize(new Vector2(400, 700), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new Vector2(430, 560) * scale, ImGuiCond.FirstUseEver);
 
         if (ImGui.BeginPopupModal($"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"))
         {
@@ -552,14 +607,13 @@ public partial class HuntTrainUI : IDisposable
             if (_importedTrain.Count == 0)
             {
                 ImGui.TextWrapped(GuiResources.HuntTrainGuiText["ImportWindowErrorMessage"]);
-                ImGui.Dummy(new Vector2(0, 25));
-                ImGui.Dummy(new Vector2(6, 0)); ImGui.SameLine();
-                if (ImGui.Button(GuiResources.HuntTrainGuiText["ImportWindowCloseButton"], new Vector2(80, 0))) ImGui.CloseCurrentPopup();
+                ImGui.Dummy(new Vector2(0, 14 * scale));
+                if (neutral.Button(GuiResources.HuntTrainGuiText["ImportWindowCloseButton"], new Vector2(84 * scale, 26 * scale))) ImGui.CloseCurrentPopup();
                 ImGui.EndPopup();
                 return;
             }
 
-            ImGui.Text($"{GuiResources.HuntTrainGuiText["ImportWindowImportedMessage"]}{_importedTrain.Count}");
+            TrainTheme.DrawSectionHeader($"{GuiResources.HuntTrainGuiText["ImportWindowImportedMessage"]}{_importedTrain.Count}", scale);
 
             if (_trainManager.CanChooseImportWorld)
             {
@@ -584,31 +638,30 @@ public partial class HuntTrainUI : IDisposable
                     }
                     ImGui.EndCombo();
                 }
-                ImGui.TextWrapped(untagged ? "所选服务器只用于未标注区服的记录。" : "可更改本次导入的目标服务器。");
+                ImGui.TextDisabled(untagged ? "所选服务器只用于未标注区服的记录。" : "可更改本次导入的目标服务器。");
             }
-            else ImGui.TextWrapped("分享码包含多个服务器，将按各自区服导入。");
+            else ImGui.TextDisabled("分享码包含多个服务器，将按各自区服导入。");
 
-            var previewHeight = Math.Min((ImGui.GetTextLineHeightWithSpacing() + 5) * (_importedTrain.Count + 1),
-                Math.Max(80 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().Y - 200 * ImGuiHelpers.GlobalScale));
-            if (ImGui.BeginChild("tablechild", new Vector2(0, previewHeight)))
+            var previewHeight = Math.Min((ImGui.GetTextLineHeightWithSpacing() + 5 * scale) * (_importedTrain.Count + 1) + 12 * scale,
+                Math.Max(90 * scale, ImGui.GetContentRegionAvail().Y - 190 * scale));
+            if (ImGui.BeginChild("tablechild", new Vector2(0, previewHeight), true))
             {
-
-                if (ImGui.BeginTable("ImportTable", 2, ImGuiTableFlags.BordersH))
+                if (ImGui.BeginTable("ImportTable", 2, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
                 {
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(GuiResources.HuntTrainGuiText["NameHeader"]);
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted("信息时间");
+                    ImGui.TableSetupColumn(GuiResources.HuntTrainGuiText["NameHeader"], ImGuiTableColumnFlags.WidthStretch);
+                    ImGui.TableSetupColumn("信息时间", ImGuiTableColumnFlags.WidthFixed, 68 * scale);
+                    ImGui.TableHeadersRow();
                     foreach (var m in _importedTrain)
-                    {   //green text if new mob, grey text if exists.
-                        ImGui.PushStyleColor(ImGuiCol.Text,
-                            !_trainManager.ContainsMob(m)
-                                ? new Vector4(0.1647f, 1f, 0.647f, 1f) //greenish
-                                : TrainTheme.Color(ImGuiCol.TextDisabled));
-                                                                         // : new Vector4(1f, 0.345f, 0.345f, 1f)); //redish
-                        ImGui.TableNextColumn();
+                    {
+                        var isNew = !_trainManager.ContainsMob(m);
+                        var rowColor = isNew
+                            ? (TrainTheme.NativeSurfaceActive && TrainTheme.NativeLightSurface ? new Vector4(0.08f, 0.44f, 0.24f, 1f) : new Vector4(0.24f, 0.92f, 0.58f, 1f))
+                            : TrainTheme.Color(ImGuiCol.TextDisabled);
+                        ImGui.TableNextRow();
+                        ImGui.PushStyleColor(ImGuiCol.Text, rowColor);
+                        ImGui.TableSetColumnIndex(0);
                         ImGui.TextUnformatted($"[{m.WorldName}] {m.Name}{m.Instance.GetInstanceGlyph()}");
-                        ImGui.TableNextColumn();
+                        ImGui.TableSetColumnIndex(1);
                         ImGui.TextUnformatted($"{(DateTime.Now.ToUniversalTime() - m.LastSeenUTC).TotalMinutes:0}分");
                         ImGui.PopStyleColor();
                     }
@@ -617,15 +670,14 @@ public partial class HuntTrainUI : IDisposable
             }
             ImGui.EndChild();
 
+            ImGui.Spacing();
             if (ImGui.Checkbox(GuiResources.HuntTrainGuiText["ImportAllCheckbox"], ref _importAll))
             {
                 _importNew = false;
                 _importUpdateTime = false;
             }
             ImGui.SameLine(); ImGuiUtil.ImGui_HelpMarker(GuiResources.HuntTrainGuiText["ImportAllCheckboxToolTip"]);
-            ImGui.Dummy(new Vector2(0, 6f));
             ImGui.Separator();
-            ImGui.Dummy(new Vector2(0, 6f));
 
             if (ImGui.Checkbox(GuiResources.HuntTrainGuiText["ImportNewCheckbox"], ref _importNew))
             {
@@ -634,23 +686,17 @@ public partial class HuntTrainUI : IDisposable
             }
             ImGui.SameLine(); ImGuiUtil.ImGui_HelpMarker(GuiResources.HuntTrainGuiText["ImportNewCheckboxToolTip"]);
 
-
-            ImGui.SameLine(); ImGui.Dummy(new Vector2(16, 0));
-            ImGui.SameLine();
-
             if (ImGui.Checkbox("更新已有记录的信息时间与坐标", ref _importUpdateTime))
             {
                 _importNew = true;
                 _importAll = false;
             }
-            ;
             ImGui.SameLine(); ImGuiUtil.ImGui_HelpMarker("合并新增记录；已有记录仅在导入信息更新时替换时间和坐标。导入接收时间与现场发现时间分别保存。");
 
-            ImGui.Dummy(new Vector2(0, 12));
-            ImGui.Dummy(new Vector2(6, 0));
-            ImGui.SameLine();
+            if (_trainManager.ActionError != null) ImGui.TextWrapped(_trainManager.ActionError);
+            ImGui.Separator();
             ImGui.BeginDisabled(_trainManager.NeedsImportWorld);
-            if (ImGui.Button(GuiResources.HuntTrainGuiText["ImportButton"], new Vector2(80, 0)))
+            if (accent.Button(GuiResources.HuntTrainGuiText["ImportButton"], new Vector2(88 * scale, 26 * scale)))
             {
                 if (_importNew || _importUpdateTime || _importAll)
                 {
@@ -662,10 +708,8 @@ public partial class HuntTrainUI : IDisposable
                 }
             }
             ImGui.EndDisabled();
-            ImGui.SameLine(); ImGui.Dummy(new Vector2(6, 0));
             ImGui.SameLine();
-            if (_trainManager.ActionError != null) ImGui.TextWrapped(_trainManager.ActionError);
-            if (ImGui.Button(GuiResources.HuntTrainGuiText["CancelButton"], new Vector2(80, 0)))
+            if (neutral.Button(GuiResources.HuntTrainGuiText["CancelButton"], new Vector2(80 * scale, 26 * scale)))
             {
                 _trainManager.ClearImportPreview();
                 ImGui.CloseCurrentPopup();
@@ -687,12 +731,33 @@ public partial class HuntTrainUI : IDisposable
 
     private void DrawBackups()
     {
-        ImGui.TextWrapped("保留最近 10 次手动删除、清空、导入、标死、恢复或调整车序前的怪物记录。A 车和 S 车分别备份，恢复只替换涉及服务器的记录。");
+        var scale = ImGuiHelpers.GlobalScale;
+        var neutral = new TrainTheme(TrainButtonTone.Neutral);
+        ImGui.TextDisabled("保留最近 10 次变更前快照（A/S 车分开备份），恢复仅替换涉及服务器记录。");
+        ImGui.Spacing();
         var snapshots = _trainManager.Snapshots.List();
-        if (snapshots.Count == 0 && _trainManager.Snapshots.Error == null) ImGui.TextDisabled("暂无备份");
-        foreach (var snapshot in snapshots)
-            if (ImGui.SmallButton($"恢复 {snapshot.CreatedUtc.ToLocalTime():MM-dd HH:mm:ss} · {snapshot.Operation} · {snapshot.Worlds.Length}服 {snapshot.Records.Count}条##{snapshot.Id}"))
-                RequestRestore(snapshot);
+        if (snapshots.Count == 0 && _trainManager.Snapshots.Error == null)
+        {
+            ImGui.TextDisabled("暂无可恢复的备份记录。");
+        }
+        else if (snapshots.Count > 0 && ImGui.BeginTable("##TrainBackupList", 2, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+        {
+            ImGui.TableSetupColumn("快照", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 62 * scale);
+            foreach (var snapshot in snapshots)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableSetColumnIndex(0);
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted($"{snapshot.CreatedUtc.ToLocalTime():MM-dd HH:mm:ss} · {snapshot.Operation}");
+                ImGui.SameLine(0, 6 * scale);
+                ImGui.TextDisabled($"{snapshot.Worlds.Length}服 {snapshot.Records.Count}条");
+                ImGui.TableSetColumnIndex(1);
+                if (neutral.Button($"恢复##{snapshot.Id}", new Vector2(-1, 0)))
+                    RequestRestore(snapshot);
+            }
+            ImGui.EndTable();
+        }
         if (_trainManager.Snapshots.Error != null) ImGui.TextWrapped(_trainManager.Snapshots.Error);
         DrawRestoreModal();
     }
@@ -706,13 +771,16 @@ public partial class HuntTrainUI : IDisposable
     private void DrawRestoreModal()
     {
         if (!HuntSnapshotRestorePopup.Begin(ref _openRestore, ImGuiHelpers.GlobalScale)) return;
+        var accent = new TrainTheme(TrainButtonTone.Accent);
+        var neutral = new TrainTheme(TrainButtonTone.Neutral);
         if (_pendingRestore is { } snapshot)
         {
             ImGui.TextWrapped($"恢复「{snapshot.Operation}」之前的记录？时间：{snapshot.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
             var names = _trainManager.GetImportWorlds().ToDictionary(w => w.WorldID, w => w.WorldName);
             ImGui.TextWrapped("涉及服务器：" + string.Join("、", snapshot.Worlds.Select(w => names.GetValueOrDefault(w, $"区服{w}"))));
-            ImGui.TextWrapped("这些服务器在此操作之后新增或修改的记录会被替换；本模块其它服和另一模块不受影响。恢复前会再备份当前状态，可再次撤销。涉及当前服时暂停该模块录制及对应巡点。");
-            if (ImGui.Button("确认恢复"))
+            ImGui.TextDisabled("这些服务器在此操作之后新增或修改的记录会被替换；本模块其它服和另一模块不受影响。恢复前会再备份当前状态，可再次撤销。涉及当前服时暂停该模块录制及对应巡点。");
+            ImGui.Separator();
+            if (accent.Button("确认恢复"))
             {
                 var stop = snapshot.Worlds.SelectMany(w => _trainManager.GetTrainRecords(w)).Any(_navigation.IsMovingTo);
                 if (_trainManager.RestoreSnapshot(snapshot.Id))
@@ -723,7 +791,7 @@ public partial class HuntTrainUI : IDisposable
                 }
             }
             ImGui.SameLine();
-            if (ImGui.Button("取消")) { _pendingRestore = null; ImGui.CloseCurrentPopup(); }
+            if (neutral.Button("取消")) { _pendingRestore = null; ImGui.CloseCurrentPopup(); }
             if (_trainManager.ActionError != null) ImGui.TextWrapped(_trainManager.ActionError);
         }
         else ImGui.CloseCurrentPopup();

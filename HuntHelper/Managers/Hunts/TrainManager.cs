@@ -918,7 +918,7 @@ public class TrainManager : IDisposable
     }
 
     private static List<HuntTrainMob> Clone(IEnumerable<HuntTrainMob> records) =>
-        JsonConvert.DeserializeObject<List<HuntTrainMob>>(JsonConvert.SerializeObject(records))!;
+        records.Select(mob => mob.Clone()).ToList();
 
     private void ReplaceWorlds(uint[] worlds, IEnumerable<HuntTrainMob> records)
     {

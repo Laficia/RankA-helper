@@ -18,14 +18,14 @@ public sealed class TrainVersionTabBar
     private static uint Key(int? version) => version.HasValue ? (uint)version.Value : uint.MaxValue;
     internal IReadOnlyList<TrainVersionTabBounds> VisibleTabs => _bounds;
 
-    public TrainVersionTabAction Draw(IReadOnlyList<TrainVersionGroup> groups, int? selected, float scale = 1, List<uint>? order = null)
+    public TrainVersionTabAction Draw(IReadOnlyList<TrainVersionGroup> groups, int? selected, float scale = 1, List<uint>? order = null, bool compact = true)
     {
         _bounds.Clear();
         var result = new TrainVersionTabAction(false, selected);
         order ??= _defaultOrder;
         var orderChanged = _strip.Synchronize(groups, order);
         if (groups.Count == 0) { _drag.EndFrame(); return result with { OrderChanged = orderChanged }; }
-        if (_strip.Begin("TrainVersionTabs", order, scale, out var height))
+        if (_strip.Begin("TrainVersionTabs", order, scale, out var height, compact: compact, focusKey: Key(selected)))
         {
             var underline = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
             foreach (var (id, group, label, width) in _strip.Tabs)

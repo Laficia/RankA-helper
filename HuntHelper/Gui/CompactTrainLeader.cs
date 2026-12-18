@@ -66,14 +66,14 @@ internal static class CompactTrainLeader
     }
 
     internal static NativeTrainAction? Draw(TrainLeaderView view, float scale,
-        Action<NativeTrainAction, Vector2, Vector2>? observe = null, Func<IDisposable>? copyFont = null)
+        Action<NativeTrainAction, Vector2, Vector2>? observe = null, Func<IDisposable>? copyFont = null, bool compact = true)
     {
         if (!view.Enabled) return null;
         // If Sonar advances the train while the mouse is held, the release belongs to the old stop.
         ImGui.PushID(view.CurrentKey);
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(8, 6) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(6, 4) * scale);
-        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(6, 4) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, (compact ? new Vector2(8, 6) : new Vector2(12, 10)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, (compact ? new Vector2(6, 4) : new Vector2(8, 7)) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, (compact ? new Vector2(6, 4) : new Vector2(8, 5)) * scale);
         NativeTrainAction? action = null;
         if (ImGui.BeginTable("##STrainLeaderPanel", 1, ImGuiTableFlags.PadOuterX | ImGuiTableFlags.NoSavedSettings))
         {
@@ -82,7 +82,9 @@ internal static class CompactTrainLeader
             ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg, .52f));
             if (view.CurrentKey.Length > 0)
             {
-                action = DrawStops(view, scale, observe);
+                if (view.TotalStations > 0 && view.CurrentStation > 0)
+                    DrawStationProgress(view, scale);
+                action = DrawStops(view, scale, observe, compact);
                 ImGui.Separator();
                 DrawActions();
             }
@@ -113,7 +115,7 @@ internal static class CompactTrainLeader
         {
             var theme = new TrainTheme(accent ? TrainButtonTone.Accent : TrainButtonTone.Ghost);
             if (!enabled) ImGui.BeginDisabled();
-            var size = new Vector2(width, MathF.Max(24 * scale, ImGui.GetFrameHeight()));
+            var size = new Vector2(width, MathF.Max((compact ? 24 : 28) * scale, ImGui.GetFrameHeight()));
             if (textScale >= 1 && id != NativeTrainAction.LeaderCopy)
             {
                 if (theme.Button(label, size)) action = id;
@@ -225,7 +227,50 @@ internal static class CompactTrainLeader
         ImGui.EndTooltip();
     }
 
-    private static NativeTrainAction? DrawStops(TrainLeaderView view, float scale, Action<NativeTrainAction, Vector2, Vector2>? observe)
+    private static void DrawStationProgress(TrainLeaderView view, float scale)
+    {
+        var total = view.TotalStations;
+        var current = Math.Clamp(view.CurrentStation, 1, total);
+        var text = TrainTheme.Color(ImGuiCol.Text);
+        var muted = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.TextDisabled), .45f);
+        var caption = $"第 {current} / {total} 站";
+        var start = ImGui.GetCursorScreenPos();
+        var avail = ImGui.GetContentRegionAvail().X;
+        var line = ImGui.GetTextLineHeight();
+        var captionW = ImGui.CalcTextSize(caption).X;
+        ImGui.TextColored(muted, caption);
+
+        // Draw compact capsule progress dots on the right if there is room.
+        var slots = Math.Min(total, 12);
+        var activeSlot = total <= 12
+            ? current - 1
+            : Math.Clamp((int)MathF.Floor((current - 1) * (float)slots / total), 0, slots - 1);
+        var doneSlots = total <= 12
+            ? Math.Clamp(view.CompletedStations, 0, total)
+            : Math.Clamp((int)MathF.Floor(view.CompletedStations * (float)slots / total), 0, slots);
+        var dotW = 7f * scale;
+        var activeW = 15f * scale;
+        var dotH = MathF.Max(4f, MathF.Round(5f * scale));
+        var dotGap = 4f * scale;
+        var dotsW = (slots - 1) * dotW + activeW + (slots - 1) * dotGap;
+        if (avail < captionW + dotsW + 10 * scale) return;
+
+        var draw = ImGui.GetWindowDrawList();
+        var x = start.X + avail - dotsW;
+        var y = start.Y + MathF.Floor((line - dotH) / 2);
+        var activeCol = ImGui.GetColorU32(ImGuiCol.ButtonHovered);
+        var doneCol = ImGui.GetColorU32(Vector4.Lerp(TrainTheme.Color(ImGuiCol.TextDisabled), TrainTheme.Color(ImGuiCol.FrameBg), .25f));
+        var pendingCol = ImGui.GetColorU32(TrainTheme.Color(ImGuiCol.TextDisabled) with { W = .32f });
+        for (int i = 0; i < slots; i++)
+        {
+            var w = i == activeSlot ? activeW : dotW;
+            var col = i == activeSlot ? activeCol : i < doneSlots ? doneCol : pendingCol;
+            draw.AddRectFilled(new(x, y), new(x + w, y + dotH), col, dotH / 2);
+            x += w + dotGap;
+        }
+    }
+
+    private static NativeTrainAction? DrawStops(TrainLeaderView view, float scale, Action<NativeTrainAction, Vector2, Vector2>? observe, bool compact)
     {
         NativeTrainAction? clicked = null;
         var text = TrainTheme.Color(ImGuiCol.Text);
@@ -233,8 +278,9 @@ internal static class CompactTrainLeader
         var accent = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.CheckMark), .5f);
         var gap = ImGui.GetStyle().ItemSpacing;
         var line = ImGui.GetTextLineHeight();
+        var countdownScale = compact ? 1.36f : 1.45f;
         var timerLabel = view.StartsCountdown ? "距倒计时" : "距开怪";
-        var timerWidth = MathF.Max(ImGui.CalcTextSize(timerLabel).X, ImGui.CalcTextSize(view.Countdown).X * 1.36f) + 15 * scale;
+        var timerWidth = MathF.Max(ImGui.CalcTextSize(timerLabel).X, ImGui.CalcTextSize(view.Countdown).X * countdownScale) + 15 * scale;
         var width = ImGui.GetContentRegionAvail().X;
         var side = width >= timerWidth + 11 * ImGui.GetFontSize();
         var end = ImGui.GetCursorPosX() + width;
@@ -254,10 +300,10 @@ internal static class CompactTrainLeader
         var center = origin.X + timerWidth / 2 + (side ? 3 * scale : 0);
         draw.AddText(new(center - ImGui.CalcTextSize(timerLabel).X / 2, origin.Y), ImGui.GetColorU32(secondary), timerLabel);
         var countdownColor = Vector4.Lerp(text, TrainTheme.Color(ImGuiCol.PlotHistogram), .65f);
-        draw.AddText(ImGui.GetFont(), ImGui.GetFontSize() * 1.36f,
-            new(center - ImGui.CalcTextSize(view.Countdown).X * .68f, origin.Y + line + scale),
+        draw.AddText(ImGui.GetFont(), ImGui.GetFontSize() * countdownScale,
+            new(center - ImGui.CalcTextSize(view.Countdown).X * (countdownScale * .5f), origin.Y + line + scale),
             ImGui.GetColorU32(countdownColor), view.Countdown, 0);
-        ImGui.Dummy(new(timerWidth, 2.36f * line + scale));
+        ImGui.Dummy(new(timerWidth, (1 + countdownScale) * line + scale));
         return clicked;
 
         void Station(string label, string value, string trigger, Vector4 labelColor, Vector4 valueColor, bool current = false)

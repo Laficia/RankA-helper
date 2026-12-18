@@ -92,10 +92,14 @@ internal static class PointMacroUiChecks
         Console.WriteLine("PASS Escape cancels macro drags until mouse release");
         Click("tab:"+id); SetText("name","Countdown"); SetText("text","/sh Wait for countdown");
         Check(Settings.Custom.Single().Name!="Countdown" && Sent.Count==0);
-        Click("save"); Check(Settings.Custom.Single().Name=="Countdown" && Settings.Custom.Single().Text=="/sh Wait for countdown");
+        // Verify one-click native placeholder insertion appends to draft without saving or sending.
+        Click("insert:<targethpp>");
+        Click("insert:<pos>");
+        Check(Settings.Custom.Single().Text != "/sh Wait for countdown<targethpp><pos>" && Sent.Count == 0);
+        Click("save"); Check(Settings.Custom.Single().Name=="Countdown" && Settings.Custom.Single().Text=="/sh Wait for countdown<targethpp><pos>");
         Check(Settings.A==HuntPointMacroSettings.DefaultTemplate && Settings.S==HuntPointMacroSettings.DefaultSTemplate);
-        Click("collection:"+id); Check(Sent.Single().Text=="/sh Wait for countdown");
-        Console.WriteLine("PASS Native editing saves the named custom macro without changing A/S and sends its saved content");
+        Click("collection:"+id); Check(Sent.Single().Text=="/sh Wait for countdown<targethpp><pos>");
+        Console.WriteLine("PASS Native editing and quick placeholder chips save without changing A/S and preserve <targethpp>/<pos>");
         _busy=true; Click("collection:a"); Check(Sent.Count==1);
         Console.WriteLine("PASS Busy macro queues block a second collection submission");
         _busy=false; _width=320; Frame(); Frame();

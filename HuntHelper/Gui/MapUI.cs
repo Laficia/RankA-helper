@@ -1,7 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility;
 using Dalamud.Plugin.Services;
@@ -14,15 +13,12 @@ using HuntHelper.Managers.NewExpansion;
 using HuntHelper.Utilities;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
-using System.Speech.Synthesis;
-using System.Threading.Tasks;
 
 namespace HuntHelper.Gui
 {
-    class MapUI : IDisposable
+    partial class MapUI : IDisposable
     {
         private readonly Configuration _configuration;
 
@@ -40,8 +36,9 @@ namespace HuntHelper.Gui
 
         //used for combo box for language selection window
         private string _guiLanguage = GuiResources.Language;
+        private static bool IsChineseUi => GuiResources.Language == "simplified chinese";
 
-        private float _bottomPanelHeight = 30 * ImGuiHelpers.GlobalScale;
+        private float _bottomPanelHeight = 200f * ImGuiHelpers.GlobalScale;
 
         //base icon sizes - based on coord size? - not customizable
         private float _mobIconRadius;
@@ -56,7 +53,13 @@ namespace HuntHelper.Gui
         // icon colours
         private Vector4 _spawnPointColour = new Vector4(0.24706f, 0.309804f, 0.741176f, 1); //purty blue
         private static Vector4 HighConstrastRedPurple = new Vector4(1f, 0f, 127f / 255f, 1f); // high contrast recommended colour for spawn points
-        private Vector4 _mobColour = new Vector4(0.4f, 1f, 0.567f, 1f); //green
+        private Vector4 _mobColour = new Vector4(0.4f, 1f, 0.567f, 1f); //green (legacy fallback)
+        private bool _useRankMobColours = true;
+        private Vector4 _bMobColour = HuntMobMarkerPalette.DefaultBMobColour;
+        private Vector4 _aMobColour = HuntMobMarkerPalette.DefaultAMobColour;
+        private Vector4 _sMobColour = HuntMobMarkerPalette.DefaultSMobColour;
+        private Vector4 _ssMobColour = HuntMobMarkerPalette.DefaultSSMobColour;
+        private Vector4 _ssMinionMobColour = HuntMobMarkerPalette.DefaultSSMinionMobColour;
         private Vector4 _playerIconColour = new Vector4(0f, 0f, 0f, 1f); //black
         private Vector4 _playerIconBackgroundColour = new Vector4(0.117647f, 0.5647f, 1f, 0.7f); //blue
         private Vector4 _directionLineColour = new Vector4(1f, 0.3f, 0.3f, 1f); //redish
@@ -79,25 +82,13 @@ namespace HuntHelper.Gui
         private float _zoneInfoPosYPercentage = 11.1f;
         private float _worldInfoPosXPercentage = 0.45f;
         private float _worldInfoPosYPercentage = 8.3f;
-        private float _priorityMobInfoPosXPercentage = 35f;
-        private float _priorityMobInfoPosYPercentage = 2.5f;
-        private float _nearbyMobListPosXPercentage = .42f;
-        private float _nearbyMobListPosYPercentage = 69f;
         // text colour
         private Vector4 _zoneTextColour = new Vector4(0.282353f, 0.76863f, 0.69412f, 1f); //blue-greenish
         private Vector4 _zoneTextColourAlt = new Vector4(0, 0.4353f, 0.36863f, 1f); //same but darker
         private Vector4 _worldTextColour = new Vector4(0.77255f, 0.3412f, 0.612f, 1f); //purply
         private Vector4 _worldTextColourAlt = new Vector4(0.51765f, 0, 0.3294f, 1f); //same but darker
-        private Vector4 _priorityMobTextColour = Vector4.One;
-        private Vector4 _priorityMobTextColourAlt = Vector4.One;
-        private Vector4 _nearbyMobListColour = Vector4.One;
-        private Vector4 _nearbyMobListColourAlt = Vector4.One;
-        private Vector4 _priorityMobColourBackground = new Vector4(1f, 0.43529411764705883f, 0.5137254901960784f, 0f); //nicely pink :D
-        private Vector4 _nearbyMobListColourBackground = new Vector4(1f, 0.43529411764705883f, 0.5137254901960784f, 0f); //nicely pink :D
 
         //checkbox bools
-        private bool _priorityMobEnabled = true;
-        private bool _nearbyMobListEnabled = true;
         private bool _showZoneName = true;
         private bool _showWorldName = true;
         private bool _saveSpawnData = true;
@@ -105,6 +96,7 @@ namespace HuntHelper.Gui
         private bool _hasMapImage;
         private bool _mapImagesRequested;
         private bool _showMapImageStatus;
+        private bool _mobTooltipShownThisFrame;
         private bool _disposed;
 
         //initial window position
@@ -140,7 +132,6 @@ namespace HuntHelper.Gui
         private bool _pointToARank = true;
         private bool _pointToBRank = true;
         private bool _pointToSRank = true;
-        private bool _ShowPointDisplaySettings = false;
 
         private float _diamondModifier = 2f;
 
@@ -181,13 +172,8 @@ namespace HuntHelper.Gui
 
         internal void ToggleWindow() => MapVisible = !MapVisible;
 
-        private bool _settingsVisible = false;
-
-        public bool SettingsVisible
-        {
-            get => _settingsVisible;
-            set => _settingsVisible = value;
-        }
+        internal Action? ToggleCounterWindow { get; set; }
+        internal Action? ToggleSpawnPointWindow { get; set; }
 
         public MapUI(Configuration configuration, IClientState clientState, IPlayerState playerState,
             IObjectTable objectTable, HuntManager huntManager,
@@ -214,7 +200,6 @@ namespace HuntHelper.Gui
 
             if (!_configuration.ughresetdisplaypls)
             {
-                PluginLog.Warning($"{_configuration.ughresetdisplaypls}");
                 _configuration.DisplayA = true;
                 _configuration.DisplayB = true;
                 _configuration.DisplayS = true;
@@ -248,7 +233,6 @@ namespace HuntHelper.Gui
                 _configuration.Save();
             }
             CheckMapImageVer();
-            DrawSettingsWindow();
             DrawHuntMapWindow();
             if (MapVisible && _useMapImages && _showMapImageStatus) MapImageDownloadWindow();
         }
@@ -284,6 +268,9 @@ namespace HuntHelper.Gui
                 return;
             }
 
+            var scale = ImGuiHelpers.GlobalScale;
+            using var surface = TrainTheme.NativeSurface(scale);
+            using var polish = TrainTheme.Polish(scale);
             ImGui.SetNextWindowSize(new Vector2(_currentWindowSize, _currentWindowSize), ImGuiCond.Always);
             ImGui.SetNextWindowSizeConstraints(new Vector2(512, -1), new Vector2(float.MaxValue, -1)); //disable manual resize vertical
             ImGui.SetNextWindowPos(_mapWindowPos, _focusMapOnOpen ? ImGuiCond.Always : ImGuiCond.Appearing);
@@ -297,6 +284,9 @@ namespace HuntHelper.Gui
             ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
             ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(_mapWindowColour.X, _mapWindowColour.Y, _mapWindowColour.Z, _mapWindowOpacityAsPercentage / 100f));
             var open = MapVisible;
+            var drawOptions = false;
+            Vector2 optionsAnchorPos = default;
+            Vector2 optionsAnchorSize = default;
             if (ImGui.Begin("狩猎地图###Hunt Helper", ref open, (ImGuiWindowFlags)_huntWindowFlag))
             {
                 _currentWindowSize = (int)ImGui.GetWindowSize().X;
@@ -311,20 +301,18 @@ namespace HuntHelper.Gui
                 //change height as width changes, to maintain 1:1 ratio. 
                 var width = ImGui.GetWindowSize().X;
                 ImGui.SetWindowSize(new Vector2(width));
-
-                var bottomDockingPos = Vector2.Add(ImGui.GetWindowPos(), new Vector2(0, ImGui.GetWindowSize().Y));
+                optionsAnchorPos = ImGui.GetWindowPos();
+                optionsAnchorSize = new Vector2(width);
 
                 //=========================================
                 //if using images
                 //draw images first so they are at the bottom.
                 //=========================================
+                _mobTooltipShownThisFrame = false;
                 if (_useMapImages)
                 {
                     DrawMapImage(mapImage);
                 }
-
-                //show map coordinates when mouse is over gui
-                ShowCoordOnMouseOver();
 
                 //draw player icon and info
                 UpdatePlayerInfo();
@@ -334,844 +322,218 @@ namespace HuntHelper.Gui
 
                 UpdateMobInfo();
 
-                //bottom docking window with buttons and options and stuff
-                if (_showOptionsWindow)
-                {
-                    DrawOptionsWindow();
-                }
+                // Compact floating gear toggle in bottom-left corner.
+                DrawMapOptionsToggleButton(scale);
 
-                //button to toggle bottom panel thing
-                //draw the button up a lil higher if dalamud scale set high, works fine up to 36pt, but sorta covers image credits :(
-                var cursorPos = new Vector2(8, ImGui.GetWindowSize().Y - 50 + (-3 * ImGuiHelpers.GlobalScale)); //positioned so it doesn't block map image credits!
-                ImGui.SetCursorPos(cursorPos);
+                drawOptions = _showOptionsWindow;
 
-                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(.4f, .4f, .4f, 1f));
-
-                //default dalamud font scale = 12pt = 1
-                //ImGui.SetWindowFontScale(12/ImGuiHelpers.GlobalScale/12);
-                if (ImGuiComponents.IconButton(FontAwesomeIcon.Cog)) _showOptionsWindow = !_showOptionsWindow;
-                //ImGui.SetWindowFontScale(1);
-
-                ImGui.PopStyleColor();
                 if (_huntManager.ErrorPopUpVisible || _mapDataManager.ErrorPopUpVisible)
                 {
                     ImGui.Begin(GuiResources.MapGuiText["ErrorLoadingDataMessage"]);
-                    ImGui.Text(_huntManager.ErrorMessage);
-                    ImGui.Text(_mapDataManager.ErrorMessage);
+                    ImGui.TextUnformatted(_huntManager.ErrorMessage);
+                    ImGui.TextUnformatted(_mapDataManager.ErrorMessage);
                     ImGui.End();
                 }
 
-                //optional togglable stuff 
+                // World & zone header capsules (clamped below title bar and prevented from overlapping each other).
+                DrawMapLocationBadges(scale);
 
-                //zone name
-                if (_showZoneName)
-                {
-                    ImGuiUtil.DoStuffWithMonoFont(() =>
-                    {
-                        SetCursorPosByPercentage(_zoneInfoPosXPercentage, _zoneInfoPosYPercentage);
-                        var displayName = $"{_territoryName}{LocInstance()}";
-                        ImGui.TextColored(_hasMapImage ? _zoneTextColourAlt : _zoneTextColour, displayName);
-                    });
-
-                }
-                if (_showWorldName)
-                {
-                    ImGuiUtil.DoStuffWithMonoFont(() =>
-                    {
-                        SetCursorPosByPercentage(_worldInfoPosXPercentage, _worldInfoPosYPercentage);
-                        ImGui.TextColored(_hasMapImage ? _worldTextColourAlt : _worldTextColour, $"{WorldName}");
-                    });
-                }
+                // Show map coordinates when mouse is over empty map area (never clashes with mob/button tooltips).
+                ShowCoordOnMouseOver();
             }
             ImGui.PopStyleColor();
             ImGui.End();
             ImGui.PopStyleVar(2);
+
+            if (drawOptions)
+            {
+                DrawOptionsWindow(optionsAnchorPos, optionsAnchorSize);
+            }
+
             if (!open) MapVisible = false;
         }
-        private void DrawOptionsWindow()
+
+        private float GetMapContentTop() =>
+            (_huntWindowFlag & (int)ImGuiWindowFlags.NoTitleBar) == 0 ? ImGui.GetFrameHeight() : 0f;
+
+        private void DrawMapOptionsToggleButton(float scale)
         {
-            var bottomDockingPos = Vector2.Add(ImGui.GetWindowPos(), new Vector2(0, ImGui.GetWindowSize().Y));
+            var winSize = ImGui.GetWindowSize();
+            var buttonSize = new Vector2(28f, 26f) * scale;
+            var cursorPos = new Vector2(8f * scale, MathF.Max(GetMapContentTop() + 8f * scale, winSize.Y - buttonSize.Y - 10f * scale));
+            ImGui.SetCursorPos(cursorPos);
 
-            ImGui.SetNextWindowSize(new Vector2(ImGui.GetWindowSize().X, _bottomPanelHeight), ImGuiCond.Always);
-            ImGui.SetNextWindowSizeConstraints(new Vector2(-1, 95), new Vector2(-1, -1));
-            ImGui.SetNextWindowPos(bottomDockingPos);
+            var lightNative = TrainTheme.NativeSurfaceActive && TrainTheme.NativeLightSurface;
+            var bg = _showOptionsWindow
+                ? TrainTheme.Color(ImGuiCol.Button) with { W = 0.94f }
+                : lightNative ? new Vector4(0.92f, 0.93f, 0.95f, 0.90f) : new Vector4(0.11f, 0.13f, 0.18f, 0.86f);
+            var hovered = _showOptionsWindow
+                ? TrainTheme.Color(ImGuiCol.ButtonHovered) with { W = 0.98f }
+                : lightNative ? new Vector4(0.84f, 0.85f, 0.88f, 0.96f) : new Vector4(0.18f, 0.22f, 0.30f, 0.94f);
+            var active = TrainTheme.Color(ImGuiCol.ButtonActive) with { W = 0.98f };
+            var border = lightNative && !_showOptionsWindow
+                ? new Vector4(0.36f, 0.38f, 0.42f, 0.58f)
+                : new Vector4(1f, 1f, 1f, 0.24f);
+            var text = lightNative && !_showOptionsWindow
+                ? new Vector4(0.24f, 0.19f, 0.15f, 1f)
+                : Vector4.One;
 
-            //this gets a little glitchy when it clips out the bottom of the screen, but I already committed and refuse to back down
-            //hide grip color
-            ImGui.PushStyleColor(ImGuiCol.ResizeGrip, 0);
-            if (ImGui.Begin("地图选项###Options Window", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.HorizontalScrollbar))
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 5f * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1f);
+            ImGui.PushStyleColor(ImGuiCol.Button, bg);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, hovered);
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, active);
+            ImGui.PushStyleColor(ImGuiCol.Border, border);
+            ImGui.PushStyleColor(ImGuiCol.Text, text);
+            ImGui.PushFont(UiBuilder.IconFont);
+            if (ImGui.Button($"{FontAwesomeIcon.Cog.ToIconString()}##ToggleMapOptions", buttonSize))
             {
-                ImGui.SetWindowPos(bottomDockingPos);
-                ImGui.Dummy(new Vector2(0, 2f));
-                ImGui.Columns(2);
-                ImGui.SetColumnWidth(0, ImGui.GetWindowSize().X / 5);
-                ImGui.SetColumnWidth(1, ImGui.GetWindowSize().X);
-
-                if (ImGui.BeginChild("##Options left side", ImGui.GetContentRegionAvail(), false, ImGuiWindowFlags.HorizontalScrollbar))
-                {
-
-                    if (ImGui.Button("刷新点筛选")) _ShowPointDisplaySettings = !_ShowPointDisplaySettings;
-                    ImGuiUtil.ImGui_HoveredToolTip("选择要显示刷新点的怪物等级");
-                    if (_ShowPointDisplaySettings)
-                    {
-                        ImGui.Checkbox("A", ref _displayA);
-                        ImGui.SameLine();
-                        ImGui.Checkbox("B", ref _displayB);
-                        ImGui.SameLine();
-                        ImGui.Checkbox("S", ref _displayS);
-
-                        ImGui.Separator();
-                        if (_spawnPointColour != HighConstrastRedPurple)
-                        {
-                            if (ImGui.Button("使用高对比度颜色"))
-                            {
-                                _spawnPointColour = HighConstrastRedPurple;
-                                SaveSettings();
-                            }
-                            ImGuiUtil.ImGui_HoveredToolTip("为刷新点使用高对比度颜色，\n\n可在「可视化 → 颜色」中调整。");
-                        }
-                        ImGui.Separator();
-                    }
-
-
-                    ImGui.Checkbox(GuiResources.MapGuiText["MapImageCheckbox"], ref _useMapImages);
-                    ImGui.SameLine();
-                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["MapImageCheckboxToolTip"]);
-                    if (_useMapImages)
-                    {
-                        ImGui.SameLine();
-                        if (ImGui.SmallButton(MapImageText("下载状态 / 重试", "Download status / retry"))) _showMapImageStatus = true;
-                    }
-
-                    ImGui.CheckboxFlags(GuiResources.MapGuiText["TitleBarCheckbox"], ref _huntWindowFlag, 1);
-
-                    if (ImGui.Checkbox(GuiResources.MapGuiText["BackgroundScanCheckbox"], ref _enableBackgroundScan))
-                    {
-                        _configuration.EnableBackgroundScan = _enableBackgroundScan;
-                    }
-
-                    ImGuiUtil.ImGui_HoveredToolTip(GuiResources.MapGuiText["BackgroundScanCheckboxToolTip"]);
-
-                    //ImGui.Dummy(new Vector2(0, 4f));
-
-                    if (ImGui.Button(GuiResources.MapGuiText["LoadedHuntDataButton"])) _showDatabaseListWindow = !_showDatabaseListWindow;
-                    ImGui.SameLine();
-                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["LoadedHuntDataButtonToolTip"]);
-                    DrawDataBaseWindow();
-
-                    GimmeMoney.GimmeMoney.drawDonoButton();
-
-                    /*ImGui.TextUnformatted($"{ImGui.GetWindowSize()}");
-                    ImGui.TextUnformatted($"{ImGui.GetContentRegionAvail()}");*/
-
-                    ImGui.EndChild();
-                }
-
-                ImGui.NextColumn();
-                if (ImGui.BeginTabBar("Options", ImGuiTabBarFlags.FittingPolicyScroll))
-                {
-                    var tabBarHeight = 57f;
-                    //default height, increase in individual tabs as needed
-                    _bottomPanelHeight = tabBarHeight + 90f * ImGuiHelpers.GlobalScale;
-
-                    //todo update for next expac later
-                    if (Constants.NEW_EXPANSION)
-                    {
-                        if (ImGui.BeginTabItem("黄金的遗产"))
-                        {
-                            ImGui.TextWrapped("是否提交发现的狩猎怪坐标数据？");
-
-                            ImGui.Checkbox("参与数据提交", ref _configuration.DawntrailSubmitPositionsData);
-
-                            ImGui.EndTabItem();
-                        }
-                    }
-
-                    if (ImGui.BeginTabItem(GuiResources.MapGuiText["GeneralTab"]))
-                    {
-                        _bottomPanelHeight = tabBarHeight + 155f * ImGuiHelpers.GlobalScale; //tab bar + spacing seems to be around ~57f. 155f is the sizeY of the largest content section
-                        var widgetWidth = 69f;
-
-                        var tableSizeX = ImGui.GetContentRegionAvail().X;
-                        var tableSizeY = ImGui.GetContentRegionAvail().Y;
-
-                        ImGui.Dummy(new Vector2(0, 8f));
-
-                        ImGui.SetNextWindowContentSize(new Vector2(260f * ImGuiHelpers.GlobalScale, 140f * ImGuiHelpers.GlobalScale));
-
-                        if (ImGui.BeginChild("general left side", new Vector2((1.2f * tableSizeX / 3), 0f), true, ImGuiWindowFlags.HorizontalScrollbar))
-                        {
-                            if (ImGui.BeginTable("General Options table", 2))
-                            {
-                                ImGui.TableSetupColumn("first", ImGuiTableColumnFlags.WidthFixed);
-                                ImGui.TableSetupColumn("second", ImGuiTableColumnFlags.WidthFixed);
-                                ImGui.TableNextColumn();
-                                ImGui.Checkbox(GuiResources.MapGuiText["ZoneNameCheckbox"], ref _showZoneName);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["ZoneNameCheckboxToolTip"]);
-                                ImGui.PushItemWidth(widgetWidth);
-                                ImGui.DragFloat($"{GuiResources.MapGuiText["ZoneLabel"]} X", ref _zoneInfoPosXPercentage, 0.05f, 0, 100, "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["DragWidgetToolTip"]);
-                                ImGui.DragFloat($"{GuiResources.MapGuiText["ZoneLabel"]} Y", ref _zoneInfoPosYPercentage, 0.05f, 0, 100, "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["ColourLabel"]}##Zone", ref _zoneTextColour,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["AlternateColourLabel"]}##Zone", ref _zoneTextColourAlt,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["AlternateColourToolTip"]);
-
-                                ImGui.TableNextColumn();
-                                ImGui.Checkbox(GuiResources.MapGuiText["WorldNameCheckbox"], ref _showWorldName);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["WorldNameCheckboxToolTip"]);
-                                ImGui.PushItemWidth(widgetWidth);
-                                ImGui.DragFloat($"{GuiResources.MapGuiText["WorldLabel"]} X", ref _worldInfoPosXPercentage, 0.05f, 0, 100f, "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.DragFloat($"{GuiResources.MapGuiText["WorldLabel"]} Y", ref _worldInfoPosYPercentage, 0.05f, 0, 100f, "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["ColourLabel"]}##World", ref _worldTextColour,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["AlternateColourLabel"]}##World", ref _worldTextColourAlt,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["AlternateColourToolTip"]);
-
-                                ImGui.EndTable();
-                            }
-
-                            //ImGui.SameLine(); ImGui.Text($"{ImGui.GetWindowSize()}");
-                            ImGui.EndChild();
-                        }
-
-
-                        ImGui.SameLine();
-                        ImGui.SetNextWindowContentSize(new Vector2(270f * ImGuiHelpers.GlobalScale, 155f * ImGuiHelpers.GlobalScale));
-
-                        if (ImGui.BeginChild("general right side resize section", new Vector2((1.8f * tableSizeX / 3 - 8f), tableSizeY - 24f), true, ImGuiWindowFlags.HorizontalScrollbar))
-                        {
-                            if (ImGui.BeginTable("right side table", 4))
-                            {
-                                ImGui.TableSetupColumn("test",
-                                    ImGuiTableColumnFlags.WidthFixed);
-
-                                var intWidgetWidth = 36f * ImGuiHelpers.GlobalScale;
-
-                                // Current Window Size
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.SameLine();
-                                ImGui.Text(GuiResources.MapGuiText["WindowSize"]);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["WindowSizeToolTip"]);
-
-                                ImGui.TableNextColumn();
-                                ImGui.TableSetupColumn("test", ImGuiTableColumnFlags.WidthFixed, 5f);
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.PushItemWidth(intWidgetWidth);
-                                ImGui.InputInt("", ref _currentWindowSize, 0);
-                                ImGui.PopID(); //popid so it can be used by another element
-
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.ColorEdit4("##Window Colour", ref _mapWindowColour,
-                                    ImGuiColorEditFlags.PickerHueWheel | ImGuiColorEditFlags.NoInputs |
-                                    ImGuiColorEditFlags.NoAlpha);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["WindowColourToolTip"]);
-
-                                ImGui.TableNextColumn();
-
-                                // Window Size Preset 1
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.SameLine();
-                                ImGui.Text(GuiResources.MapGuiText["PresetOne"]);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["SavePresetToolTip"]);
-
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.PushItemWidth(intWidgetWidth);
-                                ImGui.InputInt("", ref _presetOneWindowSize, 0);
-                                ImGui.PopID();
-
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                if (ImGui.Button(GuiResources.MapGuiText["SaveButton"])) SavePreset(1);
-                                ImGui.PopID();
-                                ImGui.TableNextColumn();
-
-                                // Window Size Preset 2
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.SameLine();
-                                ImGui.Text(GuiResources.MapGuiText["PresetTwo"]);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["SavePresetToolTip"]);
-
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                ImGui.PushItemWidth(intWidgetWidth);
-                                ImGui.InputInt("", ref _presetTwoWindowSize, 0);
-                                ImGui.PopID();
-
-                                ImGui.TableNextColumn();
-                                ImGui.Dummy(new Vector2(0f, 0f));
-                                if (ImGui.Button(GuiResources.MapGuiText["SaveButton"])) SavePreset(2);
-                                ImGui.PopID();
-                                ImGui.EndTable();
-
-                                //Map Image Opacity Slider
-                                ImGui.Separator();
-                                //ImGui_CentreText("Map Opacity", Vector4.One);
-                                ImGui.Dummy(new Vector2(0, 0));
-                                ImGui.PushItemWidth(ImGui.GetContentRegionAvail().X - 16f);
-                                ImGui.SameLine();
-                                ImGui.DragFloat("##Map Opacity", ref _mapImageOpacityAsPercentage, .2f, 0f, 100f,
-                                    $"{GuiResources.MapGuiText["MapOpacityLabel"]} - %.0f");
-
-                                //Map Window Opacity Slider
-                                //ImGui.Separator();
-                                //ImGui_CentreText("Window Opacity", Vector4.One);
-                                ImGui.Dummy(new Vector2(0, 0));
-                                ImGui.PushItemWidth(ImGui.GetContentRegionAvail().X - 16f);
-                                ImGui.SameLine();
-                                ImGui.DragFloat("##Map Window Opacity", ref _mapWindowOpacityAsPercentage, .2f, 0f,
-                                    100f,
-                                    $"{GuiResources.MapGuiText["WindowOpacity"]} - %.0f");
-                            }
-
-                            //ImGui.SameLine(); ImGui.Text($"{ImGui.GetWindowSize()}");
-                            ImGui.EndChild();
-                        }
-
-
-                        ImGui.EndTabItem();
-                    }
-
-                    if (ImGui.BeginTabItem(GuiResources.MapGuiText["VisualsTab"]))
-                    {
-                        _bottomPanelHeight = tabBarHeight + 108f * ImGuiHelpers.GlobalScale;
-
-                        if (ImGui.BeginTabBar("Visuals sub-bar"))
-                        {
-                            if (ImGui.BeginTabItem(GuiResources.MapGuiText["SizingTab"]))
-                            {
-                                ImGui.Dummy(new Vector2(0, 2f));
-                                if (ImGui.BeginTable("Sizing Options Table", 3, ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY))
-                                {
-                                    var widgetWidth = 40f * ImGuiHelpers.GlobalScale;
-
-                                    ImGui.TableSetupColumn("1#visualsizing", ImGuiTableColumnFlags.WidthFixed);
-                                    ImGui.TableSetupColumn("2#visualsizing", ImGuiTableColumnFlags.WidthFixed);
-                                    ImGui.TableSetupColumn("3#visualsizing", ImGuiTableColumnFlags.WidthFixed);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.PushItemWidth(widgetWidth);
-                                    ImGui.InputFloat(GuiResources.MapGuiText["PlayerModifier"], ref _playerIconRadiusModifier, 0, 0, "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["PlayerModifierToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.PushItemWidth(widgetWidth);
-                                    ImGui.InputFloat(GuiResources.MapGuiText["MobModifier"], ref _mobIconRadiusModifier, 0, 0, "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["MobModifierToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.PushItemWidth(widgetWidth);
-                                    ImGui.InputFloat(GuiResources.MapGuiText["SpawnPointModifier"], ref _spawnPointRadiusModifier, 0, 0,
-                                        "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["SpawnPointToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.InputFloat(GuiResources.MapGuiText["AllModifier"], ref _allRadiusModifier, 0, 0, "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["AllModifierToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.InputFloat(GuiResources.MapGuiText["DetectionCircleModifier"], ref _detectionCircleModifier, 0, 0,
-                                        "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["DetectionCircleModifierToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.Dummy(new Vector2(0, 26f));
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.Separator();
-                                    ImGui.Dummy(new Vector2(0, 1f));
-                                    ImGui.InputFloat(GuiResources.MapGuiText["DetectionCircleThickness"], ref _detectionCircleThickness, 0, 0,
-                                        "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["DetectionCircleThicknessToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.Separator();
-                                    ImGui.Dummy(new Vector2(0, 1f));
-                                    ImGui.InputFloat(GuiResources.MapGuiText["DirectionLineThickness"], ref _directionLineThickness, 0, 0,
-                                        "%.2f");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["DirectionLineThicknessToolTip"]);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.Separator();
-                                    ImGui.Dummy(new Vector2(0, 1f));
-                                    if (ImGui.Button(GuiResources.MapGuiText["ResetButton"]))
-                                    {
-                                        _allRadiusModifier = 1.0f;
-                                        _mobIconRadiusModifier = 2f;
-                                        _spawnPointRadiusModifier = 1.0f;
-                                        _playerIconRadiusModifier = 1f;
-                                        _detectionCircleModifier = 1.0f;
-                                        _detectionCircleThickness = 3f;
-                                        _directionLineThickness = 3f;
-                                    }
-
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["ResetButtonToolTip"]);
-
-                                    ImGui.PopItemWidth();
-
-                                    ImGui.EndTable();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            if (ImGui.BeginTabItem(GuiResources.MapGuiText["ColoursTab"]))
-                            {
-                                ImGui.Dummy(new Vector2(0, 2f));
-
-                                if (ImGui.BeginTable("Colour Options Table", 4, ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY))
-                                {
-                                    ImGui.Dummy(new Vector2(0, 2f));
-
-                                    ImGui.TableSetupColumn("1#coloursizing", ImGuiTableColumnFlags.WidthFixed);
-                                    ImGui.TableSetupColumn("2#coloursizing", ImGuiTableColumnFlags.WidthFixed);
-                                    ImGui.TableSetupColumn("3#coloursizing", ImGuiTableColumnFlags.WidthFixed);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["PlayerIcon"], ref _playerIconColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["MobIcon"], ref _mobColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["SpawnPoint"], ref _spawnPointColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                    ImGui.Dummy(new Vector2(0, 4f));
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4("移动轨迹颜色", ref _playerPathColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker("将不透明度（A）设为 0 即可隐藏。");
-
-                                    ImGui.Dummy(new Vector2(0, 4f));
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["PlayerBackground"], ref _playerIconBackgroundColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["PlayerBackgroundToolTip"]);
-
-
-                                    ImGui.Dummy(new Vector2(0, 4f));
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["DirectionLineColourPicker"], ref _directionLineColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.ColorEdit4(GuiResources.MapGuiText["DetectionCircleColourPicker"], ref _detectionCircleColour,
-                                        ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-
-                                    ImGui.EndTable();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            ImGui.EndTabBar();
-                        }
-
-                        ImGui.EndTabItem();
-                    }
-                    if (ImGui.BeginTabItem(GuiResources.MapGuiText["NotificationTab"]))
-                    {
-                        if (ImGui.BeginTabBar("Notifications sub-bar"))
-                        {
-                            //ImGui.PushFont(UiBuilder.MonoFont); //aligns things, but then looks ugly so idk.. table?
-                            if (ImGui.BeginTabItem(" A "))
-                            {
-                                _bottomPanelHeight = tabBarHeight + 98f * ImGuiHelpers.GlobalScale;
-                                if (ImGui.BeginChild("##A child", ImGui.GetContentRegionAvail(), false, ImGuiWindowFlags.HorizontalScrollbar))
-                                {
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["ChatMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank A Chat Msg", ref _chatAMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank A Chat Checkbox", ref _chatAEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["ChatMessageLabelToolTip"]);
-
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["TTSMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank A TTS Msg", ref _ttsAMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank A TTS Checkbox", ref _ttsAEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["TTSMessageLabelToolTip"]);
-
-                                    ImGui.Checkbox("屏幕浮动通知##A Rank", ref _flyTxtAEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["FlyTextToolTip"]);
-                                    ImGui.SameLine();
-                                    if (ImGui.Checkbox($"{GuiResources.MapGuiText["VisualHelpLabel"]}##A Rank", ref _pointToARank))
-                                    {
-                                        _configuration.PointToARank = _pointToARank;
-                                    }
-
-                                    ImGuiUtil.ImGui_HoveredToolTip(GuiResources.MapGuiText["VisualHelpToolTip"]);
-
-                                    ImGui.EndChild();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            if (ImGui.BeginTabItem(" B "))
-                            {
-                                _bottomPanelHeight = tabBarHeight + 98f * ImGuiHelpers.GlobalScale;
-
-                                if (ImGui.BeginChild("##B child", ImGui.GetContentRegionAvail(), false,
-                                        ImGuiWindowFlags.HorizontalScrollbar))
-                                {
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["ChatMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank B Chat Msg", ref _chatBMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank B Chat Checkbox", ref _chatBEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["ChatMessageLabelToolTip"]);
-
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["TTSMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank B TTS Msg", ref _ttsBMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank B TTS Checkbox", ref _ttsBEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["TTSMessageLabelToolTip"]);
-
-                                    ImGui.Checkbox("屏幕浮动通知##B Rank", ref _flyTxtBEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["FlyTextToolTip"]);
-                                    ImGui.SameLine();
-                                    if (ImGui.Checkbox($"{GuiResources.MapGuiText["VisualHelpLabel"]}##B Rank", ref _pointToBRank))
-                                    {
-                                        _configuration.PointToBRank = _pointToBRank;
-                                    }
-
-                                    ImGuiUtil.ImGui_HoveredToolTip(GuiResources.MapGuiText["VisualHelpToolTip"]);
-
-                                    ImGui.EndChild();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            if (ImGui.BeginTabItem(" S "))
-                            {
-                                _bottomPanelHeight = tabBarHeight + 98f * ImGuiHelpers.GlobalScale;
-
-                                if (ImGui.BeginChild("##S child", ImGui.GetContentRegionAvail(), false,
-                                        ImGuiWindowFlags.HorizontalScrollbar))
-                                {
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["ChatMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank S Chat Msg", ref _chatSMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank S Chat Checkbox", ref _chatSEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["ChatMessageLabelToolTip"]);
-
-                                    ImGui.Dummy(new Vector2(0, 2f));
-                                    ImGui.TextUnformatted(GuiResources.MapGuiText["TTSMessageLabel"]);
-                                    ImGui.SameLine();
-                                    ImGui.InputText("##A Rank S TTS Msg", ref _ttsSMessage, (int)_inputTextMaxLength);
-                                    ImGui.SameLine();
-                                    ImGui.Checkbox("##A Rank S TTS Checkbox", ref _ttsSEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["TTSMessageLabelToolTip"]);
-
-                                    ImGui.Checkbox("屏幕浮动通知##S Rank", ref _flyTxtSEnabled);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["FlyTextToolTip"]);
-                                    ImGui.SameLine();
-                                    if (ImGui.Checkbox($"{GuiResources.MapGuiText["VisualHelpLabel"]}##S Rank", ref _pointToSRank))
-                                    {
-                                        _configuration.PointToSRank = _pointToSRank;
-                                    }
-
-                                    ImGuiUtil.ImGui_HoveredToolTip(GuiResources.MapGuiText["VisualHelpToolTip"]);
-
-                                    /*ImGui.SameLine();
-                                    ImGui.Checkbox("Save Spawn Data", ref _saveSpawnData);
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker("Saves S Rank Information to desktop txt (ToDo - let's be honest, i'm never going to remember to do this)");*/
-
-                                    ImGui.EndChild();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            if (ImGui.BeginTabItem(GuiResources.MapGuiText["SettingsTab"]))
-                            {
-                                _bottomPanelHeight = tabBarHeight + 98f * ImGuiHelpers.GlobalScale;
-
-                                ImGui.Dummy(new Vector2(0f, 2f));
-                                if (ImGui.BeginTable("##settings table", 2, ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY))
-                                {
-                                    ImGui.TableSetupColumn("#settingsLabel", ImGuiTableColumnFlags.WidthFixed);
-                                    ImGui.TableSetupColumn("#settingsValue", ImGuiTableColumnFlags.WidthStretch);
-
-                                    if (!_huntManager.DontUseSynthesizer)
-                                    {
-                                        var tts = _huntManager.TTS;
-                                        var voiceList = tts.GetInstalledVoices();
-                                        var listOfVoiceNames = new string[voiceList.Count];
-                                        for (int i = 0; i < voiceList.Count; i++)
-                                        {
-                                            listOfVoiceNames[i] = voiceList[i].VoiceInfo.Name;
-                                        }
-
-                                        var itemPos = Array.IndexOf(listOfVoiceNames, _ttsVoiceName);
-
-                                        ImGui.TableNextColumn();
-                                        ImGui.Text(GuiResources.MapGuiText["SelectVoiceLabel"]);
-
-                                        ImGui.TableNextColumn();
-                                        if (ImGui.Combo("##TTS Voice Combo", ref itemPos, listOfVoiceNames,
-                                                listOfVoiceNames.Length))
-                                        {
-                                            tts.SelectVoice(listOfVoiceNames[itemPos]);
-                                            _ttsVoiceName = listOfVoiceNames[itemPos];
-                                            _huntManager.TTSName = _ttsVoiceName;
-                                        }
-
-                                        ImGui.TableNextColumn();
-                                        ImGui.Text(GuiResources.MapGuiText["VoiceVolumeLabel"]);
-
-                                        ImGui.TableNextColumn();
-                                        ImGui.PushItemWidth(100f * ImGuiHelpers.GlobalScale);
-                                        if (ImGui.DragInt("##TTS Voice Volume", ref _ttsVoiceVolume, 1, 1,
-                                                100))
-                                        {
-                                            if (_ttsVoiceVolume > 100) _ttsVoiceVolume = 100;
-                                            if (_ttsVoiceVolume < 0) _ttsVoiceVolume = 0;
-                                            tts.Volume = _ttsVoiceVolume;
-                                            _huntManager.TTSVolume = _ttsVoiceVolume;
-                                        }
-
-                                        ImGui.SameLine();
-
-                                        if (ImGui.Button(GuiResources.MapGuiText["VoiceTestButton"]))
-                                        {
-                                            //creating new speechsynthesizer because it does not play audio asynchronously
-                                            var tempTTS = new SpeechSynthesizer();
-                                            tempTTS.SelectVoice(_huntManager.TTSName);
-                                            tempTTS.Volume = _huntManager.TTSVolume;
-                                            var prompt = tempTTS.SpeakAsync($"{tts.Voice.Name}");
-                                            Task.Run(() =>
-                                            {
-                                                while (!prompt.IsCompleted) ;
-                                                tempTTS.Dispose();
-                                            });
-                                        }
-                                    }
-
-                                    ImGui.TableNextColumn();
-                                    ImGui.Text(GuiResources.MapGuiText["PointerSizeLabel"]);
-
-                                    ImGui.TableNextColumn();
-                                    if (ImGui.DragFloat("##Diamond Pointer Size Modifier", ref _diamondModifier, 0.01f, 1, 10, "%.2f"))
-                                    {
-                                        _configuration.PointerDiamondSizeModifier = _diamondModifier;
-                                    }
-
-                                    ImGuiUtil.ImGui_HoveredToolTip(GuiResources.MapGuiText["PointerSizeToolTip"]);
-                                    ImGui.EndTable();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-
-                            if (ImGui.BeginTabItem(GuiResources.MapGuiText["AvailableTagsTab"]))
-                            {
-                                _bottomPanelHeight = tabBarHeight + 113 * ImGuiHelpers.GlobalScale;
-
-                                if (ImGui.BeginChild("##tags child", ImGui.GetContentRegionAvail(), false,
-                                        ImGuiWindowFlags.HorizontalScrollbar))
-                                {
-                                    ImGui.TextUnformatted($"{GuiResources.MapGuiText["AvailableTagsTab"]}:");
-                                    ImGui.SameLine();
-                                    ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["AvailableTagsToolTip"]);
-                                    var tags =
-                                        "狩猎标签：<flag> <name> <rank> <hpp>\n\n" +
-                                        "图标标签：<goldstar> <silverstar> <warning> <nocircle> <controllerbutton0> <controllerbutton1>\n" +
-                                        " <priorityworld> <elementallevel> <exclamationrectangle> <notoriousmonster> <alarm> <fanfestival>";
-
-                                    ImGui.InputTextMultiline("##cosmetic tag info", ref tags, 500,
-                                        new Vector2(600f * ImGuiHelpers.GlobalScale, 80 * ImGuiHelpers.GlobalScale), ImGuiInputTextFlags.ReadOnly);
-                                    ImGui.EndChild();
-                                }
-
-                                ImGui.EndTabItem();
-                            }
-                            ImGui.EndTabBar();
-                        }
-
-                        ImGui.EndTabItem();
-                    }
-
-                    if (ImGui.BeginTabItem(GuiResources.MapGuiText["OnScreenMobInfoTab"]))
-                    {
-                        ImGui.SetNextWindowContentSize(new Vector2(470 * ImGuiHelpers.GlobalScale, 0));
-
-                        if (ImGui.BeginChild("##mobinfo child", ImGui.GetContentRegionAvail(), true, ImGuiWindowFlags.HorizontalScrollbar))
-                        {
-                            if (ImGui.BeginTable("Mob info Table", 2))
-                            {
-
-                                ImGui.TableNextColumn();
-                                ImGui.Checkbox(GuiResources.MapGuiText["PriorityMobLabel"], ref _priorityMobEnabled);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["PriorityMobToolTip"]);
-                                ImGui.DragFloat("X##Priority Mob", ref _priorityMobInfoPosXPercentage, 0.05f, 0, 100,
-                                    "%.2f", ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.DragFloat("Y##Priority Mob", ref _priorityMobInfoPosYPercentage, 0.05f, 0, 100,
-                                    "%.2f", ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["MainTextColourLabel"]}##PriorityMain", ref _priorityMobTextColour,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["AlternateColourLabel"]}##PriorityAlt", ref _priorityMobTextColourAlt,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["Background"]}##PriorityAlt", ref _priorityMobColourBackground,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["MobInfoColourToolTip"]);
-
-                                ImGui.TableNextColumn();
-                                ImGui.Checkbox("显示附近怪物列表", ref _nearbyMobListEnabled);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["NearbyMobListToolTip"] +
-                                                           GuiResources.MapGuiText["DragWidgetToolTip"]);
-                                ImGui.DragFloat("X##Nearby Mobs", ref _nearbyMobListPosXPercentage, 0.05f, 0, 100,
-                                    "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.DragFloat("Y##Nearby Mobs", ref _nearbyMobListPosYPercentage, 0.05f, 0, 100,
-                                    "%.2f",
-                                    ImGuiSliderFlags.NoRoundToFormat);
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["MainTextColourLabel"]}##Nearby Mobs", ref _nearbyMobListColour,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["AlternateColourLabel"]}##Nearby Alt", ref _nearbyMobListColourAlt,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGui.ColorEdit4($"{GuiResources.MapGuiText["Background"]}##Nearby Mobs", ref _nearbyMobListColourBackground,
-                                    ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.PickerHueWheel);
-                                ImGui.SameLine();
-                                ImGuiUtil.ImGui_HelpMarker(GuiResources.MapGuiText["MobInfoColourToolTip"]);
-
-                                ImGui.EndTable();
-                            }
-                            ImGui.EndChild();
-                        }
-
-                        ImGui.EndTabItem();
-                    }
-
-                    if (ImGui.BeginTabItem(GuiResources.MapGuiText["StatsTab"]))
-                    {
-                        ImGuiUtil.DoStuffWithMonoFont(() =>
-                            {
-                                ImGui.TextUnformatted(GuiResources.MapGuiText["StatsTabMessage"]);
-                                ImGui.TextUnformatted($"S: {_configuration.SFoundCount:00000}");
-                                ImGui.TextUnformatted($"A: {_configuration.AFoundCount:00000}");
-                                ImGui.TextUnformatted($"B: {_configuration.BFoundCount:00000}");
-                                //yes these count duplicates, sue me
-                            }
-                        );
-                        ImGui.EndTabItem();
-                    }
-
-                    if (ImGui.BeginTabItem("语言"))
-                    {
-                        var languages = GuiResources.GetAvailableLanguages();
-                        var languageNames = Array.ConvertAll(languages, GuiResources.LanguageDisplayName);
-                        var index = Array.IndexOf(languages, _guiLanguage);
-
-                        ImGui.PushItemWidth(200f);
-                        if (ImGui.Combo("##language selection", ref index, languageNames, languageNames.Length))
-                        {
-                            _guiLanguage = languages[index];
-                        }
-                        ImGui.PopItemWidth();
-                        ImGui.SameLine();
-
-                        if (ImGui.Button("应用##change language"))
-                        {
-                            GuiResources.LoadGuiText(_guiLanguage);
-                        }
-                        ImGui.EndTabItem();
-                    }
-
-                    if (ImGui.BeginTabItem("协助翻译"))
-                    {
-                        ImGui.TextWrapped("如果你愿意协助翻译本插件，可访问以下页面：");
-                        var url = Constants.translateUrl;
-                        ImGui.InputText("点击打开##GitHubTranslation", ref url, 100, ImGuiInputTextFlags.ReadOnly);
-                        if (ImGui.IsItemClicked())
-                        {
-                            System.Diagnostics.Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-                        }
-                        url = Constants.translateUrlCrowdIn;
-                        ImGui.InputText("点击打开##CrowdinTranslation", ref url, 100, ImGuiInputTextFlags.ReadOnly);
-                        if (ImGui.IsItemClicked())
-                        {
-                            System.Diagnostics.Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-                        }
-                        ImGui.TextWrapped("也可联系原作者：img#7855");
-                        ImGui.EndTabItem();
-                    }
-
-
-                    ImGui.EndTabBar();
-                }
+                _showOptionsWindow = !_showOptionsWindow;
+                SaveSettings();
             }
-            ImGui.PopStyleColor();
-            ImGui.End();
+            ImGui.PopFont();
+            ImGui.PopStyleColor(5);
+            ImGui.PopStyleVar(2);
+
+            ImGuiUtil.ImGui_HoveredToolTip(IsChineseUi
+                ? (_showOptionsWindow ? "收起地图设置" : "展开地图设置")
+                : (_showOptionsWindow ? "Hide map options" : "Show map options"));
+        }
+
+        private void DrawMapLocationBadges(float scale)
+        {
+            var winPos = ImGui.GetWindowPos();
+            var winSize = ImGui.GetWindowSize();
+            var contentTop = GetMapContentTop();
+            var margin = 8f * scale;
+            var pad = new Vector2(8f, 3.5f) * scale;
+            var drawList = ImGui.GetWindowDrawList();
+
+            var showWorld = _showWorldName && !string.IsNullOrWhiteSpace(WorldName);
+            var showZone = _showZoneName && !string.IsNullOrWhiteSpace(_territoryName);
+            var displayZone = showZone ? $"{_territoryName}{LocInstance()}" : "";
+
+            // When both labels sit together near the same X/Y anchor, render one unified sleek pill.
+            if (showWorld && showZone &&
+                MathF.Abs(_worldInfoPosXPercentage - _zoneInfoPosXPercentage) <= 3.5f &&
+                MathF.Abs(_worldInfoPosYPercentage - _zoneInfoPosYPercentage) <= 6.5f)
+            {
+                var worldCol = _hasMapImage ? _worldTextColourAlt : _worldTextColour;
+                var zoneCol = _hasMapImage ? _zoneTextColourAlt : _zoneTextColour;
+                const string sep = " · ";
+                var worldSize = ImGui.CalcTextSize(WorldName);
+                var sepSize = ImGui.CalcTextSize(sep);
+                var zoneSize = ImGui.CalcTextSize(displayZone);
+                var boxSize = new Vector2(worldSize.X + sepSize.X + zoneSize.X, MathF.Max(worldSize.Y, zoneSize.Y)) + pad * 2f;
+                var localPos = HuntMobMarkerPalette.ClampOverlayPosition(
+                    winSize, contentTop, _worldInfoPosXPercentage, MathF.Min(_worldInfoPosYPercentage, _zoneInfoPosYPercentage), boxSize, margin);
+                var screenMin = winPos + localPos;
+                var screenMax = screenMin + boxSize;
+                DrawAdaptivePill(drawList, screenMin, screenMax, worldCol, scale);
+                var cursor = screenMin + pad;
+                drawList.AddText(cursor, ImGui.ColorConvertFloat4ToU32(worldCol), WorldName);
+                cursor.X += worldSize.X;
+                var sepCol = (0.2126f * worldCol.X + 0.7152f * worldCol.Y + 0.0722f * worldCol.Z < 0.42f)
+                    ? new Vector4(0.32f, 0.29f, 0.26f, 0.80f)
+                    : new Vector4(0.75f, 0.78f, 0.85f, 0.60f);
+                drawList.AddText(cursor, ImGui.ColorConvertFloat4ToU32(sepCol), sep);
+                cursor.X += sepSize.X;
+                drawList.AddText(cursor, ImGui.ColorConvertFloat4ToU32(zoneCol), displayZone);
+                return;
+            }
+
+            Vector2? worldMin = null;
+            Vector2? worldMax = null;
+
+            if (showWorld)
+            {
+                var colour = _hasMapImage ? _worldTextColourAlt : _worldTextColour;
+                var textSize = ImGui.CalcTextSize(WorldName);
+                var boxSize = textSize + pad * 2f;
+                var localPos = HuntMobMarkerPalette.ClampOverlayPosition(
+                    winSize, contentTop, _worldInfoPosXPercentage, _worldInfoPosYPercentage, boxSize, margin);
+                var screenMin = winPos + localPos;
+                var screenMax = screenMin + boxSize;
+                DrawAdaptivePill(drawList, screenMin, screenMax, colour, scale);
+                drawList.AddText(screenMin + pad, ImGui.ColorConvertFloat4ToU32(colour), WorldName);
+                worldMin = localPos;
+                worldMax = localPos + boxSize;
+            }
+
+            if (showZone)
+            {
+                var colour = _hasMapImage ? _zoneTextColourAlt : _zoneTextColour;
+                var textSize = ImGui.CalcTextSize(displayZone);
+                var boxSize = textSize + pad * 2f;
+                var localPos = HuntMobMarkerPalette.ClampOverlayPosition(
+                    winSize, contentTop, _zoneInfoPosXPercentage, _zoneInfoPosYPercentage, boxSize, margin);
+
+                if (worldMin.HasValue && worldMax.HasValue)
+                {
+                    var overlapX = localPos.X < worldMax.Value.X + 2f * scale && localPos.X + boxSize.X > worldMin.Value.X - 2f * scale;
+                    var overlapY = localPos.Y < worldMax.Value.Y + 3f * scale && localPos.Y + boxSize.Y > worldMin.Value.Y - 3f * scale;
+                    if (overlapX && overlapY)
+                    {
+                        var shiftedY = MathF.Min(worldMax.Value.Y + 4f * scale, winSize.Y - boxSize.Y - margin);
+                        localPos = new Vector2(localPos.X, shiftedY);
+                    }
+                }
+
+                var screenMin = winPos + localPos;
+                var screenMax = screenMin + boxSize;
+                DrawAdaptivePill(drawList, screenMin, screenMax, colour, scale);
+                drawList.AddText(screenMin + pad, ImGui.ColorConvertFloat4ToU32(colour), displayZone);
+            }
+        }
+
+        private static void DrawAdaptivePill(ImDrawListPtr drawList, Vector2 min, Vector2 max, Vector4 textColour, float scale, Vector4? accentBar = null)
+        {
+            var luminance = 0.2126f * textColour.X + 0.7152f * textColour.Y + 0.0722f * textColour.Z;
+            var darkText = luminance < 0.42f;
+            var fill = darkText
+                ? (TrainTheme.NativeSurfaceActive && TrainTheme.NativeLightSurface
+                    ? new Vector4(0.95f, 0.96f, 0.98f, 0.90f)
+                    : new Vector4(0.97f, 0.95f, 0.90f, 0.88f))
+                : new Vector4(0.09f, 0.11f, 0.17f, 0.86f);
+            var border = darkText
+                ? new Vector4(0.32f, 0.34f, 0.38f, 0.36f)
+                : new Vector4(1f, 1f, 1f, 0.20f);
+            var rounding = 5.5f * scale;
+            drawList.AddRectFilled(min + new Vector2(0, 1.5f * scale), max + new Vector2(0, 1.5f * scale),
+                ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.22f)), rounding);
+            drawList.AddRectFilled(min, max, ImGui.ColorConvertFloat4ToU32(fill), rounding);
+            if (accentBar.HasValue)
+            {
+                var barW = 3f * scale;
+                drawList.AddRectFilled(
+                    min,
+                    new Vector2(min.X + barW, max.Y),
+                    ImGui.ColorConvertFloat4ToU32(accentBar.Value),
+                    rounding,
+                    ImDrawFlags.RoundCornersLeft);
+            }
+            drawList.AddRect(min, max, ImGui.ColorConvertFloat4ToU32(border), rounding, ImDrawFlags.None, 1f);
+        }
+
+        private Vector4 ResolveMobColour(HuntMobVisualKind kind) =>
+            HuntMobMarkerPalette.ResolveColour(
+                kind,
+                _useRankMobColours,
+                _mobColour,
+                _bMobColour,
+                _aMobColour,
+                _sMobColour,
+                _ssMobColour,
+                _ssMinionMobColour);
+
+        private void ResetMobRankColours()
+        {
+            _useRankMobColours = true;
+            _bMobColour = HuntMobMarkerPalette.DefaultBMobColour;
+            _aMobColour = HuntMobMarkerPalette.DefaultAMobColour;
+            _sMobColour = HuntMobMarkerPalette.DefaultSMobColour;
+            _ssMobColour = HuntMobMarkerPalette.DefaultSSMobColour;
+            _ssMinionMobColour = HuntMobMarkerPalette.DefaultSSMinionMobColour;
         }
 
 
@@ -1185,7 +547,7 @@ namespace HuntHelper.Gui
         {
             var winSize = _currentWindowSize;
             if (presetNumber == 1) _presetOneWindowSize = winSize;
-            else if (presetNumber == 2) _presetOneWindowSize = winSize;
+            else if (presetNumber == 2) _presetTwoWindowSize = winSize;
             else return;
             _configuration.SaveMainMapPreset(winSize, _mapWindowOpacityAsPercentage, _mapImageOpacityAsPercentage, _useMapImages, _mapWindowPos, presetNumber);
         }
@@ -1202,26 +564,8 @@ namespace HuntHelper.Gui
             MapVisible = true;
         }
 
-        public void DrawSettingsWindow()
-        {
-            if (!SettingsVisible)
-            {
-                return;
-            }
-
-            ImGui.SetNextWindowSize(new Vector2(300, 100), ImGuiCond.Always);
-            if (ImGui.Begin("狩猎地图设置###help, i've fallen over", ref _settingsVisible,
-                ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
-            {
-                ImGuiUtil.ImGui_CentreText(GuiResources.MapGuiText["DefaultSettingsWindowMessage"], _defaultTextColour);
-            }
-            ImGui.End();
-        }
-
         private void SaveSettings()
         {
-            _configuration.PriorityMobEnabled = _priorityMobEnabled;
-            _configuration.NearbyMobListEnabled = _nearbyMobListEnabled;
             _configuration.ShowZoneName = _showZoneName;
             _configuration.ShowWorldName = _showWorldName;
             _configuration.SaveSpawnData = _saveSpawnData;
@@ -1231,6 +575,12 @@ namespace HuntHelper.Gui
             _configuration.MapImageOpacityAsPercentage = _mapImageOpacityAsPercentage;
             _configuration.SpawnPointColour = _spawnPointColour;
             _configuration.MobColour = _mobColour;
+            _configuration.UseRankMobColours = _useRankMobColours;
+            _configuration.BMobColour = _bMobColour;
+            _configuration.AMobColour = _aMobColour;
+            _configuration.SMobColour = _sMobColour;
+            _configuration.SSMobColour = _ssMobColour;
+            _configuration.SSMinionMobColour = _ssMinionMobColour;
             _configuration.PlayerIconColour = _playerIconColour;
             _configuration.PlayerIconBackgroundColour = _playerIconBackgroundColour;
             _configuration.DirectionLineColour = _directionLineColour;
@@ -1247,20 +597,10 @@ namespace HuntHelper.Gui
             _configuration.ZoneInfoPosYPercentage = _zoneInfoPosYPercentage;
             _configuration.WorldInfoPosXPercentage = _worldInfoPosXPercentage;
             _configuration.WorldInfoPosYPercentage = _worldInfoPosYPercentage;
-            _configuration.PriorityMobInfoPosXPercentage = _priorityMobInfoPosXPercentage;
-            _configuration.PriorityMobInfoPosYPercentage = _priorityMobInfoPosYPercentage;
-            _configuration.NearbyMobListPosXPercentage = _nearbyMobListPosXPercentage;
-            _configuration.NearbyMobListPosYPercentage = _nearbyMobListPosYPercentage;
             _configuration.ZoneTextColour = _zoneTextColour;
             _configuration.ZoneTextColourAlt = _zoneTextColourAlt;
             _configuration.WorldTextColour = _worldTextColour;
             _configuration.WorldTextColourAlt = _worldTextColourAlt;
-            _configuration.PriorityMobTextColour = _priorityMobTextColour;
-            _configuration.PriorityMobTextColourAlt = _priorityMobTextColourAlt;
-            _configuration.NearbyMobListColour = _nearbyMobListColour;
-            _configuration.NearbyMobListColourAlt = _nearbyMobListColourAlt;
-            _configuration.PriorityMobColourBackground = _priorityMobColourBackground;
-            _configuration.NearbyMobListColourBackground = _nearbyMobListColourBackground;
             _configuration.HuntWindowFlag = _huntWindowFlag;
             _configuration.MapWindowColour = _mapWindowColour;
             _configuration.MapWindowOpacityAsPercentage = _mapWindowOpacityAsPercentage;
@@ -1300,8 +640,6 @@ namespace HuntHelper.Gui
 
         private void LoadSettings()
         {
-            _priorityMobEnabled = _configuration.PriorityMobEnabled;
-            _nearbyMobListEnabled = _configuration.NearbyMobListEnabled;
             _showZoneName = _configuration.ShowZoneName;
             _showWorldName = _configuration.ShowWorldName;
             _saveSpawnData = _configuration.SaveSpawnData;
@@ -1313,6 +651,12 @@ namespace HuntHelper.Gui
             _mapImageOpacityAsPercentage = _configuration.MapImageOpacityAsPercentage;
             _spawnPointColour = _configuration.SpawnPointColour;
             _mobColour = _configuration.MobColour;
+            _useRankMobColours = _configuration.UseRankMobColours;
+            _bMobColour = _configuration.BMobColour;
+            _aMobColour = _configuration.AMobColour;
+            _sMobColour = _configuration.SMobColour;
+            _ssMobColour = _configuration.SSMobColour;
+            _ssMinionMobColour = _configuration.SSMinionMobColour;
             _playerIconColour = _configuration.PlayerIconColour;
             _playerIconBackgroundColour = _configuration.PlayerIconBackgroundColour;
             _directionLineColour = _configuration.DirectionLineColour;
@@ -1329,20 +673,10 @@ namespace HuntHelper.Gui
             _zoneInfoPosYPercentage = _configuration.ZoneInfoPosYPercentage;
             _worldInfoPosXPercentage = _configuration.WorldInfoPosXPercentage;
             _worldInfoPosYPercentage = _configuration.WorldInfoPosYPercentage;
-            _priorityMobInfoPosXPercentage = _configuration.PriorityMobInfoPosXPercentage;
-            _priorityMobInfoPosYPercentage = _configuration.PriorityMobInfoPosYPercentage;
-            _nearbyMobListPosXPercentage = _configuration.NearbyMobListPosXPercentage;
-            _nearbyMobListPosYPercentage = _configuration.NearbyMobListPosYPercentage;
             _zoneTextColour = _configuration.ZoneTextColour;
             _zoneTextColourAlt = _configuration.ZoneTextColourAlt;
             _worldTextColour = _configuration.WorldTextColour;
             _worldTextColourAlt = _configuration.WorldTextColourAlt;
-            _priorityMobTextColour = _configuration.PriorityMobTextColour;
-            _priorityMobTextColourAlt = _configuration.PriorityMobTextColourAlt;
-            _nearbyMobListColour = _configuration.NearbyMobListColour;
-            _nearbyMobListColourAlt = _configuration.NearbyMobListColourAlt;
-            _priorityMobColourBackground = _configuration.PriorityMobColourBackground;
-            _nearbyMobListColourBackground = _configuration.NearbyMobListColourBackground;
             _huntWindowFlag = _configuration.HuntWindowFlag;
             _mapWindowColour = _configuration.MapWindowColour;
             _mapWindowOpacityAsPercentage = _configuration.MapWindowOpacityAsPercentage;
@@ -1498,50 +832,62 @@ namespace HuntHelper.Gui
             }
             UpdateStats();
 
-            #region NEW EXPANSION GATHING SPAWN POINTS STUFF 
-            if (Constants.NEW_EXPANSION)
-            {
-                if (_territoryId > Constants.NEW_EXPANSION_MIN_MAP_ID && _configuration.DawntrailSubmitPositionsData)
-                {
-                    foreach (var m in _huntManager.CurrentMobs)
-                    {
-                        var mob = m.Mob;
-                        if (_huntManager.GetHPP(mob) < 100) continue;
-
-                        SpawnDataGatherer.AddFoundMob(mob.NameId, _huntManager.GetMobNameInEnglish(mob.NameId),
-                        new Vector3(ConvertPosToCoordinate(mob.Position.X), ConvertPosToCoordinate(mob.Position.Z), ConvertPosToCoordinate(mob.Position.Y)),
-                        $"{m.Rank}", _territoryId,
-                        MapHelpers.GetMapNameInEnglish(_territoryId), _playerState.ContentId);
-                    }
-                }
-            }
-            #endregion
-
             if (!MapVisible) return;
 
             var mobs = _huntManager.GetCurrentMobs();
             foreach (var mob in mobs) DrawMobIcon(mob);
-
-            DrawPriorityMobInfo();
-            DrawNearbyMobInfo();
-
-            //draws 'quest-like' type pointers thingies --only when map window active
-            /*_huntManager.GetAllCurrentMobsWithRank().ForEach((item) =>
-                PointToMobsBecauseBlind(item.Rank, item.Mob));*/
         }
 
 
         private void DrawMobIcon(IBattleNpc mob)
         {
+            var scale = ImGuiHelpers.GlobalScale;
             var mobInGamePos = new Vector2(ConvertPosToCoordinate(mob.Position.X), ConvertPosToCoordinate(mob.Position.Z));
             var mobWindowPos = CoordinateToPositionInWindow(mobInGamePos);
             var drawlist = ImGui.GetWindowDrawList();
-            drawlist.AddCircleFilled(mobWindowPos, _mobIconRadius, ImGui.ColorConvertFloat4ToU32(_mobColour));
-            if (_mapDataManager.IsRecording(_territoryId) && mob.NameId is not Constants.SS_Ker and not Constants.SS_Forgiven_Rebellion) ConfirmTakenSpawnPoint(mobInGamePos);
-            //draw mob icon tooltip
-            if (Vector2.Distance(ImGui.GetMousePos(), mobWindowPos) < _mobIconRadius * _mouseOverDistanceModifier)
+            var kind = _huntManager.GetMobVisualKind(mob.NameId);
+            var mobColour = ResolveMobColour(kind);
+            var outlineColour = ImGui.ColorConvertFloat4ToU32(new Vector4(0.05f, 0.07f, 0.11f, 0.88f));
+
+            // Place an invisible hit target over the dot so hovering shows full details and clicking sends the flag
+            // without dragging the map window.
+            var hitRadius = MathF.Max(_mobIconRadius * _mouseOverDistanceModifier, _mobIconRadius + 4f * scale);
+            var savedCursor = ImGui.GetCursorPos();
+            ImGui.SetCursorScreenPos(mobWindowPos - new Vector2(hitRadius));
+            var clicked = ImGui.InvisibleButton($"##MobDot_{mob.EntityId}_{mob.NameId}", new Vector2(hitRadius * 2f),
+                ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle);
+            var hovered = ImGui.IsItemHovered();
+            ImGui.SetCursorPos(savedCursor);
+
+            if (hovered)
             {
-                DrawMobIconToolTip(mob);
+                drawlist.AddCircleFilled(mobWindowPos, _mobIconRadius + 5f * scale, ImGui.ColorConvertFloat4ToU32(mobColour with { W = 0.24f }));
+                drawlist.AddCircle(mobWindowPos, _mobIconRadius + 3.2f * scale, ImGui.ColorConvertFloat4ToU32(mobColour with { W = 0.92f }), 24, 1.8f * scale);
+            }
+            else if (kind is HuntMobVisualKind.S or HuntMobVisualKind.SS or HuntMobVisualKind.SSMinion)
+            {
+                // Subtle halo for S / SS / SS-Minion so rare targets stand out immediately.
+                drawlist.AddCircle(mobWindowPos, _mobIconRadius + 2.6f * scale, ImGui.ColorConvertFloat4ToU32(mobColour with { W = 0.65f }), 24, 1.4f * scale);
+            }
+
+            drawlist.AddCircleFilled(mobWindowPos, _mobIconRadius + 1.5f * scale, outlineColour);
+            drawlist.AddCircleFilled(mobWindowPos, _mobIconRadius, ImGui.ColorConvertFloat4ToU32(mobColour));
+
+            if (_mapDataManager.IsRecording(_territoryId) && !HuntMobMarkerPalette.IsSSOrMinion(mob.NameId))
+                ConfirmTakenSpawnPoint(mobInGamePos);
+
+            if (hovered)
+            {
+                _mobTooltipShownThisFrame = true;
+                ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+                DrawMobIconToolTip(mob, kind);
+            }
+            if (clicked)
+            {
+                _huntManager.SendChatMessage(true,
+                    "<exclamationrectangle> <name> <flag> -- <rank> <exclamationrectangle>",
+                    _territoryId, MapHelpers.GetMapID(_territoryId), Instance,
+                    mob, _mapZoneScale);
             }
         }
 
@@ -1563,115 +909,31 @@ namespace HuntHelper.Gui
 
         }
 
-        private void DrawMobIconToolTip(IBattleNpc mob)
+        private void DrawMobIconToolTip(IBattleNpc mob, HuntMobVisualKind kind)
         {
-            var text = new string[]
-            {
-                $"{mob.Name}",
-                $"({ConvertPosToCoordinate(mob.Position.X)}, {ConvertPosToCoordinate(mob.Position.Z)})",
-                $"{Math.Round(mob.CurrentHp * 1.0 / mob.MaxHp * 100, 2)}%%"
-            };
-            ImGui_ToolTip(text);
-        }
-
-        private void DrawPriorityMobInfo()
-        {
-            if (!_priorityMobEnabled) return;
-
-            var (rank, mob) = _huntManager.GetPriorityMob();
-            if (mob == null) return;
-
-            ImGuiUtil.DoStuffWithMonoFont(() =>
-            {
-                SetCursorPosByPercentage(_priorityMobInfoPosXPercentage, _priorityMobInfoPosYPercentage);
-                var info = new string[]
-                {
-                    $"   {rank}  |  {mob.Name}  |  {_huntManager.GetHPP(mob):0.00}%%  ",
-                    $"({ConvertPosToCoordinate(mob.Position.X):0.00}, {ConvertPosToCoordinate(mob.Position.Z):0.00})"
-                };
-
-                ImGui.PushStyleColor(ImGuiCol.Border, _priorityMobColourBackground);
-                ImGui.PushStyleColor(ImGuiCol.ChildBg, _priorityMobColourBackground);
-                ImGui.BeginChild("Priorty Mob Label", new Vector2(280f, 40f) * ImGuiHelpers.GlobalScale, true, ImGuiWindowFlags.NoScrollbar);
-                var colour = _hasMapImage ? _priorityMobTextColourAlt : _priorityMobTextColour;
-
-                ImGui.BeginGroup(); // group needed? does itemhovered apply to child or text?
-                ImGuiUtil.ImGui_CentreText(
-                     $" {rank}  |  {mob.Name}  |  {_huntManager.GetHPP(mob):0.00}%%",
-                     colour);
-                ImGuiUtil.ImGui_CentreText(
-                    $"({ConvertPosToCoordinate(mob.Position.X):0.00}, {ConvertPosToCoordinate(mob.Position.Z):0.00})",
-                    colour);
-                ImGui.EndGroup();
-
-                if (ImGui.IsItemHovered())
-                {
-                    ImGui_ToolTip(info);
-                    MouseClickToSendChatFlag(mob);
-                }
-                ImGui.EndChild();
-
-                ImGui.PopStyleColor(2);
-            });
-        }
-
-        private void DrawNearbyMobInfo()
-        {
-            if (!_nearbyMobListEnabled) return;
-            var nearbyMobs = _huntManager.CurrentMobs;
-            if (nearbyMobs.Count == 0) return;
-
-            var size = new Vector2(200f, 40f * nearbyMobs.Count) * ImGuiHelpers.GlobalScale;
-
-            ImGuiUtil.DoStuffWithMonoFont(() =>
-            {
-                SetCursorPosByPercentage(_nearbyMobListPosXPercentage, _nearbyMobListPosYPercentage);
-                ImGui.PushStyleColor(ImGuiCol.Border, _nearbyMobListColourBackground);
-                ImGui.PushStyleColor(ImGuiCol.ChildBg, _nearbyMobListColourBackground);
-                ImGui.BeginChild("Nearby Mob List Info", size, true, ImGuiWindowFlags.NoScrollbar);
-                var colour = _hasMapImage ? _nearbyMobListColourAlt : _nearbyMobListColour;
-                ImGui.Separator();
-                foreach (var (rank, mob) in nearbyMobs)
-                {
-                    ImGui.BeginGroup();
-                    ImGui.SetCursorPosY(ImGui.GetCursorPosY() - 2.5f);
-                    ImGuiUtil.ImGui_CentreText($"{rank} | {mob.Name} | {_huntManager.GetHPP(mob):0}%% \n", colour);
-                    ImGui.SetCursorPosY(ImGui.GetCursorPosY() - 2.5f);
-                    ImGuiUtil.ImGui_CentreText($"({ConvertPosToCoordinate(mob.Position.X):0.0}, {ConvertPosToCoordinate(mob.Position.Z):0.0})", colour);
-                    ImGui.SetCursorPosY(ImGui.GetCursorPosY() + 5f);
-                    ImGui.Separator();
-                    ImGui.EndGroup();
-
-                    if (ImGui.IsItemHovered())
-                    {
-                        ImGui_ToolTip(new string[]
-                        {
-                            $"   {rank} {GuiResources.MapGuiText["RankLabel"]} | {_huntManager.GetHPP(mob):0.00}%%  ",
-                            $"{mob.Name}",
-                            "----------------------",
-                            GuiResources.MapGuiText["NearbyMobListFlagToolTip"]
-                        });
-
-                        MouseClickToSendChatFlag(mob);
-                    }
-                }
-                ImGui.EndChild();
-                ImGui.PopStyleColor(2);
-            });
-
-
-        }
-        private void MouseClickToSendChatFlag(IBattleNpc mob)
-        {
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) ||
-                ImGui.IsMouseClicked(ImGuiMouseButton.Middle) ||
-                ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-            {
-                _huntManager.SendChatMessage(true,
-                    "<exclamationrectangle> <name> <flag> -- <rank> <exclamationrectangle>",
-                    _territoryId, MapHelpers.GetMapID(_territoryId), Instance,
-                    mob, _mapZoneScale);
-            }
+            var scale = ImGuiHelpers.GlobalScale;
+            var rankTag = HuntMobMarkerPalette.ShortLabel(kind, IsChineseUi);
+            var hp = HuntMobMarkerPalette.FormatHpPercent(_huntManager.GetHPP(mob), twoDecimals: true);
+            var mobColor = ResolveMobColour(kind);
+            var coordText = $"({ConvertPosToCoordinate(mob.Position.X):0.0}, {ConvertPosToCoordinate(mob.Position.Z):0.0})";
+            using var surface = TrainTheme.NativeSurface(scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 6f * scale);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10f, 7f) * scale);
+            ImGui.PushStyleColor(ImGuiCol.Border, mobColor with { W = 0.65f });
+            ImGui.BeginTooltip();
+            var draw = ImGui.GetWindowDrawList();
+            var pos = ImGui.GetCursorScreenPos();
+            var badgeSize = ImGui.CalcTextSize(rankTag) + new Vector2(10f, 2f) * scale;
+            draw.AddRectFilled(pos, pos + badgeSize, ImGui.ColorConvertFloat4ToU32(mobColor with { W = 0.24f }), 3f * scale);
+            draw.AddRect(pos, pos + badgeSize, ImGui.ColorConvertFloat4ToU32(mobColor with { W = 0.72f }), 3f * scale);
+            draw.AddText(pos + new Vector2(5f, 1f) * scale, ImGui.ColorConvertFloat4ToU32(mobColor with { W = 1f }), rankTag);
+            ImGui.Dummy(badgeSize);
+            ImGui.SameLine(0, 6f * scale);
+            ImGui.TextUnformatted($"{mob.Name} · {hp}");
+            ImGui.TextDisabled($"{coordText} · {GuiResources.MapGuiText["NearbyMobListFlagToolTip"]}");
+            ImGui.EndTooltip();
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar(2);
         }
         #endregion
 
@@ -1726,13 +988,14 @@ namespace HuntHelper.Gui
 
         private void ShowCoordOnMouseOver()
         {
+            if (_mobTooltipShownThisFrame || !ImGui.IsWindowHovered() || ImGui.IsAnyItemHovered()) return;
             var winPos = ImGui.GetWindowPos();
             var winSize = ImGui.GetWindowSize();
             var mousePos = ImGui.GetMousePos();
+            var contentTop = GetMapContentTop();
 
-            //if mouse pos is between top left (window pos) and bottom right of window (window pos + window size)
-            if (Vector2.Subtract(mousePos, winPos).X > 0 && Vector2.Subtract(mousePos, winPos).Y > 0 &&
-                Vector2.Subtract(mousePos, Vector2.Add(winPos, winSize)).X < 0 && Vector2.Subtract(mousePos, Vector2.Add(winPos, winSize)).Y < 0)
+            if (mousePos.X > winPos.X && mousePos.Y > winPos.Y + contentTop &&
+                mousePos.X < winPos.X + winSize.X && mousePos.Y < winPos.Y + winSize.Y)
             {
                 var coord = MouseOverPositionToGameCoordinate();
                 var text = new string[] { $"({Math.Round(coord.X, 2):0.0}, {Math.Round(coord.Y, 2):0.0})" };
@@ -1744,14 +1007,10 @@ namespace HuntHelper.Gui
         {
             ImGui.BeginTooltip();
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 50.0f);
-            ImGui.Separator();
-
             foreach (var s in text)
             {
-                ImGuiUtil.ImGui_CentreText(s, _defaultTextColour);
+                ImGui.TextUnformatted(s);
             }
-            ImGui.Separator();
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + ImGui.GetStyle().IndentSpacing * 0.5f);
             ImGui.PopTextWrapPos();
             ImGui.EndTooltip();
         }
@@ -1776,15 +1035,6 @@ namespace HuntHelper.Gui
 
         private static Vector2 CoordinateToPositionInWindow(Vector2 pos, float scale, Vector2 origin) =>
             new((pos.X - 1) * scale + origin.X, (pos.Y - 1) * scale + origin.Y);
-
-        private static void SetCursorPosByPercentage(float percentX, float percentY)
-        {
-            var winSize = ImGui.GetWindowSize();
-            var textHeight = ImGui.GetTextLineHeight();
-            //cant' easily get width and idc to try
-            ImGui.SetCursorPos(new Vector2(winSize.X * percentX / 100, winSize.Y * percentY / 100 - textHeight));
-        }
-
 
         private void MapImageDownloadWindow()
         {

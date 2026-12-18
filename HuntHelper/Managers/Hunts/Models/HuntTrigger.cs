@@ -62,4 +62,12 @@ public partial class HuntTrainMob
     }
 
     internal void ClearTrigger() => SetTriggers([]);
+
+    internal HuntTrainMob Clone()
+    {
+        var copy = (HuntTrainMob)MemberwiseClone();
+        if (AdditionalTriggers != null)
+            copy.AdditionalTriggers = (HuntTrigger[])AdditionalTriggers.Clone();
+        return copy;
+    }
 }

@@ -705,10 +705,11 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     }
 
     public void GetRecordedPatrolCounts(IReadOnlyList<uint> worldIds, int expansionFilter,
-        out int worldHits, out int mapCount, out int targetCount)
+        out int worldHits, out int mapCount, out int targetCount, IReadOnlySet<uint>? territories = null)
     {
         worldHits = 0; mapCount = 0; targetCount = 0;
         if (worldIds.Count == 0) return;
+        var filterMaps = territories is { Count: > 0 };
         HashSet<uint>? worldMaps = null;
         for (var i = 0; i < worldIds.Count; i++)
         {
@@ -729,6 +730,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
                     continue;
                 var expansion = _mapsByTerritory.TryGetValue(mob.TerritoryID, out var route) ? route.Expansion : 0;
                 if (expansionFilter >= 0 && expansion != expansionFilter) continue;
+                if (filterMaps && !territories!.Contains(mob.TerritoryID)) continue;
                 hitsInWorld++;
                 (worldMaps ??= new HashSet<uint>()).Add(mob.TerritoryID);
             }

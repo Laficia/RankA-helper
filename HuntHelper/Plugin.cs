@@ -80,7 +80,6 @@ namespace HuntHelper
         public static ICallGateSubscriber<uint, byte, bool> TeleportIpc { get; private set; } = null!;
         public static string PluginDir { get; set; } = string.Empty;
 
-        private SubmitDataPrompt SubmitDataPrompt { get; set; }
         private DebugUI DebugUI { get; set; } = null!;
 
 
@@ -268,8 +267,9 @@ namespace HuntHelper
                     !condition[ConditionFlag.WaitingToVisitOtherWorld] ? playerState.CurrentWorld.RowId : 0, () => Automation.Session.Active);
             CounterUI = new CounterUI(clientState, chatGui, gameGui, Configuration, objectTable, fateTable);
             SpawnPointFinderUI = new SpawnPointFinderUI(MapDataManager, Configuration);
+            MapUi.ToggleCounterWindow = () => CounterUI.WindowVisible = !CounterUI.WindowVisible;
+            MapUi.ToggleSpawnPointWindow = () => SpawnPointFinderUI.WindowVisible = !SpawnPointFinderUI.WindowVisible;
             PointerUI = new PointerUI(HuntManager, Configuration, gameGui);
-            SubmitDataPrompt = new SubmitDataPrompt(Configuration);
 #if DEBUG
             DebugUI = new DebugUI(aeth, dataManager, clientState, HuntManager, objectTable);
 #endif
@@ -471,6 +471,7 @@ namespace HuntHelper
             NativeTrains.Drain(HuntTrainUI, SRankUI, HuntFinderUI, PointMacroUI, _saveNativeSize);
             var native = Configuration.UseNativeHuntWindows && !NativeTrains.Failed;
             HuntTrainUI.NativePresentation = SRankUI.NativePresentation = HuntFinderUI.NativePresentation = PointMacroUI.NativePresentation = native;
+            TrainTheme.SetNativeSurface(native, NativeTrains.ActiveColorTheme, NativeTrains.IsLightGameTheme);
             // Recording runs even when the map is closed, collapsed, or fails to draw.
             // Keep train mutations on the same UI tick as row/menu operations.
             SonarRecorder.TickSRecording(Environment.TickCount64);
@@ -486,7 +487,13 @@ namespace HuntHelper
                 if (!NativeTrains.Failed && Environment.TickCount64 >= _nextNativeSnapshot && (!native || NativeTrains.GameReady))
                 {
                     _nextNativeSnapshot = Environment.TickCount64 + 160;
-                    NativeTrains.Publish(HuntTrainUI.NativeSnapshot(), SRankUI.NativeSnapshot(), HuntFinderUI.NativeSnapshot(), PointMacroUI.NativeSnapshot());
+                    NativeTrains.Publish(
+                        HuntTrainUI.NativeSnapshot(),
+                        SRankUI.NativeSnapshot(),
+                        HuntFinderUI.NativeSnapshot(),
+                        PointMacroUI.NativeSnapshot(),
+                        HuntTrainUI.NativeSettingsSnapshot(),
+                        SRankUI.NativeSettingsSnapshot());
                 }
                 HuntFinderUI.Draw();
                 var preview = Automation.Preview;
@@ -499,9 +506,6 @@ namespace HuntHelper
 #if DEBUG
                 DebugUI.Draw();
 #endif
-
-                //uhh keeping this around for future expansions
-                if (Constants.NEW_EXPANSION) SubmitDataPrompt.Draw();
             }
             catch (Exception e)
             {

@@ -76,6 +76,8 @@
     <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />
     <Compile Include="..\..\HuntHelper\Managers\ImageDownloader.cs" Link="Production\ImageDownloader.cs" />
     <Compile Include="..\..\HuntHelper\Configuration.cs" Link="Production\Configuration.cs" />
+    <Compile Include="..\..\HuntHelper\Enums.cs" Link="Production\Enums.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMobMarkerPalette.cs" Link="Production\HuntMobMarkerPalette.cs" />
     <Compile Include="..\..\HuntHelper\HuntTrainSettings.cs" Link="Production\HuntTrainSettings.cs" />
     <Compile Include="..\..\HuntHelper\Preset.cs" Link="Production\Preset.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\WorldTabOrder.cs" Link="Production\WorldTabOrder.cs" />

@@ -60,6 +60,7 @@ internal static class CompactColumnChecks
                 ImGui.TableSetColumnIndex(actionsColumn);
                 var buttonSize = CompactTrainTable.ActionButtonSize(1);
                 Check(buttonSize.Y == 22 && CompactTrainTable.RowHeight(1) == 26, "compact button/row height at normal font size");
+                Check(CompactTrainTable.ActionButtonSize(1, compact: false).Y == 26, "relaxed button height at normal font size");
                 actionWidth = buttonSize.X;
                 ImGui.TableHeader("操作");
                 actionsX = ImGui.GetItemRectMin().X;

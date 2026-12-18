@@ -129,6 +129,7 @@ public sealed class PatrolOptions
     public bool UseRecordedHunts { get; set; } = true;
     public bool RecheckMissingOnce { get; set; } = true;
     public int ExpansionFilter { get; set; } = -1;
+    public HashSet<uint>? TerritoryFilter { get; set; }
     public bool RankA { get; set; } = true;
     public bool RankB { get; set; }
     public bool Mount { get; set; } = true;

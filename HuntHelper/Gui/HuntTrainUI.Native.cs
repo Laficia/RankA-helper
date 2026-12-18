@@ -16,6 +16,8 @@ public partial class HuntTrainUI
     private string? _nativePanel;
     private string? _nativePopup;
     private bool _focusTrainSettings;
+    private bool _nativeSettingsOpen;
+    private int _nativeSettingsFocusId;
     private List<HuntTrainMob>? _nativeClearRecords;
     private uint? _nativeClearWorld;
     private string _nativeClearLabel = "";
@@ -106,7 +108,7 @@ public partial class HuntTrainUI
             DispatchLeader(request);
             return;
         }
-        if (request.Action == NativeTrainAction.Close) { CancelNativeClear(); _huntTrainWindowVisible = false; return; }
+        if (request.Action == NativeTrainAction.Close) { CancelNativeClear(); _nativeSettingsOpen = false; _huntTrainWindowVisible = false; return; }
         if (request.Action is NativeTrainAction.ConfirmClear or NativeTrainAction.CancelClear)
         {
             if (_nativeClearRecords == null || request.Key != _nativeClearToken) return;
@@ -161,8 +163,8 @@ public partial class HuntTrainUI
                 _trainManager.Import(code); _nativePanel = "导入";
                 _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup"; break;
             case NativeTrainAction.Settings:
-                _nativePanel = "设置";
-                _focusTrainSettings = true;
+                _nativeSettingsOpen = !_nativeSettingsOpen;
+                if (_nativeSettingsOpen) _nativeSettingsFocusId++;
                 break;
             case NativeTrainAction.ClearDead: ClearDeadAcrossWorlds(); break;
             case NativeTrainAction.Revive:
@@ -296,7 +298,9 @@ public partial class HuntTrainUI
             _nativePopup = $"{GuiResources.HuntTrainGuiText["ImportWindowTitle"]}##popup";
         }
         if (_nativePanel == null) return;
-        using var polish = TrainTheme.Polish(ImGui.GetFontSize() / 14f);
+        var scale = ImGui.GetFontSize() / 14f;
+        using var surface = TrainTheme.NativeSurface(scale);
+        using var polish = TrainTheme.Polish(scale);
         var open = true;
         if (_focusTrainSettings)
         {
@@ -316,5 +320,76 @@ public partial class HuntTrainUI
         }
         ImGui.End();
         if (!open) _nativePanel = null;
+    }
+
+    internal NativeFormSnapshot NativeSettingsSnapshot()
+    {
+        if (!_nativeSettingsOpen || !NativePresentation || !_huntTrainWindowVisible)
+            return NativeFormSnapshot.Hidden;
+        var nextCmd = _isS ? "/hhsn" : "/hhn";
+        var rows = new List<NativeFormRow>
+        {
+            new("h-display", "显示与坐标提示", NativeFormKind.Heading),
+            new("use-native", "使用游戏原生风格界面（取消切回原版）", NativeFormKind.Check, _config.UseNativeHuntWindows.ToString(),
+                Tooltip: "取消勾选后立即切回原版 ImGui 界面，数据与设置完全保留。"),
+            new("missing", "显示未发现占位（已有记录的版本）", NativeFormKind.Check, _settings.HuntTrainShowMissingRoster.ToString()),
+            new("show-in-chat", "在本地聊天栏显示下一站坐标", NativeFormKind.Check, _showInChat.ToString()),
+            new("convert-coords", "发送时将文字坐标转为地图链接", NativeFormKind.Check, _config.ConvertTextMapCoordinates.ToString(),
+                Tooltip: "例如：红玉海 (14.4, 13.9)。此设置对 A 车和 S 车共用。"),
+            new("separate-names", "地图和 S 怪名称遇屏蔽词自动加点", NativeFormKind.Check, _config.PointMacros.SeparateFilteredHuntNames.ToString(),
+                Tooltip: "仅处理车序和宏里的名称，原始记录与地图链接保持不变。"),
+
+            new("h-record", "录制与情报同步", NativeFormKind.Heading),
+            new("capture-sonar", $"录制 Sonar 的 {_rankLabel} 怪", NativeFormKind.Check, _settings.HuntTrainCaptureSonar.ToString(),
+                Tooltip: _isS
+                    ? "开启录制时补录 Sonar 列表中存活的 S 怪，同服按发现时间排列。录制中也会接收聊天播报。"
+                    : "开录时补录 Sonar 存活列表，之后接收聊天播报。只收所选服和版本，找怪时按任务地图筛选。"),
+            new("capture-nest", $"录制雀巢的存活 {_rankLabel} 怪", NativeFormKind.Check, _settings.HuntTrainCaptureNest.ToString(),
+                Tooltip: _isS
+                    ? "开录时读取雀巢全服播报，每 30 秒刷新。仅补录近 2 分钟内仍有血量的 S 怪，不覆盖已有记录。"
+                    : "每 30 秒读取录制范围内近 2 分钟的存活播报。找怪时只收所选地图，巡逻时暂停补录。"),
+            new("sync-kills", _isS ? "同步 Sonar S 怪击杀标记" : "同步 A 怪击杀标记", NativeFormKind.Check,
+                (_isS ? _config.SonarSyncSKills : _config.SonarSyncAKills).ToString()),
+            new("death-monitor", $"自动监测 {_rankLabel} 怪死亡", NativeFormKind.Check,
+                (_isS ? _config.HuntSDeathMonitoring : _config.HuntDeathMonitoring).ToString()),
+
+            new("h-link", "传送与插件联动", NativeFormKind.Heading),
+            new("open-map", "在下一站命令中打开地图", NativeFormKind.Check, _openMap.ToString()),
+            new("teleport-cmd", $"使用 {nextCmd} 时传送到最近的水晶", NativeFormKind.Check, _teleportMeOnCommand.ToString()),
+        };
+        if (!_isS)
+            rows.Add(new("ipc-open", "外部导入时打开狩猎车", NativeFormKind.Check, _showTrainUIDuringIPCImport.ToString()));
+        return new(true, Array.Empty<NativeFormChoice>(), rows, "所有修改立即生效并保存", FocusRequest: _nativeSettingsFocusId);
+    }
+
+    internal void NativeSettingsDispatch(NativeFormRequest request)
+    {
+        if (request.Key == "close") { _nativeSettingsOpen = false; return; }
+        var on = request.Value == "True";
+        var changed = true;
+        switch (request.Key)
+        {
+            case "use-native":
+                _nativeSettingsOpen = false;
+                _config.SetNativeHuntWindows(on);
+                return;
+            case "missing": _settings.HuntTrainShowMissingRoster = on; break;
+            case "show-in-chat": _showInChat = on; break;
+            case "convert-coords": _config.ConvertTextMapCoordinates = on; break;
+            case "separate-names": _config.PointMacros.SeparateFilteredHuntNames = on; break;
+            case "capture-sonar": _settings.HuntTrainCaptureSonar = on; break;
+            case "capture-nest": _settings.HuntTrainCaptureNest = on; break;
+            case "sync-kills":
+                if (_isS) _config.SonarSyncSKills = on; else _config.SonarSyncAKills = on; break;
+            case "death-monitor":
+                if (_isS) _config.HuntSDeathMonitoring = on; else _config.HuntDeathMonitoring = on; break;
+            case "open-map": _openMap = on; break;
+            case "teleport-cmd": _teleportMeOnCommand = on; break;
+            case "ipc-open": if (!_isS) _showTrainUIDuringIPCImport = on; else changed = false; break;
+            default: changed = false; break;
+        }
+        if (!changed) return;
+        SaveSettings();
+        _config.Save();
     }
 }
