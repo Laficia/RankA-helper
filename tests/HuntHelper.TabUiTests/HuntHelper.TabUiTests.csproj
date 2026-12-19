@@ -16,6 +16,7 @@
     <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Templates.cs" Link="Production\HuntPointMacroUI.Templates.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Thanks.cs" Link="Production\HuntPointMacroUI.Thanks.cs" />
+    <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.TriggerPresets.cs" Link="Production\HuntPointMacroUI.TriggerPresets.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.Shouts.cs" Link="Production\HuntPointMacroUI.Shouts.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Hunts\Models\HuntTrigger.cs" Link="Production\HuntTrigger.cs" />
     <Compile Include="..\..\HuntHelper\Gui\HuntPointMacroUI.ThankChoices.cs" Link="Production\HuntPointMacroUI.ThankChoices.cs" />

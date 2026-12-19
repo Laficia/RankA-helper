@@ -79,6 +79,7 @@ public sealed partial class HuntPointMacroUI
     {
         DrawMacroWindow();
         DrawThanksWindow();
+        DrawTriggerPresetsWindow();
         DrawThanksChoices();
         if (_shoutWindow.IsOpen) _shoutWindow.Draw(DrawShoutTemplates);
         if (_etWindow.IsOpen) _etWindow.Draw(DrawEtContents);
@@ -112,7 +113,7 @@ public sealed partial class HuntPointMacroUI
         {
             var actionTone = new TrainTheme(TrainButtonTone.Action);
             var accentTone = new TrainTheme(TrainButtonTone.Accent);
-            var headerCount = (OpenNativeUi == null ? 3 : 4) + (_busy() ? 1 : 0);
+            var headerCount = (OpenNativeUi == null ? 4 : 5) + (_busy() ? 1 : 0);
             var headerArea = ImGui.GetContentRegionAvail().X;
             var gap = ImGui.GetStyle().ItemSpacing.X;
             var minimumButton = ImGui.CalcTextSize("喊话模板").X + 2 * ImGui.GetStyle().FramePadding.X;
@@ -127,12 +128,15 @@ public sealed partial class HuntPointMacroUI
             if (ImGui.IsItemHovered() && CurrentTemplate(_library.STrainTemplates) is { } current) ShowTemplateTooltip(current);
             if (HeaderButton("喊话模板", _shoutWindow.IsOpen)) ToggleShouts();
             var shoutBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+            if (HeaderButton("预填触发", _presetWindow.IsOpen)) ToggleTriggerPresetsWindow();
+            var presetBounds = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
             if (_busy() && HeaderButton("取消发送", true)) _cancel();
             ImGui.Separator();
             ItemBounds.Clear();
             ItemBounds["et-button"] = etButtonBounds;
             ItemBounds["templates-button"] = templateButtonBounds;
             ItemBounds["shouts-button"] = shoutBounds;
+            ItemBounds["presets-button"] = presetBounds;
 
             bool HeaderButton(string label, bool active)
             {

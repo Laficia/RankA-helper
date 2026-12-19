@@ -96,6 +96,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
 
     private readonly HuntDeathMonitor _deaths = new();
     private readonly HuntDeathMonitor _sDeaths = new();
+    private readonly SpotArrivalState _spotArrival = new();
     private readonly TrainManager? _sTrains;
     private long _nextTick, _nextAction, _nextDeath, _takeoffStarted, _nextSlowVoxelLog, _lastMovedAt;
     private Vector3 _lastObservedPos;
@@ -127,6 +128,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool Navigating => _navigation.OwnsMovement;
     public bool NavigationInterrupted => _navigation.Interrupted;
     public string NavigationMessage => _navigation.LastMessage;
+    public bool SpotTravelActive => _spotArrival.Active;
+    public string SpotTravelStatus => _spotArrival.Status;
     private bool AreaReady => _player.IsLoaded && _objects.LocalPlayer != null && _client.TerritoryType != 0 &&
         _client.MapId != 0 && !_condition[ConditionFlag.BetweenAreas] && !_condition[ConditionFlag.BetweenAreas51];
     private bool VisitingWorld => _condition[ConditionFlag.WaitingToVisitOtherWorld] ||
@@ -433,6 +436,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
                     PluginLog.Warning(ex, "Hunt crystal travel failed");
                 }
             }
+            if (Session.Active && _spotArrival.Active) _spotArrival.Cancel("已切换为找怪模式，取消单点前往");
+            if (_spotArrival.Active) TickSpotArrival(Context, now);
             if (Session.Active && _coverageRange.Active && (_coverageRange.ChangedExternally || ReadCoverageRange() != 2))
                 Session.Stop("角色与物体显示范围已改变，DR 覆盖扫描已停止");
             if (!Session.Active && _coverageRange.Active) EndCoverage();
@@ -643,6 +648,192 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             : _crystalTravel.Begin(destinationWorld, crystal, Environment.TickCount64, mob);
         if (!accepted) error = _crystalTravel.Status;
         return accepted;
+    }
+
+    public bool TryTeleportToSpot(uint worldId, uint territoryId, uint mapId, Vector2 position, string label, out string error)
+    {
+        error = string.Empty;
+        if (territoryId == 0 || mapId == 0 || !float.IsFinite(position.X) || !float.IsFinite(position.Y))
+        {
+            error = "目标点位坐标无效";
+            return false;
+        }
+        var current = Context;
+        var targetWorldId = worldId != 0 ? worldId : current.World;
+        var synthetic = new HuntTrainMob(label, 0, territoryId, mapId, 0, MapHelpers.GetMapName(territoryId),
+            position, DateTime.UtcNow, false, targetWorldId);
+        error = GetHuntTravelContextProblem(synthetic, isA: false, out var currentWorld);
+        if (error.Length != 0) return false;
+        var crystal = PatrolTravelPlanner.NearestHuntCrystal(synthetic, AvailableCrystals(territoryId));
+        if (crystal == 0) { error = "该地图没有已解锁的可用水晶"; return false; }
+        error = GetHuntWorldProblem(currentWorld, targetWorldId, out var destinationWorld);
+        if (error.Length != 0) return false;
+        if (destinationWorld != null) PluginLog.Log($"[点位中心] 跨服请求 {SelectedTravel.Name} → {destinationWorld.WorldID} ({label})");
+        var accepted = destinationWorld == null
+            ? _crystalTravel.Send(crystal, _trains.GetCurrentWorld().WorldName)
+            : _crystalTravel.Begin(destinationWorld, crystal, Environment.TickCount64, record: null);
+        if (!accepted) error = _crystalTravel.Status;
+        return accepted;
+    }
+
+    public void CancelSpotTravel(string reason = "已停止前往点位")
+    {
+        var wasActive = _spotArrival.Active;
+        _spotArrival.Cancel(reason);
+        if (wasActive)
+        {
+            if (_crystalTravel.Busy) _crystalTravel.Cancel(reason);
+            if (_navigation.OwnsMovement) _navigation.Stop();
+        }
+    }
+
+    /// <summary>
+    /// Full end-to-end spot travel: cross-world / nearest crystal teleport (skipped if already
+    /// closer on the same world &amp; zone), auto-mount flight to exact ground coordinate, and touch down.
+    /// </summary>
+    public bool TryGoToSpotAndLand(uint worldId, uint territoryId, uint mapId, Vector2 position, string label, out string error)
+    {
+        error = string.Empty;
+        if (territoryId == 0 || mapId == 0 || !float.IsFinite(position.X) || !float.IsFinite(position.Y))
+        {
+            error = "目标点位坐标无效";
+            return false;
+        }
+        if (Session.Active)
+        {
+            error = "请先停止找怪";
+            return false;
+        }
+
+        if (_spotArrival.Active) CancelSpotTravel("已切换新的点位目标");
+
+        var ctx = Context;
+        if (!ctx.LoggedIn || !ctx.Ready || ctx.InCombat || ctx.Dead || ctx.World == 0 || VisitingWorld)
+        {
+            error = "角色当前无法出发，请等待加载、脱战或当前操作完成";
+            return false;
+        }
+
+        var targetWorldId = worldId != 0 ? worldId : ctx.World;
+        if (targetWorldId != ctx.World)
+        {
+            var curWorld = _trains.GetCurrentWorld();
+            var targetWorldInfo = MapHelpers.GetImportableWorlds(ctx.World)
+                .FirstOrDefault(w => w.WorldID == targetWorldId);
+            var targetWorldName = targetWorldInfo?.WorldName ?? label;
+            var targetDcName = targetWorldInfo?.DataCenterName ?? "";
+            if (!SpotArrivalState.TryCheckSameDataCenterForSpot(curWorld.WorldName, curWorld.DataCenterName, targetWorldName, targetDcName, out error))
+                return false;
+        }
+        var needTeleport = true;
+
+        if (ctx.World == targetWorldId && ctx.Territory == territoryId && ctx.Map == mapId)
+        {
+            // Already on the target server and zone: skip crystal teleport if player is already closer than (or near) the nearest crystal.
+            var crystals = AvailableCrystals(territoryId);
+            var scale = _hunts.GetMapZoneScale(territoryId);
+            if (scale > 0 && NavigationRules.IsFinite(ctx.Position))
+            {
+                var player2D = MapHelpers.ConvertToMapCoordinate(ctx.Position, scale);
+                var playerDist = Vector2.Distance(player2D, position);
+                var bestCrystalDist = float.MaxValue;
+                foreach (var c in crystals)
+                {
+                    if (c.Position is { } cp)
+                    {
+                        var d = Vector2.Distance(cp, position);
+                        if (d < bestCrystalDist) bestCrystalDist = d;
+                    }
+                }
+                if (bestCrystalDist == float.MaxValue || playerDist <= bestCrystalDist + 2.0f)
+                    needTeleport = false;
+            }
+            else
+            {
+                needTeleport = false;
+            }
+        }
+
+        if (needTeleport)
+        {
+            if (!TryTeleportToSpot(targetWorldId, territoryId, mapId, position, label, out error))
+                return false;
+        }
+        else if (_navigation.OwnsMovement)
+        {
+            _navigation.Stop();
+        }
+
+        _spotArrival.Begin(targetWorldId, territoryId, mapId, position, label, needTeleport, Environment.TickCount64);
+        return true;
+    }
+
+    private unsafe void TickSpotArrival(PatrolContext context, long now)
+    {
+        var input = new SpotArrivalContext(
+            LoggedIn: context.LoggedIn,
+            AreaReady: AreaReady,
+            VisitingWorld: VisitingWorld,
+            InCombat: context.InCombat,
+            Dead: context.Dead,
+            Casting: _condition[ConditionFlag.Casting],
+            InFlight: _condition[ConditionFlag.InFlight],
+            Mounted: _condition[ConditionFlag.Mounted],
+            CurrentWorld: context.World,
+            CurrentTerritory: context.Territory,
+            CurrentMap: context.Map,
+            PlayerPosition: context.Position,
+            CrystalTravelBusy: _crystalTravel.Busy,
+            CrystalTravelStatus: _crystalTravel.Status,
+            NavOwnsMovement: _navigation.OwnsMovement,
+            NavInterrupted: _navigation.Interrupted,
+            NavMessage: _navigation.LastMessage);
+
+        var cmd = _spotArrival.Step(input, now);
+        switch (cmd)
+        {
+            case SpotArrivalCommand.ResolveAndMove:
+            {
+                if (!_navigation.TryResolvePatrolPointWithFallback(_spotArrival.TargetMapId, _spotArrival.TargetMapCoord,
+                        preferFlight: false, out var floorPos, out var resolveErr))
+                {
+                    // Keep waiting while mesh loads; surface error only if non-mesh failure persists.
+                    if (!resolveErr.Contains("网格尚未就绪"))
+                        PluginLog.Log($"[点位前往] 地面解析重试中：{resolveErr}");
+                    break;
+                }
+                var world = _trains.GetCurrentWorld();
+                var targetMob = new HuntTrainMob(
+                    _spotArrival.TargetLabel, 0, _spotArrival.TargetTerritoryId, _spotArrival.TargetMapId,
+                    context.Instance, MapHelpers.GetMapName(_spotArrival.TargetTerritoryId),
+                    _spotArrival.TargetMapCoord, DateTime.UtcNow, false,
+                    world.WorldID, world.WorldName, world.DataCenterName, floorPos);
+                if (_navigation.TryMoveToHunt(targetMob))
+                    _spotArrival.NotifyMoveStarted(floorPos, now);
+                else if (_navigation.LastMessage.Contains("安装并启用") || _navigation.LastMessage.Contains("暂停"))
+                    _spotArrival.Cancel(_navigation.LastMessage);
+                break;
+            }
+            case SpotArrivalCommand.RetryLowerFlight:
+            {
+                if (_spotArrival.ResolvedFloor is not { } floor) break;
+                var world = _trains.GetCurrentWorld();
+                var targetMob = new HuntTrainMob(
+                    _spotArrival.TargetLabel, 0, _spotArrival.TargetTerritoryId, _spotArrival.TargetMapId,
+                    context.Instance, MapHelpers.GetMapName(_spotArrival.TargetTerritoryId),
+                    _spotArrival.TargetMapCoord, DateTime.UtcNow, false,
+                    world.WorldID, world.WorldName, world.DataCenterName, floor);
+                if (_navigation.TryMoveTo(targetMob, fly: true))
+                    _spotArrival.NotifyLowerFlightRetried(now);
+                break;
+            }
+            case SpotArrivalCommand.RequestDismount:
+            {
+                var actions = ActionManager.Instance();
+                if (actions != null) actions->UseAction(ActionType.GeneralAction, 23);
+                break;
+            }
+        }
     }
 
     private bool SendQueuedCrystal(uint crystal) => _aetherytes.Any(a => a.AetheryteId == crystal) &&
@@ -922,6 +1113,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         _framework.Update -= ObserveCurrentInstance;
         _preview = null;
         Session.Stop("插件已卸载");
+        CancelSpotTravel("插件已卸载");
         _crystalTravel.Cancel("插件已卸载");
         EndCoverage();
         _gameConfig.SystemChanged -= OnSystemConfigChanged;

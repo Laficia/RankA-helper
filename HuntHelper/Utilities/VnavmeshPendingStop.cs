@@ -21,6 +21,9 @@ public static class VnavmeshPendingStop
     public static bool IsStopCommand(string text)
     {
         var parts = text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 2 && parts[0].Equals("/vnav", StringComparison.OrdinalIgnoreCase) && parts[1].Equals("stop", StringComparison.OrdinalIgnoreCase);
+        if (parts.Length != 2 || !parts[1].Equals("stop", StringComparison.OrdinalIgnoreCase)) return false;
+        return parts[0].Equals("/vnav", StringComparison.OrdinalIgnoreCase)
+            || parts[0].Equals("/nx", StringComparison.OrdinalIgnoreCase)
+            || parts[0].Equals("/navex", StringComparison.OrdinalIgnoreCase);
     }
 }

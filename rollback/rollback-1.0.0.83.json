@@ -1,0 +1,45 @@
+[
+  {
+    "Author": "img02 / Laficia",
+    "Name": "RankA/S Helper",
+    "InternalName": "RankA helper",
+    "AssemblyVersion": "1.0.0.83",
+    "Description": "HuntHelper 跨服找A，S车报点",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/Laficia/RankA-helper",
+    "Tags": [
+      "RankA helper",
+      "hht",
+      "hunthelper",
+      "hunt helper",
+      "hunt",
+      "radar",
+      "the hunt",
+      "train",
+      "s rank",
+      "map",
+      "mob"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "ImageUrls": [
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image1.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image2.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image3.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image4.png"
+    ],
+    "IconUrl": "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/icon.png",
+    "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
+    "Changelog": "传送防卡死与找怪稳定性大幅提升：新增传送前角色停稳与动画硬直检查、DR/预设点/巡逻模式读条识别及快加载稳态落地防死锁，传送被吞时 6 秒自动重试（同图未响应自动降级直飞）；跨服到服后水晶传送失败支持自动重试；新增预设点多级放宽地面探针与飞行体素高度回退，修复 7.0 等地图预设点报「预设点无法确定高度」并支持单点容错；强制刷新切图后网格状态并优化落地连跳起飞。",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.83/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.83/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.83/latest.zip",
+    "LastUpdate": 1797660471,
+    "IsHide": false,
+    "IsTestingExclusive": false
+  }
+]

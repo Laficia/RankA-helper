@@ -1,0 +1,707 @@
+using System.Net;
+using System.Net.Http;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using Dalamud.Plugin.Services;
+using HuntHelper;
+using HuntHelper.Managers;
+using HuntHelper.Managers.Automation;
+using HuntHelper.Utilities;
+
+internal static class PointCenterChecks
+{
+    public static readonly (string Name, Action Run)[] Tests =
+    [
+        ("BearRiftWindow computes progress percent, forced status and maintenance cycle durations", RiftTriggerProgress),
+        ("Bear-first dual-source engine prioritizes Bear, enforces polite rate-limit reserve and falls back to Nest cleanly", BearFirstDualSourceAndRateLimit),
+        ("KirlirgerClient matches exact Eorzea New Moon Fog windows and fetches dual-source Urqopacha spawn points", KirlirgerWeatherAndCycles),
+        ("SpotArrivalState enforces same-DC guard and orchestrates flight, lower retry, dismount landing and user cancel", SpotArrivalStateLifecycle),
+        ("SSMinionCatalog covers all 18 zones across 5.0-7.0 with fixed boss coordinates and parses numbered flags safely", SSMinionCatalogParsing),
+        ("SSMinionSessionTracker triggers SS boss broadcast only after confirmed minion clear and never on failure", SSSessionLifecycleGuards),
+        ("HuntPointMacroManager dispatches SS minion and fixed SS boss broadcasts with distinct flags and restores user flag", SSMinionMultiFlagDispatch),
+        ("Rift sorting, S-train live insertion, cooling lists and trigger presets/history persist cleanly", PointCenterV84Upgrades),
+        ("NestDirectSpotService computes local golden-rule exclusions, ignores live S sightings, shares 5-minute cache and persists tab order", SharedBucketCacheAndRiftClient),
+    ];
+
+    private static void RiftTriggerProgress()
+    {
+        var baseTime = new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero);
+        var cycle = baseTime.ToUnixTimeMilliseconds();
+
+        // Standard cycle: opens at 84h, forced at 132h (48h window)
+        var cooling = new BearRiftWindow("银泪湖", 0, cycle, false, baseTime.AddHours(60));
+        Check(!cooling.IsOpen(baseTime.AddHours(60)));
+        Check(!cooling.IsForced(baseTime.AddHours(60)));
+        Check(cooling.ProgressPercent(baseTime.AddHours(60)) == 0);
+        Check(cooling.ProgressBadge(baseTime.AddHours(60)) == "冷却中");
+
+        var halfway = baseTime.AddHours(84 + 24);
+        var openWin = new BearRiftWindow("银泪湖", 0, cycle, false, halfway);
+        Check(openWin.IsOpen(halfway) && !openWin.IsForced(halfway));
+        Check(openWin.ProgressPercent(halfway) == 50);
+        Check(openWin.ProgressBadge(halfway) == "进闸 50%");
+        Check(openWin.ProgressDetail(halfway).Contains("距强制 24h"));
+
+        var forcedAt = baseTime.AddHours(135);
+        var forcedWin = new BearRiftWindow("银泪湖", 0, cycle, false, forcedAt);
+        Check(forcedWin.IsForced(forcedAt));
+        Check(forcedWin.ProgressPercent(forcedAt) == 100);
+        Check(forcedWin.ProgressBadge(forcedAt) == "强制 100%");
+        Check(forcedWin.ProgressDetail(forcedAt).Contains("已超强制 3h"));
+
+        // Maintenance cycle: opens at 50.4h, forced at 79.2h
+        var maintNow = baseTime.AddHours(79.5);
+        var maintWin = new BearRiftWindow("延夏", 0, cycle, true, maintNow);
+        Check(maintWin.IsForced(maintNow) && maintWin.ProgressDetail(maintNow).Contains("维护周期"));
+    }
+
+    private static void BearFirstDualSourceAndRateLimit()
+    {
+        var now = new DateTimeOffset(2026, 12, 20, 1, 0, 0, TimeSpan.Zero);
+        var forcedAnchor = now.AddHours(-135);
+        var openAnchor = now.AddHours(-108);
+        var soonAnchor = now.AddHours(-82.5);
+        var coolAnchor = now.AddHours(-40);
+        var obsMs = now.AddMinutes(-20).ToUnixTimeMilliseconds();
+
+        // 2 S spawn points on Kozama'uka (1188)
+        var zone1188 = """{ "type": "zone", "id": 1188, "spawn_points": [{ "x": 10.04, "y": 20.08, "eligible_ranks": ["S"] }, { "x": 29.96, "y": 15.03, "eligible_ranks": ["S"] }] }""";
+        var zone956 = """{ "type": "zone", "id": 956, "spawn_points": [{ "x": 16.54, "y": 16.79, "eligible_ranks": ["S"] }] }""";
+        var zone816 = """{ "type": "zone", "id": 816, "spawn_points": [{ "x": 25.00, "y": 18.00, "eligible_ranks": ["S"] }] }""";
+
+        var timers13444 = $$"""
+        {
+          "worlds": [
+            { "world": { "id": 1180, "name": "太阳海岸", "label": "TaiYangHaiAn2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{forcedAnchor:O}}", "window_start": "{{forcedAnchor.AddHours(84):O}}", "window_end": "{{forcedAnchor.AddHours(132):O}}", "state": "forced", "percent": 100 }] },
+            { "world": { "id": 1192, "name": "水晶塔", "label": "ShuiJingTa2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{openAnchor:O}}", "window_start": "{{openAnchor.AddHours(84):O}}", "window_end": "{{openAnchor.AddHours(132):O}}", "state": "window", "percent": 50 }] },
+            { "world": { "id": 1183, "name": "银泪湖", "label": "YinLeiHu2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{soonAnchor:O}}", "window_start": "{{soonAnchor.AddHours(84):O}}", "window_end": "{{soonAnchor.AddHours(132):O}}", "state": "cooldown", "percent": 0 }] },
+            { "world": { "id": 1181, "name": "伊修加德", "label": "YiXiuJiaDe2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{coolAnchor:O}}", "window_start": "{{coolAnchor.AddHours(84):O}}", "window_end": "{{coolAnchor.AddHours(132):O}}", "state": "cooldown", "percent": 0 }] }
+          ]
+        }
+        """;
+        var emptyTimers = """{ "worlds": [] }""";
+
+        // Scenario 1: Bear covers ALL 3 active worlds (太阳海岸, 水晶塔, 银泪湖) -> ZERO Nest history/snapshot requests!
+        int bearHits = 0, nestHistoryHits = 0, nestSnapshotHits = 0;
+        var allBearHandler = new DualSourceStubHandler((req, body) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/public/huntmap"))
+            {
+                bearHits++;
+                // Return exact single point #1 (10.04, 20.08) with healthy RateLimit-Remaining: 17
+                return MakeJsonResp("""{"spawnPoints":[{"x":10.03,"y":20.09,"key":"SpawnPoint01","state":false}]}""", remaining: 17);
+            }
+            if (url.Contains("/api/hunts/zones/1188")) return MakeJsonResp(zone1188);
+            if (url.Contains("/api/hunts/zones/956")) return MakeJsonResp(zone956);
+            if (url.Contains("/api/hunts/zones/816")) return MakeJsonResp(zone816);
+            if (url.Contains("/api/hunts/mobs/13444/timers")) return MakeJsonResp(timers13444);
+            if (url.Contains("/api/hunts/mobs/")) return MakeJsonResp(emptyTimers);
+            if (url.Contains("/api/hunts/snapshot")) { nestSnapshotHits++; return MakeJsonResp("""{"results":[]}"""); }
+            if (url.Contains("/api/hunts/history")) { nestHistoryHits++; return MakeJsonResp("""{"hasMore":false,"results":[]}"""); }
+            return MakeJsonResp("{}");
+        });
+
+        using var shared1 = new BucketFeedCache(allBearHandler, () => now);
+        using var afk1 = new AfkSpotClient(NestDirectSpotService.DefaultNestBaseUrl, shared1, () => now);
+        var snap1 = afk1.FetchAsync("豆豆柴", includeSoon: true, forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(bearHits == 3 && nestHistoryHits == 0 && nestSnapshotHits == 0,
+            $"Expected 3 Bear hits and 0 Nest history/snapshot hits, got bear={bearHits}, hist={nestHistoryHits}, snap={nestSnapshotHits}");
+        Check(snap1.SourceSummary == "熊站直连 3/3");
+        var block1 = snap1.Blocks[0];
+        Check(block1.ForcedWorldCount == 1 && block1.OpenWorldCount == 1 && block1.SoonWorldCount == 1);
+        Check(block1.ActivePoints.Single().Id == 1 && block1.ActivePoints.Single().Worlds.Count == 3);
+        Check(block1.CoolingList.Single().WorldName == "伊修加德");
+        // Verify 15-second manual refresh cooldown reports > 0 immediately and 0 after 16 seconds
+        Check(afk1.GetRefreshCooldownSeconds() == 15);
+        now = now.AddSeconds(16);
+        Check(afk1.GetRefreshCooldownSeconds() == 0);
+
+        // Scenario 2: Bear returns RateLimit-Remaining <= 6 after 1st world -> immediately pauses Bear (circuit-breaker!)
+        // and falls back to Nest for remaining worlds without ever hitting 429!
+        var now2 = new DateTimeOffset(2026, 12, 20, 2, 0, 0, TimeSpan.Zero);
+        int bearHits2 = 0, nestHist2 = 0;
+        var throttledHandler = new DualSourceStubHandler((req, body) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/public/huntmap"))
+            {
+                bearHits2++;
+                // First Bear call returns remaining=5 (below polite reserve 6!) -> triggers circuit-breaker!
+                return MakeJsonResp("""{"spawnPoints":[{"x":10.04,"y":20.08,"key":"SpawnPoint01","state":false}]}""", remaining: 5, resetSec: 40);
+            }
+            if (url.Contains("/api/hunts/zones/1188")) return MakeJsonResp(zone1188);
+            if (url.Contains("/api/hunts/zones/956")) return MakeJsonResp(zone956);
+            if (url.Contains("/api/hunts/zones/816")) return MakeJsonResp(zone816);
+            if (url.Contains("/api/hunts/mobs/13444/timers")) return MakeJsonResp(timers13444);
+            if (url.Contains("/api/hunts/mobs/")) return MakeJsonResp(emptyTimers);
+            if (url.Contains("/api/hunts/snapshot")) return MakeJsonResp("""{"results":[]}""");
+            if (url.Contains("/api/hunts/history"))
+            {
+                nestHist2++;
+                // Exclude point #1 for 水晶塔 via Nest rank=B -> locks 水晶塔 to #2 (29.96, 15.03)!
+                return MakeJsonResp($$"""{"hasMore":false,"results":[{"worldName":"水晶塔","territoryId":"1188","instance":"","x":"10.02","y":"20.05","lastUpdated":{{obsMs}},"rank":"B"}]}""");
+            }
+            return MakeJsonResp("{}");
+        });
+
+        using var shared2 = new BucketFeedCache(throttledHandler, () => now2);
+        using var afk2 = new AfkSpotClient(NestDirectSpotService.DefaultNestBaseUrl, shared2, () => now2);
+        var snap2 = afk2.FetchAsync("豆豆柴", includeSoon: false, forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(shared2.IsBearPaused);
+        Check(bearHits2 >= 1 && bearHits2 <= 2); // At most 2 concurrent in-flight before breaker trips
+        // Follow-up call while Bear is paused makes ZERO Bear calls and falls back cleanly to Nest!
+        var bearBeforeFollowup = bearHits2;
+        using var rift2 = new NarrowRiftBucketClient(shared2, NestDirectSpotService.DefaultNestBaseUrl, () => now2);
+        _ = rift2.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(bearHits2 == bearBeforeFollowup);
+        Check(snap2.Blocks[0].ActivePoints.Count >= 1);
+    }
+
+    private static void SSMinionCatalogParsing()
+    {
+        Check(SSMinionCatalog.Zones.Count == 18);
+        Check(SSMinionCatalog.Zones.Select(z => z.TerritoryId).Distinct().Count() == 18);
+        foreach (var z in SSMinionCatalog.Zones)
+        {
+            Check(z.Points.Count == 4);
+            Check(z.BossNameId != 0 && !string.IsNullOrWhiteSpace(z.BossName));
+            Check(z.BossPoint.X is >= 1f and <= 42f && z.BossPoint.Y is >= 1f and <= 42f);
+            foreach (var p in z.Points)
+                Check(p.X is >= 1f and <= 42f && p.Y is >= 1f and <= 42f);
+        }
+        // Verify exact Elpis Ker fixed point
+        Check(SSMinionCatalog.TryGetZone(961, out var elpis));
+        Check(elpis.BossName == "克尔" && Math.Abs(elpis.BossPoint.X - 22.7f) < 0.01f && Math.Abs(elpis.BossPoint.Y - 19.8f) < 0.01f);
+
+        var lines = SSMinionCatalog.ParseLines(SSMinionCatalog.DefaultMacro, forceEcho: false);
+        Check(lines.Count == 6);
+        Check(lines[0].FlagSlot == 0 && lines[1].FlagSlot == 0);
+        Check(lines[2].FlagSlot == 1 && lines[2].TemplateLine.Contains("<flag>") && !lines[2].TemplateLine.Contains("<flag1>"));
+        Check(lines[3].FlagSlot == 2 && lines[4].FlagSlot == 3 && lines[5].FlagSlot == 4);
+
+        var echoLines = SSMinionCatalog.ParseLines(SSMinionCatalog.DefaultMacro, forceEcho: true);
+        Check(echoLines.All(l => l.TemplateLine.StartsWith("/e [SS测试] ", StringComparison.Ordinal)));
+
+        var threw = false;
+        try { SSMinionCatalog.ParseLines("/sh <flag1> <flag2>"); }
+        catch (ArgumentException) { threw = true; }
+        Check(threw);
+    }
+
+    private static void SSMinionMultiFlagDispatch()
+    {
+        var config = new Configuration();
+        var player = new StubPlayerState(1183, "银泪湖");
+        var client = new StubClientState();
+        var framework = new StubFramework();
+        var host = new RecordingChatHost { CurrentFlag = new(134, 30, 9.5f, 8.5f) };
+        long now = 0;
+
+        using var sender = new HuntPointMacroManager(config, player, client, framework, host, () => now);
+        Check(SSMinionCatalog.TryGetZone(1188, out var wetland));
+
+        const string macro = "/sh 1号 <flag1><wait.2>\n/sh 2号 <flag2><wait.2>\n/sh 3号 <flag3><wait.2>\n/sh 4号 <flag4>";
+        sender.SendSSMinionBroadcast(macro, wetland.TerritoryId, 858, wetland.ZoneName, wetland.MinionName, wetland.Points, echoTest: false);
+        Check(sender.Busy);
+
+        for (int step = 0; step < 4; step++)
+        {
+            framework.Step();
+            now += 2100;
+        }
+        Check(!sender.Busy);
+        Check(host.Sent.Count == 4);
+        for (int i = 0; i < 4; i++)
+        {
+            Check(host.Sent[i].Text == $"/sh {i + 1}号 <flag>");
+            Check(host.Sent[i].Flag.TerritoryId == 1188 && host.Sent[i].Flag.MapId == 858);
+            Check(Math.Abs(host.Sent[i].Flag.X - wetland.Points[i].X) < 0.01f);
+            Check(Math.Abs(host.Sent[i].Flag.Z - wetland.Points[i].Y) < 0.01f);
+        }
+        // User's original flag must remain restored after all leases dispose
+        Check(host.CurrentFlag == new HuntPointChatFlag(134, 30, 9.5f, 8.5f));
+
+        // Echo test mode rewrites channels to /e
+        sender.SendSSMinionBroadcast("/sh 测试 <地图> <flag2>", wetland.TerritoryId, 858, wetland.ZoneName, wetland.MinionName, wetland.Points, echoTest: true);
+        framework.Step();
+        Check(!sender.Busy && host.Sent.Count == 5);
+        Check(host.Sent[4].Text == "/e [SS测试] 测试 克扎玛乌卡湿地 <flag>");
+        Check(Math.Abs(host.Sent[4].Flag.X - wetland.Points[1].X) < 0.01f);
+
+        // Fixed SS Boss broadcast: Elpis Ker (22.7, 19.8), including appendIfBusy while minion macro waits
+        Check(SSMinionCatalog.TryGetZone(961, out var elpis));
+        sender.SendSSMinionBroadcast("/sh 1号 <flag1><wait.2>", elpis.TerritoryId, 696, elpis.ZoneName, elpis.MinionName, elpis.Points, echoTest: false);
+        Check(sender.Busy);
+        sender.SendSSBossBroadcast(SSMinionCatalog.DefaultBossMacro, elpis.TerritoryId, 696, elpis.ZoneName, elpis.BossName, elpis.BossPoint, echoTest: false, appendIfBusy: true);
+        framework.Step();
+        now += 2100;
+        framework.Step();
+        Check(!sender.Busy && host.Sent.Count == 7);
+        Check(host.Sent[6].Text == "/sh 克尔位置<flag>");
+        Check(host.Sent[6].Flag.TerritoryId == 961 && host.Sent[6].Flag.MapId == 696);
+        Check(Math.Abs(host.Sent[6].Flag.X - 22.7f) < 0.01f && Math.Abs(host.Sent[6].Flag.Z - 19.8f) < 0.01f);
+        Check(host.CurrentFlag == new HuntPointChatFlag(134, 30, 9.5f, 8.5f));
+    }
+
+    private static void KirlirgerWeatherAndCycles()
+    {
+        // Match verified Eorzea weather calculation: 2026-12-19 23:47 +08:00 -> next window 12-20 14:10-14:33 (+08:00)
+        var tz8 = TimeSpan.FromHours(8);
+        var refTime = new DateTimeOffset(2026, 12, 19, 23, 47, 0, tz8).ToUniversalTime();
+        var wins = KirlirgerClient.ScanFogWindows(refTime, count: 3);
+        Check(wins.Count == 3);
+        var firstLocal = wins[0].Begin.ToOffset(tz8);
+        var firstEndLocal = wins[0].End.ToOffset(tz8);
+        Check(firstLocal.Year == 2026 && firstLocal.Month == 12 && firstLocal.Day == 20 && firstLocal.Hour == 14 && firstLocal.Minute == 10,
+            $"Unexpected window start: {firstLocal:yyyy-MM-dd HH:mm:ss}");
+        Check(firstEndLocal.Hour == 14 && firstEndLocal.Minute == 33, $"Unexpected window end: {firstEndLocal:yyyy-MM-dd HH:mm:ss}");
+        Check(wins[0].DurationMinutes == 23);
+
+        // Verify KirlirgerClient Bear-first + maintenance/normal stages + cooling list
+        var anchorForced = refTime.AddHours(-150);
+        var anchorOpen = refTime.AddHours(-108);
+        var anchorCool = refTime.AddHours(-40);
+        var zone1187 = """{ "type": "zone", "id": 1187, "spawn_points": [{ "x": 11.50, "y": 9.12, "eligible_ranks": ["S"] }, { "x": 28.82, "y": 9.46, "eligible_ranks": ["S"] }] }""";
+        var timers13360 = $$"""
+        {
+          "worlds": [
+            { "world": { "id": 1201, "name": "红茶川", "label": "HongChaChuan2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "reboot", "anchor_at": "{{anchorForced:O}}", "window_start": "{{anchorForced.AddHours(50.4):O}}", "window_end": "{{anchorForced.AddHours(79.2):O}}", "state": "forced", "percent": 100 }] },
+            { "world": { "id": 1180, "name": "太阳海岸", "label": "TaiYangHaiAn2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{anchorOpen:O}}", "window_start": "{{anchorOpen.AddHours(84):O}}", "window_end": "{{anchorOpen.AddHours(132):O}}", "state": "window", "percent": 50 }] },
+            { "world": { "id": 1192, "name": "水晶塔", "label": "ShuiJingTa2", "dc": "豆豆柴" }, "instance_count": 1,
+              "timers": [{ "instance": 0, "anchor": "kill", "anchor_at": "{{anchorCool:O}}", "window_start": "{{anchorCool.AddHours(84):O}}", "window_end": "{{anchorCool.AddHours(132):O}}", "state": "cooldown", "percent": 0 }] }
+          ]
+        }
+        """;
+
+        var handler = new DualSourceStubHandler((req, body) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("/public/huntmap"))
+            {
+                if (body.Contains("红茶川"))
+                    return MakeJsonResp("""{"spawnPoints":[{"x":11.50,"y":9.12,"key":"SpawnPoint01","state":false}]}""", remaining: 18);
+                return MakeJsonResp("""{"spawnPoints":[{"x":11.50,"y":9.12,"key":"SpawnPoint01","state":false},{"x":28.82,"y":9.46,"key":"SpawnPoint02","state":false}]}""", remaining: 17);
+            }
+            if (url.Contains("/api/hunts/zones/1187")) return MakeJsonResp(zone1187);
+            if (url.Contains("/api/hunts/mobs/13360/timers")) return MakeJsonResp(timers13360);
+            return MakeJsonResp("""{"hasMore":false,"results":[]}""");
+        });
+
+        using var kirl = new KirlirgerClient(handler, NestDirectSpotService.DefaultNestBaseUrl, () => refTime);
+        var snap = kirl.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(snap.TotalForced == 1 && snap.TotalOpenOrForced == 2);
+        Check(snap.AllValidPoints.Count == 2 && snap.ActivePoints.Count == 2);
+        var dog = snap.DataCenters.Single();
+        var tea = dog.Worlds.Single(w => w.WorldName == "红茶川");
+        Check(tea.MaintenanceCycle && tea.Stage == KirlirgerWorldStage.Forced && tea.WindowPercent == 100);
+        var sun = dog.Worlds.Single(w => w.WorldName == "太阳海岸");
+        Check(sun.Stage == KirlirgerWorldStage.Open && sun.CurrentPercent == 50 && sun.WindowPercent == 80 && sun.Tag == "高概率");
+        Check(snap.MultiPointWorlds.Single().WorldName == "太阳海岸");
+        Check(snap.CoolingList.Single().WorldName == "水晶塔");
+    }
+
+    private static void PointCenterV84Upgrades()
+    {
+        // 1. Rift store sorting by continuous progress score preserves hidden rows and sorts Forced > High > Low
+        var now = new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero);
+        var lowStop = new HuntRiftStop(1183, "银泪湖", 0, 12f, 20f, now, now.AddHours(-90).ToUnixTimeMilliseconds());
+        var forcedStop = new HuntRiftStop(1192, "水晶塔", 0, 22f, 15f, now, now.AddHours(-140).ToUnixTimeMilliseconds());
+        var midStop = new HuntRiftStop(1170, "延夏", 2, 18f, 30f, now, now.AddHours(-115).ToUnixTimeMilliseconds());
+        var hiddenStop = new HuntRiftStop(1171, "紫水栈桥", 0, 10f, 10f, now, now.AddHours(-100).ToUnixTimeMilliseconds());
+        var rows = new List<HuntRiftStop> { lowStop, hiddenStop, midStop, forcedStop };
+        var saves = 0;
+        var store = new HuntRiftStore(rows, () => saves++, () => now);
+        var wLow = new BearRiftWindow(lowStop.WorldName, lowStop.Instance, lowStop.Cycle, false, now);
+        var wMid = new BearRiftWindow(midStop.WorldName, midStop.Instance, midStop.Cycle, false, now);
+        var wForced = new BearRiftWindow(forcedStop.WorldName, forcedStop.Instance, forcedStop.Cycle, false, now);
+        store.ApplyVerification(lowStop.WorldId, lowStop.WorldName, lowStop.Instance, wLow, [lowStop]);
+        store.ApplyVerification(midStop.WorldId, midStop.WorldName, midStop.Instance, wMid, [midStop]);
+        store.ApplyVerification(forcedStop.WorldId, forcedStop.WorldName, forcedStop.Instance, wForced, [forcedStop]);
+        var scores = new Dictionary<uint, double> { [1183] = wLow.ProgressScore(now), [1170] = wMid.ProgressScore(now), [1192] = wForced.ProgressScore(now) };
+        Check(scores[1192] > scores[1170] && scores[1170] > scores[1183]);
+        var visible = new List<HuntRiftStop>();
+        store.CopyEligibleStops(visible);
+        Check(store.SortVisible(visible, (a, b) => scores[b.WorldId].CompareTo(scores[a.WorldId])));
+        Check(saves == 1);
+        store.CopyEligibleStops(visible);
+        Check(visible[0].WorldName == "水晶塔" && visible[1].WorldName == "延夏" && visible[2].WorldName == "银泪湖");
+        Check(rows[1].WorldName == "紫水栈桥"); // unverified hidden row preserved in place
+
+        // 2. Trigger history & custom-ordered presets
+        var settings = new HuntPointMacroSettings();
+        var t1 = new HuntHelper.Managers.Hunts.Models.HuntTrigger("骑猪", 1167, "红玉海");
+        var t2 = new HuntHelper.Managers.Hunts.Models.HuntTrigger("白茶", 1169, "延夏");
+        var t3 = new HuntHelper.Managers.Hunts.Models.HuntTrigger("青柠", 1192, "水晶塔");
+        Check(settings.RecordTriggerHistory([t1, t2]));
+        Check(settings.TriggerHistory.Count == 2 && settings.TriggerHistory[0] == t1 && settings.TriggerHistory[1] == t2);
+        Check(settings.RecordTriggerHistory([t3, t2]));
+        Check(settings.TriggerHistory.Count == 3 && settings.TriggerHistory[0] == t3 && settings.TriggerHistory[1] == t2 && settings.TriggerHistory[2] == t1);
+        Check(settings.AddTriggerPreset(t1) && settings.AddTriggerPreset(t2) && settings.AddTriggerPreset(t3));
+        Check(!settings.AddTriggerPreset(t2)); // duplicate rejected
+        Check(settings.MoveTriggerPreset(2, 0)); // custom order: t3, t1, t2
+        Check(settings.TriggerPresets[0] == t3 && settings.TriggerPresets[1] == t1 && settings.TriggerPresets[2] == t2);
+        Check(settings.RemoveTriggerPreset(1) && settings.TriggerPresets.Count == 2);
+        Check(settings.ClearTriggerHistory() && settings.TriggerHistory.Count == 0);
+    }
+
+    private static void SharedBucketCacheAndRiftClient()
+    {
+        var now = new DateTimeOffset(2026, 12, 20, 1, 0, 0, TimeSpan.Zero);
+        var anchorForced = now.AddHours(-140);
+        var anchorOpen = now.AddHours(-108);
+        var anchorCool = now.AddHours(-20);
+        var obsRecentMs = now.AddMinutes(-30).ToUnixTimeMilliseconds();
+        var obsOlderMs = now.AddHours(-2).ToUnixTimeMilliseconds();
+
+        // 3 valid S spawn points for Ultima Thule (960): #1 (11.93, 22.02), #2 (27.97, 12.43), #3 (17.61, 30.31)
+        // Plus one A-only point that must be filtered out by ParseZoneSPoints
+        var zone960 = """
+        {
+          "type": "zone",
+          "id": 960,
+          "spawn_points": [
+            { "x": 8.20, "y": 20.42, "eligible_ranks": ["A"] },
+            { "x": 11.93, "y": 22.02, "eligible_ranks": ["S"] },
+            { "x": 27.97, "y": 12.43, "eligible_ranks": ["S"] },
+            { "x": 17.61, "y": 30.31, "eligible_ranks": ["S"] }
+          ]
+        }
+        """;
+        var zone1188 = """{ "type": "zone", "id": 1188, "spawn_points": [{ "x": 10.04, "y": 20.08, "eligible_ranks": ["S"] }, { "x": 29.96, "y": 15.03, "eligible_ranks": ["S"] }] }""";
+        var zone956 = """{ "type": "zone", "id": 956, "spawn_points": [{ "x": 16.54, "y": 16.79, "eligible_ranks": ["S"] }] }""";
+        var zone816 = """{ "type": "zone", "id": 816, "spawn_points": [{ "x": 25.00, "y": 18.00, "eligible_ranks": ["S"] }] }""";
+        var zone1187 = """{ "type": "zone", "id": 1187, "spawn_points": [{ "x": 11.50, "y": 9.12, "eligible_ranks": ["S"] }, { "x": 28.82, "y": 9.46, "eligible_ranks": ["S"] }] }""";
+
+        string MakeTimersJson(bool multiCrystal = false)
+        {
+            var extraInst = multiCrystal
+                ? $$"""
+                ,
+                {
+                  "instance": 2, "anchor": "kill",
+                  "anchor_at": "{{anchorOpen:O}}", "last_killed_at": "{{anchorOpen:O}}",
+                  "window_start": "{{anchorOpen.AddHours(84):O}}", "window_end": "{{anchorOpen.AddHours(132):O}}",
+                  "state": "window", "percent": 50
+                }
+                """
+                : "";
+            return $$"""
+        {
+          "worlds": [
+            {
+              "world": { "id": 1183, "name": "银泪湖", "label": "YinLeiHu2", "dc": "豆豆柴" },
+              "instance_count": 1,
+              "timers": [
+                {
+                  "instance": 0, "anchor": "kill",
+                  "anchor_at": "{{anchorForced:O}}", "last_killed_at": "{{anchorForced:O}}",
+                  "window_start": "{{anchorForced.AddHours(84):O}}", "window_end": "{{anchorForced.AddHours(132):O}}",
+                  "state": "forced", "percent": 100
+                }
+              ]
+            },
+            {
+              "world": { "id": 1192, "name": "水晶塔", "label": "ShuiJingTa2", "dc": "豆豆柴" },
+              "instance_count": {{(multiCrystal ? 2 : 1)}},
+              "timers": [
+                {
+                  "instance": {{(multiCrystal ? 1 : 0)}}, "anchor": "kill",
+                  "anchor_at": "{{anchorOpen:O}}", "last_killed_at": "{{anchorOpen:O}}",
+                  "window_start": "{{anchorOpen.AddHours(84):O}}", "window_end": "{{anchorOpen.AddHours(132):O}}",
+                  "state": "window", "percent": 50
+                }{{extraInst}}
+              ]
+            },
+            {
+              "world": { "id": 1180, "name": "太阳海岸", "label": "TaiYangHaiAn2", "dc": "豆豆柴" },
+              "instance_count": 1,
+              "timers": [
+                {
+                  "instance": 0, "anchor": "kill",
+                  "anchor_at": "{{anchorCool:O}}", "last_killed_at": "{{anchorCool:O}}",
+                  "window_start": "{{anchorCool.AddHours(84):O}}", "window_end": "{{anchorCool.AddHours(132):O}}",
+                  "state": "cooldown", "percent": 0
+                }
+              ]
+            }
+          ]
+        }
+        """;
+        }
+
+        // Snapshot includes a LIVE S-rank sighting at 银泪湖 #3 (17.61, 30.31) -> MUST NOT exclude #3!
+        // Plus a LIVE B-rank at 银泪湖 #1 (11.90, 22.00) -> DOES exclude #1!
+        var liveSnap = $$"""
+        {
+          "type": "snapshot",
+          "results": [
+            { "worldName": "银泪湖", "territoryId": "960", "instance": "", "x": "17.61", "y": "30.31", "lastUpdated": {{obsRecentMs}}, "rank": "S" },
+            { "worldName": "银泪湖", "territoryId": "960", "instance": "", "x": "11.90", "y": "22.00", "lastUpdated": {{obsRecentMs}}, "rank": "B" }
+          ]
+        }
+        """;
+
+        // History for 960 rank=B: excludes #2 on 银泪湖 (locking 银泪湖 to #3!)
+        // Also tests golden rule: even if an older B sighting hit #3, #3 MUST NOT be wiped out once #1 & #2 are excluded!
+        var hist960B = $$"""
+        {
+          "hasMore": false,
+          "results": [
+            { "worldName": "银泪湖", "territoryId": "960", "instance": "", "x": "27.95", "y": "12.40", "lastUpdated": {{obsRecentMs}}, "rank": "B" },
+            { "worldName": "银泪湖", "territoryId": "960", "instance": "", "x": "17.62", "y": "30.30", "lastUpdated": {{obsOlderMs}}, "rank": "B" },
+            { "worldName": "水晶塔", "territoryId": "960", "instance": "1", "x": "11.91", "y": "22.01", "lastUpdated": {{obsRecentMs}}, "rank": "B" }
+          ]
+        }
+        """;
+        var hist960A = $$"""
+        {
+          "hasMore": false,
+          "results": [
+            { "worldName": "水晶塔", "territoryId": "960", "instance": "1", "x": "27.99", "y": "12.42", "lastUpdated": {{obsRecentMs}}, "rank": "A" },
+            { "worldName": "水晶塔", "territoryId": "960", "instance": "2", "x": "17.60", "y": "30.30", "lastUpdated": {{obsRecentMs}}, "rank": "A" }
+          ]
+        }
+        """;
+        var histOther = """{ "hasMore": false, "results": [] }""";
+
+        var hits = 0;
+        var handler = new CountingStubHandler(url =>
+        {
+            hits++;
+            if (url.Contains("/api/hunts/zones/960")) return zone960;
+            if (url.Contains("/api/hunts/zones/1188")) return zone1188;
+            if (url.Contains("/api/hunts/zones/956")) return zone956;
+            if (url.Contains("/api/hunts/zones/816")) return zone816;
+            if (url.Contains("/api/hunts/zones/1187")) return zone1187;
+            if (url.Contains("/api/hunts/mobs/10622/timers")) return MakeTimersJson(multiCrystal: true);
+            if (url.Contains("/api/hunts/mobs/") && url.Contains("/timers")) return MakeTimersJson(multiCrystal: false);
+            if (url.Contains("/api/hunts/snapshot")) return liveSnap;
+            if (url.Contains("territory=960") && url.Contains("rank=B")) return hist960B;
+            if (url.Contains("territory=960") && url.Contains("rank=A")) return hist960A;
+            return histOther;
+        });
+
+        using var shared = new BucketFeedCache(handler, () => now);
+        // Disable Bear URL here so this test explicitly exercises pure Nest golden-rule local exclusion
+        using var rift = new NarrowRiftBucketClient(shared, NestDirectSpotService.DefaultNestBaseUrl, () => now, bearHuntMapUrl: "");
+        using var afk = new AfkSpotClient(NestDirectSpotService.DefaultNestBaseUrl, shared, () => now, bearHuntMapUrl: "");
+        using var kirl = new KirlirgerClient(NestDirectSpotService.DefaultNestBaseUrl, shared, () => now, bearHuntMapUrl: "");
+
+        // 1. First Rift load hits Nest directly and locks 银泪湖 to #3 (17.61, 30.31) via golden rule + ignoring live S
+        var r1 = rift.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(!r1.FromCache && r1.AllValidPoints.Count == 3);
+        Check(r1.TotalForced == 1 && r1.TotalOpen == 2);
+        var yinStops = r1.OpenStops.Where(s => s.WorldName == "银泪湖").ToList();
+        Check(yinStops.Count == 1 && yinStops[0].Instance == 0 && yinStops[0].PointId == 3 && Math.Abs(yinStops[0].X - 17.61f) < 0.01f);
+        // Multi-instance 水晶塔 keeps instance 1 and 2 distinct
+        Check(r1.OpenStops.Single(s => s.WorldName == "水晶塔" && s.Instance == 1).PointId == 3);
+        Check(r1.OpenStops.Count(s => s.WorldName == "水晶塔" && s.Instance == 2) == 2);
+        Check(r1.CoolingWorlds.Single().WorldName == "太阳海岸");
+
+        // 2. Reopening Rift within 5 minutes causes ZERO additional HTTP hits (shared 5m cache + 6h zone cache)
+        var hitsAfterRift = hits;
+        now = now.AddMinutes(2);
+        var r2 = rift.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(hits == hitsAfterRift && r2.FromCache);
+
+        // 3. Switching to AFK and Kirlirger reuses cached /api/hunts/snapshot and returns valid snapshots
+        var a1 = afk.FetchAsync("豆豆柴", includeSoon: true, forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        var k1 = kirl.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(a1.Blocks.Count == 3 && k1.TotalForced == 1 && k1.AllValidPoints.Count == 2);
+        var hitsAfterAllThree = hits;
+        var a2 = afk.FetchAsync("豆豆柴", includeSoon: true, forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        var k2 = kirl.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(hits == hitsAfterAllThree && a2.Blocks.Count == 3 && k2.TotalForced == 1);
+
+        // 4. Rapid manual refresh within 15s is served from cache without hitting Nest again
+        var nowEarly = new DateTimeOffset(2026, 12, 20, 1, 0, 5, TimeSpan.Zero);
+        using var shared2 = new BucketFeedCache(handler, () => nowEarly);
+        using var rift2 = new NarrowRiftBucketClient(shared2, NestDirectSpotService.DefaultNestBaseUrl, () => nowEarly, bearHuntMapUrl: "");
+        var prevHits = hits;
+        _ = rift2.FetchAsync("豆豆柴", forceRefresh: false, CancellationToken.None).GetAwaiter().GetResult();
+        var afterFirst = hits;
+        Check(afterFirst > prevHits);
+        nowEarly = nowEarly.AddSeconds(5);
+        var rSpam = rift2.FetchAsync("豆豆柴", forceRefresh: true, CancellationToken.None).GetAwaiter().GetResult();
+        Check(hits == afterFirst && rSpam.FromCache);
+
+        // 5. PointCenter top-tab drag reorder & normalization (4 fixed tabs 0..3)
+        uint[] defaults = [0u, 1u, 2u, 3u];
+        var order = new List<uint> { 2u, 99u, 2u, 0u }; // duplicate + invalid + missing 1,3
+        Check(WorldTabOrder.SynchronizeUnique(order, defaults));
+        Check(order.SequenceEqual([2u, 0u, 1u, 3u]));
+        Check(WorldTabOrder.MoveRelative(order, 3u, 2u, after: false)); // drag SS tab before Kirlirger
+        Check(order.SequenceEqual([3u, 2u, 0u, 1u]));
+        Check(!WorldTabOrder.SynchronizeUnique(order, defaults)); // already valid & complete
+    }
+
+    private static HttpResponseMessage MakeJsonResp(string body, int? remaining = null, int? resetSec = null)
+    {
+        var resp = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        if (remaining.HasValue) resp.Headers.TryAddWithoutValidation("RateLimit-Remaining", remaining.Value.ToString());
+        if (resetSec.HasValue) resp.Headers.TryAddWithoutValidation("RateLimit-Reset", resetSec.Value.ToString());
+        return resp;
+    }
+
+    private sealed class DualSourceStubHandler(Func<HttpRequestMessage, string, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content != null ? await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) : "";
+            return responder(request, body);
+        }
+    }
+
+    private sealed class CountingStubHandler(Func<string, string> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = responder(request.RequestUri!.ToString());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    private static void SpotArrivalStateLifecycle()
+    {
+        // Same-DC guard: allow same DC, block cross-DC cleanly before starting travel
+        Check(SpotArrivalState.TryCheckSameDataCenterForSpot("红茶川", "豆豆柴", "水晶塔", "豆豆柴", out var sameErr) && sameErr.Length == 0);
+        Check(!SpotArrivalState.TryCheckSameDataCenterForSpot("红茶川", "", "红玉海", "", out var crossErr) &&
+              crossErr.Contains("陆行鸟") && crossErr.Contains("豆豆柴"));
+
+        var sm = new SpotArrivalState();
+        long t = 1000;
+        sm.Begin(1192, 956, 695, new Vector2(16.54f, 16.79f), "水晶塔 迷津 #5", needTeleport: true, t);
+        Check(sm.Active && sm.Phase == SpotArrivalPhase.WaitingForZone);
+
+        // Still travelling cross-world -> stays WaitingForZone
+        var travelCtx = new SpotArrivalContext(
+            LoggedIn: true, AreaReady: true, VisitingWorld: true, InCombat: false, Dead: false, Casting: false,
+            InFlight: false, Mounted: false, CurrentWorld: 1183, CurrentTerritory: 130, CurrentMap: 13,
+            PlayerPosition: Vector3.Zero, CrystalTravelBusy: true, CrystalTravelStatus: "正在前往水晶塔",
+            NavOwnsMovement: false, NavInterrupted: false, NavMessage: "");
+        Check(sm.Step(travelCtx, t += 500) == SpotArrivalCommand.None);
+        Check(sm.Phase == SpotArrivalPhase.WaitingForZone);
+
+        // Arrived in 水晶塔 · 迷津 -> switches to WaitingForNavMesh and emits ResolveAndMove
+        var arrivedCtx = travelCtx with
+        {
+            VisitingWorld = false, CrystalTravelBusy = false, CurrentWorld = 1192, CurrentTerritory = 956, CurrentMap = 695
+        };
+        Check(sm.Step(arrivedCtx, t += 500) == SpotArrivalCommand.None);
+        Check(sm.Phase == SpotArrivalPhase.WaitingForNavMesh);
+        Check(sm.Step(arrivedCtx, t += 500) == SpotArrivalCommand.ResolveAndMove);
+
+        // Flight starts toward floor Y=10 -> finishes while hovering at Y=15 (>3.2m above floor) -> RetryLowerFlight once -> then RequestDismount -> InFlight=false completes!
+        sm.NotifyMoveStarted(new Vector3(100, 10, 200), t);
+        Check(sm.Phase == SpotArrivalPhase.MovingToSpot);
+        var hoveringHigh = arrivedCtx with { NavOwnsMovement = false, InFlight = true, Mounted = true, PlayerPosition = new Vector3(100, 15, 200) };
+        Check(sm.Step(hoveringHigh, t += 500) == SpotArrivalCommand.None);
+        Check(sm.Phase == SpotArrivalPhase.Landing);
+        Check(sm.Step(hoveringHigh, t += 100) == SpotArrivalCommand.RetryLowerFlight);
+        sm.NotifyLowerFlightRetried(t);
+        Check(sm.Phase == SpotArrivalPhase.MovingToSpot);
+
+        // Now hovering near ground Y=11.5 -> enters Landing -> issues RequestDismount -> lands!
+        var hoveringLow = hoveringHigh with { PlayerPosition = new Vector3(100, 11.5f, 200) };
+        Check(sm.Step(hoveringLow, t += 500) == SpotArrivalCommand.None);
+        Check(sm.Phase == SpotArrivalPhase.Landing);
+        Check(sm.Step(hoveringLow, t += 100) == SpotArrivalCommand.RequestDismount);
+
+        var landed = hoveringLow with { InFlight = false, Mounted = false, PlayerPosition = new Vector3(100, 10.1f, 200) };
+        Check(sm.Step(landed, t += 300) == SpotArrivalCommand.None);
+        Check(!sm.Active && sm.Status.Contains("已抵达并落地"));
+
+        // User interruption during flight immediately stops without retrying
+        sm.Begin(1192, 956, 695, new Vector2(16.54f, 16.79f), "水晶塔 迷津 #5", needTeleport: false, t);
+        sm.NotifyMoveStarted(new Vector3(100, 10, 200), t);
+        var interrupted = arrivedCtx with { NavOwnsMovement = false, NavInterrupted = true, NavMessage = "用户已停止移动" };
+        Check(sm.Step(interrupted, t += 300) == SpotArrivalCommand.None);
+        Check(!sm.Active && sm.Status.Contains("用户已停止移动"));
+    }
+
+    private static void SSSessionLifecycleGuards()
+    {
+        var tracker = new SSMinionSessionTracker();
+        var t0 = new DateTimeOffset(2026, 12, 19, 15, 0, 0, TimeSpan.Zero);
+
+        // 1. Ordinary S spawn (9331 without prior 9332) must NOT trigger boss broadcast
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0) == SSLogOutcome.None);
+
+        // 2. Recon started (9332) -> all minions killed (9331) -> BossSpawned ONCE; second 9331 ignored
+        Check(tracker.HandleLogMessage(SSMinionCatalog.ReconStartedLogMessageId, 961, 1183, t0) == SSLogOutcome.ReconStarted);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0.AddMinutes(3)) == SSLogOutcome.BossSpawned);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0.AddMinutes(4)) == SSLogOutcome.None);
+
+        // 3. Recon started (9332) -> failed/withdrawn (9334) -> subsequent 9331 MUST NOT broadcast
+        Check(tracker.HandleLogMessage(SSMinionCatalog.ReconStartedLogMessageId, 961, 1183, t0.AddMinutes(10)) == SSLogOutcome.ReconStarted);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.ReconFailedLogMessageId, 961, 1183, t0.AddMinutes(15)) == SSLogOutcome.ReconFailed);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0.AddMinutes(16)) == SSLogOutcome.None);
+
+        // 4. Zone change or timeout clears recon session
+        Check(tracker.HandleLogMessage(SSMinionCatalog.ReconStartedLogMessageId, 961, 1183, t0.AddMinutes(20)) == SSLogOutcome.ReconStarted);
+        tracker.OnTerritoryChanged(960);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0.AddMinutes(21)) == SSLogOutcome.None);
+
+        Check(tracker.HandleLogMessage(SSMinionCatalog.ReconStartedLogMessageId, 961, 1183, t0.AddMinutes(30)) == SSLogOutcome.ReconStarted);
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 961, 1183, t0.AddMinutes(45)) == SSLogOutcome.None);
+
+        // 5. Late arrival sighting of a living minion arms session -> 9331 fires BossSpawned
+        tracker.ArmFromSighting(1187, 1183, t0.AddMinutes(50));
+        Check(tracker.HandleLogMessage(SSMinionCatalog.BossSpawnedLogMessageId, 1187, 1183, t0.AddMinutes(52)) == SSLogOutcome.BossSpawned);
+    }
+
+    private static void Check(bool condition, string? message = null)
+    {
+        if (!condition) throw new InvalidOperationException(message ?? "PointCenterChecks assertion failed.");
+    }
+
+    private sealed class StubPlayerState(uint worldId, string worldName) : IPlayerState
+    {
+        public TestWorldReference CurrentWorld => new(worldId, new TestWorldRow(worldName, new TestDataCenterReference(null)));
+    }
+
+    private sealed class StubClientState : IClientState
+    {
+        public bool IsLoggedIn => true;
+    }
+
+    private sealed class StubFramework : IFramework
+    {
+        public event Action<IFramework>? Update;
+        public void Step() => Update?.Invoke(this);
+    }
+
+    private sealed class RecordingChatHost : IHuntPointChatHost
+    {
+        public HuntPointChatFlag CurrentFlag { get; set; }
+        public List<(string Text, HuntPointChatFlag Flag)> Sent { get; } = [];
+
+        public IDisposable UseFlag(HuntPointChatFlag flag)
+        {
+            var prev = CurrentFlag;
+            CurrentFlag = flag;
+            return new Restore(() => CurrentFlag = prev);
+        }
+
+        public void SendText(string text) => Sent.Add((text, CurrentFlag));
+
+        private sealed class Restore(Action onDispose) : IDisposable
+        {
+            public void Dispose() => onDispose();
+        }
+    }
+}

@@ -120,7 +120,7 @@ public partial class HuntTrainUI
         ImGui.TableNextRow();
         ImGui.TableSetColumnIndex(0);
 
-        string finder = _isS ? "狭缝点位" : "找怪";
+        string finder = _isS ? "点位中心" : "找怪";
         string otherRank = _isS ? "A车" : "S车";
         var neutral = new TrainTheme(TrainButtonTone.Neutral);
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(4, compact ? 3 : 5) * scale);

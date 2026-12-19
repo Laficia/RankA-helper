@@ -38,6 +38,34 @@ namespace HuntHelper
             try { Save(); }
             catch { RiftMacro = previous; throw; }
         }
+        public bool SSMinionListenEnabled { get; set; } = true;
+        public bool SSMinionAutoBroadcast { get; set; } = false;
+        public string SSMinionMacro { get; set; } = Utilities.SSMinionCatalog.DefaultMacro;
+        public bool SSBossAutoBroadcast { get; set; } = true;
+        public string SSBossMacro { get; set; } = Utilities.SSMinionCatalog.DefaultBossMacro;
+        public string RiftDcFilter { get; set; } = string.Empty;
+        public string AfkSpotDcFilter { get; set; } = string.Empty;
+        public bool AfkSpotIncludeSoon { get; set; } = true;
+        public string KirlirgerDcFilter { get; set; } = string.Empty;
+        public bool PointCenterDcInitialized { get; set; }
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<uint> PointCenterTabOrder { get; set; } = new();
+
+        public void SaveSSMinionMacro(string text)
+        {
+            var previous = SSMinionMacro;
+            SSMinionMacro = text;
+            try { Save(); }
+            catch { SSMinionMacro = previous; throw; }
+        }
+
+        public void SaveSSBossMacro(string text)
+        {
+            var previous = SSBossMacro;
+            SSBossMacro = text;
+            try { Save(); }
+            catch { SSBossMacro = previous; throw; }
+        }
         public bool ConvertTextMapCoordinates { get; set; } = true;
         public bool SonarSyncAKills { get; set; } = true;
         public bool SonarSyncSKills { get; set; } = true;

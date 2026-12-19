@@ -290,7 +290,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
             new("清空当前标签", new(NativeTrainAction.Clear, snapshot.World)),
             new("清除全部记录", new(NativeTrainAction.ClearAll, snapshot.World)),
         };
-        if (sRank) choices.Insert(3, new("狭缝点位", new(NativeTrainAction.NarrowRift, snapshot.World)));
+        if (sRank) choices.Insert(3, new("点位中心", new(NativeTrainAction.NarrowRift, snapshot.World)));
         choices.Add(new(sRank ? "切换到 A 车" : "切换到 S 车", new(NativeTrainAction.OtherRank, snapshot.World)));
         var scale = InternalAddon == null ? 1 : MathF.Max(.1f, InternalAddon->Scale);
         var anchor = more.ScreenPosition + new Vector2(0, (more.Height + 3) * scale);
@@ -495,8 +495,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
 
         // Top toolbar
         var sStopping = snapshot.Rank == "S" && snapshot.Moving && !snapshot.Patrol;
-        finder!.String = snapshot.Rank == "A" ? "找怪" : sStopping ? "停止移动" : "狭缝点位";
-        finder.TextTooltip = snapshot.Rank == "A" ? "打开或关闭 A 怪找怪窗口" : sStopping ? "停止当前自动移动" : "打开或关闭狭缝点位窗口";
+        finder!.String = snapshot.Rank == "A" ? "找怪" : sStopping ? "停止移动" : "点位中心";
+        finder.TextTooltip = snapshot.Rank == "A" ? "打开或关闭 A 怪找怪窗口" : sStopping ? "停止当前自动移动" : "打开或关闭点位中心窗口";
         finder.IsVisible = true;
         NativeUiStyle.StyleButton(finder, enabled: true, active: snapshot.Patrol || sStopping);
         NativeUiStyle.StyleButton(huntMap!, enabled: true);

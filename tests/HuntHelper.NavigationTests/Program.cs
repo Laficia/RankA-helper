@@ -79,6 +79,47 @@ internal static class Program
         {using var f=new Fixture(); Check(f.Manager.TryMoveTo(f.Mob)); f.Objects.LocalPlayer!.Position=f.LastDestination; f.NativeStop(); f.Framework.Tick(); Check(!f.Manager.OwnsMovement&&!f.Manager.Interrupted&&f.StopRequests==0);});
         Run("Dispose cancels native pending work and removes update handler",()=>
         {using var f=new Fixture(); Check(f.Manager.TryMoveTo(f.Mob)); f.Manager.Dispose(); f.Framework.Tick(); Check(f.Framework.SubscriberCount==0&&f.StopRequests==1&&f.MoveRequests==1);});
+        Run("Navex is preferred automatically over vnavmesh when loaded and falls back to vnavmesh when disabled", () =>
+        {
+            using var f = new Fixture();
+            ulong activePlan = 0;
+            int nxMoveCalls = 0, nxStopCalls = 0, nxReleaseCalls = 0;
+            int nxState = 3; // Moving
+            var nxPath = new List<Vector3> { new(10, 2, 10), f.Mob.WorldPosition!.Value };
+            f.Plugin.At("Navex.Nav.IsReady").Function = (Func<bool>)(() => true);
+            f.Plugin.At("Navex.Move.CurrentPlanID").Function = (Func<ulong>)(() => activePlan);
+            f.Plugin.At("Navex.Move.To").Function = (Func<Vector3, int, float, ulong>)((dest, mode, tol) =>
+            {
+                nxMoveCalls++;
+                activePlan = 42;
+                nxState = 3;
+                return activePlan;
+            });
+            f.Plugin.At("Navex.Plan.GetInfo").Function = (Func<ulong, ValueTuple<int, int, int, int, int, Vector3?, List<Vector3>>>)(id =>
+                (nxState, 1, 0, nxPath.Count, 0, f.Mob.WorldPosition, nxPath));
+            f.Plugin.At("Navex.Move.Stop").Action = (Action)(() => { nxStopCalls++; activePlan = 0; nxState = 6; });
+            f.Plugin.At("Navex.Plan.Release").Action = (Action<ulong>)(_ => nxReleaseCalls++);
+
+            Check(f.Manager.ActiveEngineName == "Navex");
+            Check(f.Manager.TryMoveTo(f.Mob) && nxMoveCalls == 1 && f.MoveRequests == 0);
+            var owned = f.Manager.GetOwnedPath(out var ownedStatus);
+            Check(owned.Count == 2 && ownedStatus.Contains("Navex"));
+            f.Manager.Stop();
+            Check(nxStopCalls == 1 && nxReleaseCalls == 1 && f.StopRequests == 0 && !f.Manager.OwnsMovement);
+
+            // Arrival transitions cleanly without interruption
+            Check(f.Manager.TryMoveTo(f.Mob) && nxMoveCalls == 2);
+            nxState = 5; // Arrived
+            activePlan = 0;
+            f.Framework.Tick();
+            Check(!f.Manager.OwnsMovement && !f.Manager.Interrupted && nxReleaseCalls == 2);
+
+            // Unloading Navex immediately falls back to vnavmesh
+            f.Plugin.At("Navex.Nav.IsReady").Function = null;
+            Check(f.Manager.ActiveEngineName == "vnavmesh");
+            Check(f.Manager.TryMoveTo(f.Mob) && f.MoveRequests == 1);
+            Check(VnavmeshPendingStop.IsStopCommand("/nx stop") && VnavmeshPendingStop.IsStopCommand("/navex stop") && VnavmeshPendingStop.IsStopCommand("/vnav stop"));
+        });
         Console.WriteLine($"{passed} passed, {failed} failed");return failed==0?0:1;
     }
     private static void Check(bool value){if(!value)throw new Exception("Navigation assertion failed");}

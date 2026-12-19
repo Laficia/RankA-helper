@@ -1,4 +1,7 @@
+using HuntHelper.Managers.Hunts.Models;
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 
 namespace HuntHelper.Utilities;
@@ -95,6 +98,100 @@ public sealed class HuntPointMacroSettings
     internal List<string>? STrainTemplateOrder { get; set; }
     public float? STrainLabelWidthRatio { get; set; }
     public int DefaultsVersion { get; set; }
+
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public List<HuntTrigger> TriggerPresets { get; set; } = new();
+
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public List<HuntTrigger> TriggerHistory { get; set; } = new();
+
+    public const int MaxTriggerHistoryEntries = 40;
+
+    public static bool SameTrigger(HuntTrigger a, HuntTrigger b) =>
+        a.WorldId == b.WorldId &&
+        string.Equals(a.Name.Trim(), b.Name.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    public bool RecordTriggerHistory(IEnumerable<HuntTrigger> people, int maxEntries = MaxTriggerHistoryEntries)
+    {
+        TriggerHistory ??= new();
+        var list = new List<HuntTrigger>();
+        foreach (var raw in people)
+        {
+            if (raw == null || raw.WorldId == 0 || string.IsNullOrWhiteSpace(raw.WorldName) ||
+                !HuntTrigger.IsValidName(raw.Name))
+                continue;
+            list.Add(new HuntTrigger(raw.Name.Trim(), raw.WorldId, raw.WorldName.Trim()));
+        }
+        if (list.Count == 0) return false;
+
+        var changed = false;
+        // Reverse so the first person in recipients ends up at the very top of history
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var entry = list[i];
+            var existingIdx = TriggerHistory.FindIndex(x => x != null && SameTrigger(x, entry));
+            if (existingIdx == 0 && TriggerHistory[0] == entry) continue;
+            if (existingIdx >= 0) TriggerHistory.RemoveAt(existingIdx);
+            TriggerHistory.Insert(0, entry);
+            changed = true;
+        }
+        var cap = Math.Max(1, maxEntries);
+        if (TriggerHistory.Count > cap)
+        {
+            TriggerHistory.RemoveRange(cap, TriggerHistory.Count - cap);
+            changed = true;
+        }
+        return changed;
+    }
+
+    public bool AddTriggerPreset(HuntTrigger person)
+    {
+        TriggerPresets ??= new();
+        if (person == null || person.WorldId == 0 || string.IsNullOrWhiteSpace(person.WorldName) ||
+            !HuntTrigger.IsValidName(person.Name))
+            return false;
+        var clean = new HuntTrigger(person.Name.Trim(), person.WorldId, person.WorldName.Trim());
+        if (TriggerPresets.Any(x => x != null && SameTrigger(x, clean)))
+            return false;
+        TriggerPresets.Add(clean);
+        return true;
+    }
+
+    public bool MoveTriggerPreset(int fromIndex, int toIndex)
+    {
+        TriggerPresets ??= new();
+        if (fromIndex < 0 || fromIndex >= TriggerPresets.Count ||
+            toIndex < 0 || toIndex >= TriggerPresets.Count || fromIndex == toIndex)
+            return false;
+        var item = TriggerPresets[fromIndex];
+        TriggerPresets.RemoveAt(fromIndex);
+        TriggerPresets.Insert(toIndex, item);
+        return true;
+    }
+
+    public bool RemoveTriggerPreset(int index)
+    {
+        TriggerPresets ??= new();
+        if (index < 0 || index >= TriggerPresets.Count) return false;
+        TriggerPresets.RemoveAt(index);
+        return true;
+    }
+
+    public bool RemoveTriggerHistory(int index)
+    {
+        TriggerHistory ??= new();
+        if (index < 0 || index >= TriggerHistory.Count) return false;
+        TriggerHistory.RemoveAt(index);
+        return true;
+    }
+
+    public bool ClearTriggerHistory()
+    {
+        TriggerHistory ??= new();
+        if (TriggerHistory.Count == 0) return false;
+        TriggerHistory.Clear();
+        return true;
+    }
 
     public bool UpgradeLegacyDefaults(bool isFreshInstall = false)
     {
