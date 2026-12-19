@@ -97,7 +97,9 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private readonly HuntDeathMonitor _deaths = new();
     private readonly HuntDeathMonitor _sDeaths = new();
     private readonly TrainManager? _sTrains;
-    private long _nextTick, _nextAction, _nextDeath, _takeoffUntil, _nextSlowVoxelLog;
+    private long _nextTick, _nextAction, _nextDeath, _takeoffStarted, _nextSlowVoxelLog, _lastMovedAt;
+    private Vector3 _lastObservedPos;
+    private bool _hasObservedPos;
     private bool _disposed;
     public PatrolSession Session { get; }
     public DRPatrolPreview? Preview
@@ -418,6 +420,7 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
                 return;
             }
             _nextTick = now + 250;
+            UpdateMotionTracker(now);
             if (_crystalTravel.Busy)
             {
                 try
@@ -494,6 +497,31 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     private CombatTravelOrigin TravelOrigin(PatrolContext context) =>
         new(_player.IsLoaded ? _player.ContentId : 0, context.World, context.Territory, context.Instance);
 
+    private void UpdateMotionTracker(long now)
+    {
+        var lp = _objects.LocalPlayer;
+        if (lp == null || !NavigationRules.IsFinite(lp.Position))
+        {
+            _hasObservedPos = false;
+            return;
+        }
+        var pos = lp.Position;
+        if (_hasObservedPos && Vector3.DistanceSquared(pos, _lastObservedPos) > 0.0225f) // > 0.15m in 250ms
+            _lastMovedAt = now;
+        _lastObservedPos = pos;
+        _hasObservedPos = true;
+    }
+
+    private bool IsRecentlyMoving() =>
+        _hasObservedPos && Environment.TickCount64 - _lastMovedAt < 350;
+
+    public bool ReadyToTeleport =>
+        Context.Ready && !Context.InCombat && !Context.Dead && !VisitingWorld &&
+        !_condition[ConditionFlag.Casting] && !_condition[ConditionFlag.BetweenAreas] &&
+        !_condition[ConditionFlag.BetweenAreas51] && !IsRecentlyMoving() && TeleportActionReady();
+
+    public bool IsTeleportCasting => _condition[ConditionFlag.Casting];
+
     private static unsafe bool TeleportActionReady()
     {
         var actions = ActionManager.Instance();
@@ -510,7 +538,8 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
             return;
         }
         var ready = context.LoggedIn && context.Ready && !VisitingWorld;
-        var canTeleport = ready && !context.InCombat && !context.Dead && TeleportActionReady();
+        var canTeleport = ready && !context.InCombat && !context.Dead &&
+            !_condition[ConditionFlag.Casting] && !IsRecentlyMoving() && TeleportActionReady();
         if (HasQueuedTeleport)
         {
             var valid = context.LoggedIn && AreaReady && !context.Dead && !Session.Active && !_navigation.OwnsMovement &&
@@ -643,8 +672,10 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool ResolvePoint(PatrolRoute route, PatrolPoint point, out Vector3 destination)
     {
         destination = point.Position ?? default;
-        if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out _)) return false;
-        if (_condition[ConditionFlag.InFlight])
+        var preferFlight = _condition[ConditionFlag.InFlight] ||
+            (Session.WantsFlight && _condition[ConditionFlag.Mounted] && Control.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly);
+        if (!point.Position.HasValue && !_navigation.TryResolvePatrolPointWithFallback(route.MapId, point.MapPosition, preferFlight, out destination, out _)) return false;
+        if (preferFlight)
             destination = _navigation.CoverageNavigationReady
                 ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
                 : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
@@ -769,32 +800,40 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
         var world = _trains.GetCurrentWorld();
         var probe = new HuntTrainMob("找怪扫描点", 0, c.Territory, c.Map, c.Instance, "", Vector2.Zero,
             DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, c.Position);
-        // After a zone transition the UI's cached availability may still describe the old mesh.
-        var navigationReason = _navigation.GetDisabledReason(probe, refresh: Session.RouteMode == PatrolRouteMode.Preset);
+        // Always check live mesh state after transitions so cached readiness from a previous zone cannot trigger a false failure.
+        var navigationReason = _navigation.GetDisabledReason(probe, refresh: true);
         if (navigationReason.Length > 0) { message = $"等待导航就绪：{navigationReason}"; return false; }
         message = "等待坐骑准备";
-        if (!mount) return true;
+        if (!mount) { _takeoffStarted = 0; return true; }
         if (_condition[ConditionFlag.Mounted])
         {
             // DR mounts, verifies flight access and lets Path.MoveTo(fly: true)
             // take off. No additional HHT jump, altitude or takeoff delay.
             if (_coverageRange.Active) return CoverageMountError.Length == 0;
-            if (!takeoff || _condition[ConditionFlag.InFlight]) return true;
-            if (Environment.TickCount64 < _takeoffUntil) { message = "等待起飞状态确认"; return false; }
+            if (!takeoff || _condition[ConditionFlag.InFlight]) { _takeoffStarted = 0; return true; }
             if (Control.GetFlightAllowedStatus() != Control.FlightAllowedStatus.CanFly)
             {
+                _takeoffStarted = 0;
                 if (_coverageRange.Active) { message = "DR 覆盖模式需要当前地图已解锁飞行，请解锁后重试"; return false; }
                 return true;
             }
-            message = "正在起飞";
-            if (Environment.TickCount64 >= _nextAction)
+            var now = Environment.TickCount64;
+            if (_takeoffStarted == 0) _takeoffStarted = now;
+            // After a brief double-jump attempt (~2.4s), hand off to vnavmesh with fly:true so low eaves or jump timing never trap the player hopping in place.
+            if (now - _takeoffStarted >= 2400)
             {
-                _nextAction = Environment.TickCount64 + 1500;
-                _takeoffUntil = Environment.TickCount64 + 2500;
+                _takeoffStarted = 0;
+                return true;
+            }
+            message = "正在起飞";
+            if (now >= _nextAction)
+            {
+                _nextAction = now + 350;
                 if (ActionManager.Instance() != null) ActionManager.Instance()->UseAction(ActionType.GeneralAction, 2);
             }
             return false;
         }
+        _takeoffStarted = 0;
         if (!_condition[ConditionFlag.Casting] && Environment.TickCount64 >= _nextAction)
         { _nextAction = Environment.TickCount64 + (_coverageRange.Active ? 1000 : 1500); if (ActionManager.Instance() != null) ActionManager.Instance()->UseAction(ActionType.GeneralAction, 9); }
         return false;
@@ -803,15 +842,17 @@ public sealed class HuntAutomationManager : IPatrolHost, IDisposable
     public bool Move(PatrolRoute route, PatrolPoint point, out Vector3 destination, out string error)
     {
         destination = point.Position ?? default; error = string.Empty;
-        if (!point.Position.HasValue && !_navigation.TryResolvePatrolPoint(route.MapId, point.MapPosition, out destination, out error)) return false;
-        if (!point.IsObservationPoint && _condition[ConditionFlag.InFlight])
+        var canFly = _condition[ConditionFlag.InFlight] ||
+            (Session.WantsFlight && _condition[ConditionFlag.Mounted] && Control.GetFlightAllowedStatus() == Control.FlightAllowedStatus.CanFly);
+        if (!point.Position.HasValue && !_navigation.TryResolvePatrolPointWithFallback(route.MapId, point.MapPosition, canFly, out destination, out error)) return false;
+        if (!point.IsObservationPoint && canFly)
             destination = _navigation.CoverageNavigationReady
                 ? _navigation.LiftFlightPoint(destination, PatrolTravelPlanner.FlightClearance(route.TerritoryId))
                 : PatrolTravelPlanner.FlightTarget(route.TerritoryId, destination, true);
         var world = _trains.GetCurrentWorld();
         var target = new HuntTrainMob("找怪扫描点", 0, route.TerritoryId, route.MapId, Context.Instance, route.Name,
             point.MapPosition, DateTime.UtcNow, false, world.WorldID, world.WorldName, world.DataCenterName, destination);
-        if (_navigation.TryMoveTo(target)) return true;
+        if (_navigation.TryMoveTo(target, fly: canFly)) return true;
         error = _navigation.LastMessage;
         return false;
     }

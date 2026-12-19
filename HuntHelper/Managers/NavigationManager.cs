@@ -298,6 +298,85 @@ public sealed class NavigationManager : IDisposable
         catch (Exception ex) { error = ex.Message; return false; }
     }
 
+    /// <summary>
+    /// Resolves a 2D preset patrol point by first running the strict local floor probes,
+    /// then widening the search radius and finally falling back to the flight voxel grid
+    /// when a 2D map coordinate rounds onto a cliff, rock, tree or water edge.
+    /// </summary>
+    public bool TryResolvePatrolPointWithFallback(uint mapId, Vector2 coordinates, bool preferFlight,
+        out Vector3 destination, out string error)
+    {
+        if (TryResolvePatrolPoint(mapId, coordinates, out destination, out error))
+            return true;
+        if (error.Contains("网格尚未就绪") || error.Contains("需要地图数据"))
+            return false;
+
+        try
+        {
+            var map = _dataManager.GetExcelSheet<Map>().GetRowOrDefault(mapId);
+            if (map == null || map.Value.SizeFactor == 0 || !_ready.HasFunction || !_ready.InvokeFunc())
+                return false;
+            var origin = NavigationRules.FromHuntMapCoordinates(coordinates, map.Value.SizeFactor);
+            if (!NavigationRules.IsFinite(origin)) return false;
+
+            // Widened floor probes: 2D hunt coordinates have up to ~5-15m rounding drift on large zones.
+            if (_pointOnFloor.HasFunction)
+            {
+                foreach (var (radius, allowUnlandable, halfExtent) in new (float Radius, bool AllowUnlandable, float HalfExtent)[]
+                {
+                    (2f, false, 12f),
+                    (6f, false, 15f),
+                    (12f, false, 18f),
+                    (18f, true, 22f),
+                })
+                {
+                    foreach (var offset in WiderRing(radius))
+                    {
+                        var point = _pointOnFloor.InvokeFunc(origin + offset, allowUnlandable, halfExtent);
+                        if (point is not { } resolved || !NavigationRules.IsFinite(resolved)) continue;
+                        destination = resolved;
+                        error = string.Empty;
+                        return true;
+                    }
+                }
+            }
+
+            // Last-resort flight voxel lookup for flying patrol: stays near the preset horizontally
+            // and picks an open-sky observation point so one rocky 2D point never kills a multi-world run.
+            if (preferFlight && _nearestFlightPoint.HasFunction)
+            {
+                var refY = _objectTable.LocalPlayer is { } lp && NavigationRules.IsFinite(lp.Position) ? lp.Position.Y : 0f;
+                var voxelProbe = new Vector3(origin.X, refY, origin.Z);
+                var voxel = _nearestFlightPoint.InvokeFunc(voxelProbe, 40f, 512f);
+                if (voxel is { } resolved && NavigationRules.IsFinite(resolved))
+                {
+                    destination = resolved;
+                    error = string.Empty;
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        return false;
+    }
+
+    private static IEnumerable<Vector3> WiderRing(float radius)
+    {
+        var diag = radius / MathF.Sqrt(2f);
+        yield return Vector3.Zero;
+        yield return new Vector3(radius, 0, 0);
+        yield return new Vector3(-radius, 0, 0);
+        yield return new Vector3(0, 0, radius);
+        yield return new Vector3(0, 0, -radius);
+        yield return new Vector3(diag, 0, diag);
+        yield return new Vector3(-diag, 0, diag);
+        yield return new Vector3(diag, 0, -diag);
+        yield return new Vector3(-diag, 0, -diag);
+    }
+
     public string GetCoverageDisabledReason()
     {
         lock (_requestLock)

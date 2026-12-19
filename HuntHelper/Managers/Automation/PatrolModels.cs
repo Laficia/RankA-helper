@@ -102,6 +102,8 @@ public interface IPatrolHost
     string NavigationMessage { get; }
     bool Teleport(PatrolRoute route, out string error);
     bool Teleport(PatrolRoute route, PatrolTeleport? plan, out string error) => Teleport(route, out error);
+    bool ReadyToTeleport => true;
+    bool IsTeleportCasting => false;
     PatrolTeleport? PlanTeleport(PatrolRoute route, PatrolPoint point, PatrolOptions options) => null;
     bool ResolvePoint(PatrolRoute route, PatrolPoint point, out Vector3 destination)
     { destination = point.Position ?? default; return point.Position.HasValue; }

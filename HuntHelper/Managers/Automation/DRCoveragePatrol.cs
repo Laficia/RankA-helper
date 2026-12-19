@@ -40,6 +40,10 @@ public sealed class DRCoveragePatrol
     private bool _mountPrepared;
     private PatrolTeleport? _teleport;
     private long? _nearCrystalSince;
+    private long _teleportIssuedAt;
+    private int _teleportRetries;
+    private const int MaxTeleportRetries = 2;
+    private const long TeleportRetryIntervalMs = 6000;
     private enum FerryStage { None, ObserveDeparture, Sweep, ObserveSweep, Approach, Arrival }
     private enum RubySeaPriority { None, South, Northeast }
     private FerryStage _ferry;
@@ -153,7 +157,7 @@ public sealed class DRCoveragePatrol
         if (_ferry != FerryStage.None) { TickFerry(context, now); return; }
         if (State == PatrolState.Teleporting)
         {
-            _busySeen |= !context.Ready;
+            _busySeen |= !context.Ready || _host.IsTeleportCasting;
             if (!context.Ready) return;
             if (context.Territory != _route.TerritoryId || context.Map != _route.MapId || context.Instance != Instance)
             { Fail("水晶传送后地图或分线改变，已停止覆盖扫描"); return; }
@@ -164,18 +168,38 @@ public sealed class DRCoveragePatrol
             {
                 // A fast same-map load can fall between ticks. Only accept a
                 // distinct landing near the requested crystal, stable for 500 ms.
-                if (!(distance <= 30) || Vector2.Distance(PatrolTravelPlanner.Horizontal(_planningOrigin), crystal) <= 100)
+                if (distance <= 30 && Vector2.Distance(PatrolTravelPlanner.Horizontal(_planningOrigin), crystal) > 100)
+                {
+                    if (!_nearCrystalSince.HasValue || Vector3.DistanceSquared(_stable, context.Position) > 1)
+                    {
+                        _nearCrystalSince = now;
+                        _stable = context.Position;
+                        return;
+                    }
+                    if (now - _nearCrystalSince.Value < 500) return;
+                }
+                else
                 {
                     _nearCrystalSince = null;
+                    // Auto-retry if the teleport call was silently swallowed; fall back to direct flight if retries fail.
+                    if (!_host.IsTeleportCasting && _host.ReadyToTeleport &&
+                        now - _teleportIssuedAt >= TeleportRetryIntervalMs)
+                    {
+                        if (_teleportRetries < MaxTeleportRetries)
+                        {
+                            _teleportRetries++;
+                            _teleportIssuedAt = now;
+                            if (_host.Teleport(_route, _teleport, out _))
+                                Message = $"DR 覆盖扫描：未检测到传送读条，自动重试（{_teleportRetries}/{MaxTeleportRetries}）";
+                            return;
+                        }
+                        ResetPlanning();
+                        _started = now;
+                        State = PatrolState.PreparingMove;
+                        Message = "DR 覆盖扫描：同图水晶传送未响应，改为直接飞行";
+                    }
                     return;
                 }
-                if (!_nearCrystalSince.HasValue || Vector3.DistanceSquared(_stable, context.Position) > 1)
-                {
-                    _nearCrystalSince = now;
-                    _stable = context.Position;
-                    return;
-                }
-                if (now - _nearCrystalSince.Value < 500) return;
             }
             else if (!(distance <= 100)) return;
             Observe(context.Position, now);
@@ -396,10 +420,15 @@ public sealed class DRCoveragePatrol
         Anchor = plan.Anchor;
         if (plan.Crystal is { } crystal)
         {
+            if (!_host.ReadyToTeleport)
+            {
+                Message = $"DR 覆盖扫描：等待角色停稳后传送至{crystal.Crystal.Name}";
+                return;
+            }
             var direct = MathF.Sqrt(DRCoveragePlanner.DistanceSquared(context.Position, plan.Destination)) / 12;
             _teleport = new(crystal.Crystal, crystal.Position, direct, plan.Seconds);
             if (!_host.Teleport(_route, _teleport, out var error)) { Fail(error); return; }
-            _busySeen = false; _nearCrystalSince = null; _started = now; State = PatrolState.Teleporting;
+            _busySeen = false; _nearCrystalSince = null; _teleportRetries = 0; _teleportIssuedAt = now; _started = now; State = PatrolState.Teleporting;
             Message = $"DR 覆盖扫描：正常传送至{crystal.Crystal.Name}，确认到达后重新规划";
             return;
         }

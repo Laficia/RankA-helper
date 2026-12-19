@@ -93,6 +93,30 @@ internal static class PatrolFloorChecks
                 Check(ring.Select(p => (MathF.Sign(p.X - 681), MathF.Sign(p.Z + 276.5f))).Distinct().Count() == 8);
             }
         });
+
+        run("Preset fallback resolves drifted 2D points via wider floor probes or flight voxel without failing unready meshes", () =>
+        {
+            using var f = new Fixture();
+            var kozamaPoint3 = new Vector2(9.5f, 7.85f);
+            var raw = NavigationRules.FromHuntMapCoordinates(kozamaPoint3, 100);
+            var driftedFloor = new Vector3(raw.X - 12f, 1.22f, raw.Z);
+            f.Plugin.At(Floor).Function = (Func<Vector3, bool, float, Vector3?>)((p, _, _) =>
+                MathF.Abs(p.X - (raw.X - 12f)) < 0.01f && MathF.Abs(p.Z - raw.Z) < 0.01f ? driftedFloor : null);
+            Check(f.Manager.TryResolvePatrolPointWithFallback(f.Client.MapId, kozamaPoint3, preferFlight: true, out var resolved, out var err));
+            Check(resolved == driftedFloor && err.Length == 0);
+
+            // When all floor probes miss (e.g. deep water/cliff), flight patrol falls back to nearest flight voxel.
+            f.Plugin.At(Floor).Function = (Func<Vector3, bool, float, Vector3?>)((_, _, _) => null);
+            var skyPoint = new Vector3(raw.X - 15f, 18f, raw.Z + 2.5f);
+            f.Plugin.At("vnavmesh.Query.Voxel.NearestPoint").Function = (Func<Vector3, float, float, Vector3?>)((_, _, _) => skyPoint);
+            Check(f.Manager.TryResolvePatrolPointWithFallback(f.Client.MapId, kozamaPoint3, preferFlight: true, out resolved, out err));
+            Check(resolved == skyPoint && err.Length == 0);
+
+            // Unready mesh still fails fast so PatrolSession waits instead of querying empty geometry.
+            f.Ready = false;
+            Check(!f.Manager.TryResolvePatrolPointWithFallback(f.Client.MapId, kozamaPoint3, preferFlight: true, out _, out err));
+            Check(err.Contains("网格尚未就绪"));
+        });
     }
 
     private static List<Vector3> Observe(Fixture f, Func<Vector3, Vector3?> query)

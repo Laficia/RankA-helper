@@ -14,6 +14,8 @@ internal sealed class HuntCrystalTravel(Func<IPatrolWorldTravel> selectedProvide
     private Request? pending;
     private CombatRequest? queued;
     private long? idleSince;
+    private int dispatchRetries;
+    private long nextDispatchAt;
 
     public bool Busy => pending != null || queued != null;
     public HuntTrainMob? QueuedRecord => queued?.Record;
@@ -60,6 +62,8 @@ internal sealed class HuntCrystalTravel(Func<IPatrolWorldTravel> selectedProvide
         }
 
         idleSince = null;
+        dispatchRetries = 0;
+        nextDispatchAt = 0;
         pending = new(world, crystal, now + 600_000, provider, dispatch ?? teleport, record);
         Status = $"{provider.Name} 正在前往「{world.WorldName}」，到服后传送水晶";
         return true;
@@ -107,11 +111,29 @@ internal sealed class HuntCrystalTravel(Func<IPatrolWorldTravel> selectedProvide
             return;
         }
         idleSince = null;
-        if (!canTeleport) return;
+        if (!canTeleport || now < nextDispatchAt) return;
 
+        if (request.Dispatch(request.Crystal))
+        {
+            pending = null;
+            dispatchRetries = 0;
+            nextDispatchAt = 0;
+            request.Provider.ReleaseOwnedRequest();
+            Status = $"已发起「{request.World.WorldName}」的水晶传送";
+            return;
+        }
+        if (dispatchRetries < 3)
+        {
+            dispatchRetries++;
+            nextDispatchAt = now + 1500;
+            Status = $"到服后水晶传送繁忙，稍后自动重试（{dispatchRetries}/3）";
+            return;
+        }
         pending = null;
+        dispatchRetries = 0;
+        nextDispatchAt = 0;
         request.Provider.ReleaseOwnedRequest();
-        Send(request.Crystal, request.World.WorldName, request.Dispatch);
+        Status = "水晶传送未能发起，请检查水晶解锁与角色状态";
     }
 
     public void CancelContinuation()
@@ -128,6 +150,8 @@ internal sealed class HuntCrystalTravel(Func<IPatrolWorldTravel> selectedProvide
         queued = null;
         pending?.Provider.ReleaseOwnedRequest();
         pending = null;
+        dispatchRetries = 0;
+        nextDispatchAt = 0;
         Status = status;
     }
 }
