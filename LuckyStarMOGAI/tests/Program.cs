@@ -98,6 +98,7 @@ count+=BRankChecks.Run();
 count+=RecoveryRouteChecks.Run();
 count+=PositionChecks.Run();
 count+=NavigationRouterChecks.Run();
+count+=GateAndFeatureChecks.Run();
 FFXIVClientStructs.FFXIV.Client.Game.ActionManager.ReleaseTestMemory();
 Console.WriteLine($"ALL {count} CHECKS PASSED");
 

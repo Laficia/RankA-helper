@@ -81,7 +81,7 @@ internal sealed class FarmNavigationRecovery(IFarmHost host)
         if (!running)
         {
             if (sawRunning || now - submittedAt >= 1500)
-                return Finish(NavigationStep.Cancelled, "寻路已停止或未找到路线");
+                return Finish(NavigationStep.Cancelled, host.LastNavigationTermination ?? "寻路已停止或未找到路线");
             return step;
         }
         sawRunning = true;

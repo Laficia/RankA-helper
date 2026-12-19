@@ -119,13 +119,25 @@ internal sealed class CombatPositioning(IFarmHost host)
         forward.Y = 0;
         forward = forward.LengthSquared() < .01f ? Vector3.UnitZ : Vector3.Normalize(forward);
         var side = new Vector3(-forward.Z, 0, forward.X);
+        Vector3? fallback = null;
         while (sideAttempts < 2)
         {
             var candidate = player + forward * .65f + side * (sideAttempts++ == 0 ? 2f : -2.8f);
             if (host.NavigationPoint(candidate, false) is not { } valid || !FarmSession.Finite(valid) ||
                 Math.Abs(valid.Y - player.Y) > 1 || Vector3.Distance(valid, candidate) > 1.2f ||
                 Vector3.Distance(valid, player) is < 1 or > 3.8f) continue;
+            var los = host.HasGroundLineOfSight(valid, enemy);
+            if (los == false)
+            {
+                fallback ??= valid;
+                continue;
+            }
             point = valid;
+            return true;
+        }
+        if (fallback is { } backup)
+        {
+            point = backup;
             return true;
         }
         point = default;

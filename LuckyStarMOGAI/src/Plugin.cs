@@ -16,7 +16,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly System.Collections.Generic.List<string> registeredCommands = [];
     public static Configuration Configuration = null!;
     public readonly WindowSystem WindowSystem = new("LuckyStarMOGAI");
+    private readonly FarmGateClient gateClient;
     private MainWindow MainWindow { get; init; }
+    private MiniHudWindow MiniHudWindow { get; init; }
     private readonly ICallGateProvider<string> status;
     private readonly ICallGateProvider<string, bool> resume;
 
@@ -27,12 +29,16 @@ public sealed class Plugin : IDalamudPlugin
         Configuration = Svc.PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         Configuration.Initialize(Svc.PluginInterface);
 
-        MainWindow = new MainWindow();
+        gateClient = new FarmGateClient(Svc.PluginInterface.ConfigDirectory.FullName);
+        MainWindow = new MainWindow(gateClient);
+        MiniHudWindow = new MiniHudWindow(MainWindow.Controller, ToggleMainUI);
+
         status = Svc.PluginInterface.GetIpcProvider<string>("LuckyStarMOGAI.GetStatus");
         status.RegisterFunc(MainWindow.StatusJson);
         resume = Svc.PluginInterface.GetIpcProvider<string, bool>("LuckyStarMOGAI.ResumeFromCheckpoint");
         resume.RegisterFunc(MainWindow.ResumeFromCheckpoint);
         WindowSystem.AddWindow(MainWindow);
+        WindowSystem.AddWindow(MiniHudWindow);
 
         RegisterCommand(CommandName);
         RegisterCommand(LegacyCommandName);
@@ -51,6 +57,7 @@ public sealed class Plugin : IDalamudPlugin
         status.UnregisterFunc();
         resume.UnregisterFunc();
         MainWindow.Dispose();
+        gateClient.Dispose();
         foreach (var command in registeredCommands) Svc.Commands.RemoveHandler(command);
         registeredCommands.Clear();
         ECommonsMain.Dispose();
@@ -59,7 +66,7 @@ public sealed class Plugin : IDalamudPlugin
     private void RegisterCommand(string command)
     {
         if (Svc.Commands.AddHandler(command, new CommandInfo(OnCommand)
-        { HelpMessage = "打开窗口；start 开始农怪；b [次数] 开始当前地图 B 怪巡航；stop 停止；nav 查看寻路引擎；status 查看状态；help 帮助" }))
+        { HelpMessage = "打开窗口；start 开始农怪；b [次数] 开始当前地图 B 怪巡航；stop 停止；hud 切换迷你悬浮条；nav 查看寻路引擎；status 查看状态；help 帮助" }))
             registeredCommands.Add(command);
         else Svc.Log.Warning($"LuckyStarMOGAI：{command} 已被其他插件占用；请停用原版 LuckyStar 后重载本插件。");
     }
@@ -77,6 +84,13 @@ public sealed class Plugin : IDalamudPlugin
             MainWindow.StartSelected();
             return;
         }
+        if (trimmed.Equals("hud", StringComparison.OrdinalIgnoreCase))
+        {
+            Configuration.ShowMiniHud = !Configuration.ShowMiniHud;
+            Configuration.Save();
+            Svc.Chat.Print($"[LuckyStarMOGAI] 迷你悬浮状态条已{(Configuration.ShowMiniHud ? "开启" : "关闭")}");
+            return;
+        }
         if (trimmed.Equals("status", StringComparison.OrdinalIgnoreCase))
         {
             Svc.Chat.Print("[LuckyStarMOGAI] " + MainWindow.StatusJson());
@@ -89,7 +103,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         if (trimmed.Equals("help", StringComparison.OrdinalIgnoreCase))
         {
-            Svc.Chat.Print("[LuckyStarMOGAI] 可用命令：/luckystar 打开窗口 | start 开始上次农怪 | b [次数] 开始当前图 B 怪巡航 | stop 停止 | nav 查看当前寻路引擎 | status 查看状态 JSON");
+            Svc.Chat.Print("[LuckyStarMOGAI] 可用命令：/luckystar 打开窗口 | start 开始上次农怪 | b [次数] 开始当前图 B 怪巡航 | stop 停止 | hud 切换迷你悬浮条 | nav 查看当前寻路引擎 | status 查看状态 JSON");
             return;
         }
         if (trimmed.Equals("b", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("b ", StringComparison.OrdinalIgnoreCase))

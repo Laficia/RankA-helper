@@ -28,6 +28,8 @@ public interface IFarmHost
     bool PathRunning => NavigationBusy;
     string NavigationEngineName => "Navex / vnavmesh";
     bool PreferHostFlight => false;
+    string? LastNavigationTermination => null;
+    bool? HasGroundLineOfSight(Vector3 from, Vector3 to) => null;
     Vector3? NavigationPoint(Vector3 candidate, bool fly) => null;
     void ReportNavigation(string message) { }
     AttackReach ProbeAttack(FarmMob mob) => AttackReach.Unknown;

@@ -27,6 +27,7 @@ internal sealed class BRankPatrol(IBRankHost host)
     private readonly FarmNavigationRecovery navigation = new(host);
     private readonly CombatPositioning positioning = new(host);
     private readonly Dictionary<uint, int> kills = [];
+    private readonly Dictionary<uint, int> goals = [];
     private readonly HashSet<int> pending = [];
     private readonly List<int> route = [];
     private readonly Dictionary<ulong, long> retryAfter = [];
@@ -54,6 +55,8 @@ internal sealed class BRankPatrol(IBRankHost host)
     public FarmScope Scope { get; private set; }
     public int Laps { get; private set; }
     public int KillGoal { get; private set; }
+    public int GoalFor(uint nameId) => goals.GetValueOrDefault(nameId, KillGoal);
+    public IReadOnlyDictionary<uint, int> GoalMap => goals;
     public int CoveredCount => covered;
     public int PendingCount => pending.Count;
     public int TotalPointCount => mapPoints.Length;
@@ -66,11 +69,19 @@ internal sealed class BRankPatrol(IBRankHost host)
 
     public bool Start(BRankMap map, IReadOnlyCollection<uint> names, int killGoal)
     {
-        if (Running) return false;
         if (killGoal <= 0) return Reject("请输入大于 0 的击杀次数");
+        var mapGoals = new Dictionary<uint, int>(names.Count);
+        foreach (var id in names) mapGoals[id] = killGoal;
+        return Start(map, mapGoals);
+    }
+
+    public bool Start(BRankMap map, IReadOnlyDictionary<uint, int> markGoals, IReadOnlyDictionary<uint, int>? restoredKills = null)
+    {
+        if (Running) return false;
+        if (markGoals.Count == 0 || markGoals.Values.Any(v => v <= 0)) return Reject("请输入大于 0 的击杀次数");
         var context = host.Context;
-        var marks = map.Marks.Where(mark => names.Contains(mark.NameId)).ToArray();
-        if (marks.Length == 0 || marks.Length != names.Count || map.Points.Length == 0)
+        var marks = map.Marks.Where(mark => markGoals.ContainsKey(mark.NameId)).ToArray();
+        if (marks.Length == 0 || marks.Length != markGoals.Count || map.Points.Length == 0)
             return Reject("请勾选当前地图的 B 怪");
         if (!context.Ready || !context.LoggedIn || context.Loading || context.Dead || context.Busy ||
             context.Scope.World == 0 || context.Scope.Territory != map.Territory || !FarmSession.Finite(context.Position))
@@ -80,10 +91,18 @@ internal sealed class BRankPatrol(IBRankHost host)
 
         Scope = context.Scope;
         selected = marks;
-        KillGoal = killGoal;
+        goals.Clear();
+        foreach (var mark in marks) goals[mark.NameId] = markGoals[mark.NameId];
+        KillGoal = goals.Values.Max();
         mapPoints = map.Points;
         points = new Vector3?[mapPoints.Length];
         kills.Clear();
+        if (restoredKills != null)
+        {
+            foreach (var mark in marks)
+                if (restoredKills.TryGetValue(mark.NameId, out var count) && count > 0)
+                    kills[mark.NameId] = Math.Min(count, goals[mark.NameId]);
+        }
         pending.Clear();
         route.Clear();
         retryAfter.Clear();
@@ -145,7 +164,7 @@ internal sealed class BRankPatrol(IBRankHost host)
                 EndFight(now);
                 if (selected.All(mark => GoalReached(mark.NameId)))
                 {
-                    Stop($"B 级狩猎完成：{string.Join("、", selected.Select(mark => $"{mark.Label} {KillGoal} 次"))}");
+                    Stop($"B 级狩猎完成：{string.Join("、", selected.Select(mark => $"{mark.Label} {GoalFor(mark.NameId)} 次"))}");
                     return;
                 }
             }
@@ -199,7 +218,7 @@ internal sealed class BRankPatrol(IBRankHost host)
         Patrol(context, now);
     }
 
-    private bool GoalReached(uint nameId) => kills.GetValueOrDefault(nameId) >= KillGoal;
+    private bool GoalReached(uint nameId) => kills.GetValueOrDefault(nameId) >= GoalFor(nameId);
     private static bool IsMark(BRankSighting s, BRankMark mark) => s.Mob.NameId == mark.NameId && s.BaseId == mark.BaseId;
     private static bool Live(BRankSighting s) => s.Mob.Id != 0 && s.Mob.Hp > 0 && s.Targetable && FarmSession.Finite(s.Mob.Position);
 

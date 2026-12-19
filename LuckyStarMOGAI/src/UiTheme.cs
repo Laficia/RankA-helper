@@ -16,7 +16,25 @@ internal static class UiTheme
     public static readonly Vector4 DangerHover = new(0.96f, 0.44f, 0.44f, 1.00f);
     public static readonly Vector4 DangerActive = new(0.80f, 0.27f, 0.27f, 1.00f);
     public static readonly Vector4 Muted = new(0.64f, 0.69f, 0.77f, 1.00f);
-    public static readonly Vector4 TextBright = new(0.94f, 0.96f, 0.99f, 1.00f);
+    public static readonly Vector4 TextBright = new(0.95f, 0.96f, 0.99f, 1.00f);
+    public static readonly Vector4 ForcedOpen = new(0.92f, 0.56f, 0.16f, 1.00f);
+    public static readonly Vector4 HighProgressGold = new(0.86f, 0.71f, 0.28f, 1.00f);
+    public static readonly Vector4 MidProgressGreen = new(0.24f, 0.78f, 0.46f, 1.00f);
+
+    // CN 4 Data Center distinct badge colors (white bold text on rich rounded square, matching ref image 2).
+    public static readonly Vector4 DcChocobo = new(0.84f, 0.53f, 0.12f, 1.00f); // 鸟: 暖琥珀橙
+    public static readonly Vector4 DcMoogle = new(0.84f, 0.20f, 0.46f, 1.00f);  // 猪: 饱和玫红
+    public static readonly Vector4 DcFatCat = new(0.55f, 0.34f, 0.86f, 1.00f);  // 猫: 柔雅紫罗兰
+    public static readonly Vector4 DcDog = new(0.15f, 0.55f, 0.86f, 1.00f);     // 狗: 清亮天蓝
+
+    public static Vector4 DcColor(string dc) => dc switch
+    {
+        "陆行鸟" => DcChocobo,
+        "莫古力" => DcMoogle,
+        "猫小胖" => DcFatCat,
+        "豆豆柴" => DcDog,
+        _ => Accent
+    };
 
     public static readonly Vector4 CardBg = new(0.11f, 0.13f, 0.17f, 0.82f);
     public static readonly Vector4 CardBorder = new(0.42f, 0.50f, 0.64f, 0.24f);
@@ -152,6 +170,91 @@ internal static class UiTheme
         dl.AddRect(pos, end, ImGui.ColorConvertFloat4ToU32(new Vector4(tint.X, tint.Y, tint.Z, 0.45f)), 4f);
         dl.AddText(new Vector2(pos.X + padX, pos.Y + (height - textSize.Y) * 0.5f), ImGui.ColorConvertFloat4ToU32(tint), text);
         ImGui.Dummy(new Vector2(width, height));
+    }
+
+    public static void DrawSolidPill(string text, Vector4 bg, Vector4? textColor = null, float minWidth = 0f, float padX = 6f)
+    {
+        var textSize = ImGui.CalcTextSize(text);
+        var height = ImGui.GetTextLineHeight() + 4f;
+        var width = Math.Max(minWidth, textSize.X + padX * 2f);
+        var pos = ImGui.GetCursorScreenPos();
+        var end = new Vector2(pos.X + width, pos.Y + height);
+        var dl = ImGui.GetWindowDrawList();
+
+        dl.AddRectFilled(pos, end, ImGui.ColorConvertFloat4ToU32(bg), 4f);
+        var fg = textColor ?? new Vector4(0.98f, 0.99f, 1.00f, 1.00f);
+        dl.AddText(new Vector2(pos.X + (width - textSize.X) * 0.5f, pos.Y + (height - textSize.Y) * 0.5f),
+            ImGui.ColorConvertFloat4ToU32(fg), text);
+        ImGui.Dummy(new Vector2(width, height));
+    }
+
+    public static void DrawDcPill(string dc)
+    {
+        var badge = FarmGateSpecs.DcShortBadge(dc);
+        var color = DcColor(dc);
+        var size = Math.Max(22f, ImGui.GetTextLineHeight() + 5f);
+        var pos = ImGui.GetCursorScreenPos();
+        var end = new Vector2(pos.X + size, pos.Y + size);
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(pos, end, ImGui.ColorConvertFloat4ToU32(color), 5f);
+        var ts = ImGui.CalcTextSize(badge);
+        dl.AddText(new Vector2(pos.X + (size - ts.X) * 0.5f, pos.Y + (size - ts.Y) * 0.5f - 0.5f),
+            ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 1f)), badge);
+        ImGui.Dummy(new Vector2(size, size));
+    }
+
+    /// <summary>
+    /// Ref-image-2 style gate progress capsule: dark translucent base, soft tinted fill,
+    /// crisp 2.5px bright progress accent bar along the bottom edge, subtle border, centered pure white label.
+    /// </summary>
+    public static void DrawGateCapsule(float fraction, string label, Vector4 tint, float width = 104f, float height = 22f)
+    {
+        fraction = Math.Clamp(fraction, 0f, 1f);
+        var pos = ImGui.GetCursorScreenPos();
+        var end = new Vector2(pos.X + width, pos.Y + height);
+        var dl = ImGui.GetWindowDrawList();
+        const float radius = 5f;
+
+        // Dark charcoal capsule base
+        dl.AddRectFilled(pos, end, ImGui.ColorConvertFloat4ToU32(new Vector4(0.09f, 0.11f, 0.15f, 0.92f)), radius);
+
+        if (fraction > 0.005f)
+        {
+            var fillW = Math.Max(radius * 1.4f, width * fraction);
+            var fillX = Math.Min(end.X, pos.X + fillW);
+            var roundFlags = fraction >= 0.97f ? ImDrawFlags.RoundCornersAll : ImDrawFlags.RoundCornersLeft;
+            // Soft translucent progress wash
+            dl.AddRectFilled(pos, new Vector2(fillX, end.Y),
+                ImGui.ColorConvertFloat4ToU32(tint with { W = 0.36f }), radius, roundFlags);
+            // Crisp bright bottom accent bar (signature visual of ref image 2)
+            var barTop = Math.Max(pos.Y, end.Y - 2.6f);
+            dl.AddRectFilled(new Vector2(pos.X + 1f, barTop), new Vector2(Math.Max(pos.X + 4f, fillX - 1f), end.Y - 0.5f),
+                ImGui.ColorConvertFloat4ToU32(tint with { W = 0.96f }), 1.5f);
+        }
+
+        // Crisp subtle outline in matching tint
+        dl.AddRect(pos, end, ImGui.ColorConvertFloat4ToU32(tint with { W = 0.58f }), radius, ImDrawFlags.None, 1f);
+
+        // Centered crisp white label
+        var textSize = ImGui.CalcTextSize(label);
+        var textPos = new Vector2(pos.X + (width - textSize.X) * 0.5f, pos.Y + (height - textSize.Y) * 0.5f - 0.5f);
+        dl.AddText(textPos, ImGui.ColorConvertFloat4ToU32(new Vector4(0.98f, 0.99f, 1.00f, 1.00f)), label);
+        ImGui.Dummy(new Vector2(width, height));
+    }
+
+    public static void DrawInlineMeterPill(float fraction, string label, Vector4 fillColor, float width, float height = 20f) =>
+        DrawGateCapsule(fraction, label, fillColor, width, height);
+
+    public static bool SegmentButton(string label, bool active, Vector4? activeColor = null, Vector2 size = default)
+    {
+        if (!active) return ImGui.Button(label, size);
+        var c = activeColor ?? Accent;
+        ImGui.PushStyleColor(ImGuiCol.Button, c with { W = 0.85f });
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, c with { W = 0.95f });
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, c);
+        var clicked = ImGui.Button(label, size);
+        ImGui.PopStyleColor(3);
+        return clicked;
     }
 
     public static void DrawProgressBar(float fraction, string overlay, Vector4 fillColor, float height = 18f)

@@ -7,7 +7,7 @@ using System.Numerics;
 
 namespace LuckyStar;
 
-/// <summary>Cached Navex 0.9.x IPC adapter with zero per-tick subscriber allocation.</summary>
+/// <summary>Cached Navex 0.9.x IPC adapter with progress, termination diagnostics and ground LOS queries.</summary>
 internal sealed class NavexNavigationProvider : INavigationProvider
 {
     // Navex.Core.Navigation.Enums.NavigationPlanMode
@@ -19,18 +19,28 @@ internal sealed class NavexNavigationProvider : INavigationProvider
     private const int PlanStatePlanning = 1;
     private const int PlanStateMoving = 3;
     private const int PlanStatePaused = 4;
+    private const int PlanStateUserCanceled = 7;
+    private const int PlanStatePlanFailed = 8;
+    private const int PlanStateStuckAborted = 9;
 
     private readonly ICallGateSubscriber<bool> navIsReady;
     private readonly ICallGateSubscriber<bool> navIsGroundReady;
     private readonly ICallGateSubscriber<bool> navIsFlightReady;
+    private readonly ICallGateSubscriber<bool> navIsFlightSupported;
+    private readonly ICallGateSubscriber<float> navGroundProgress;
+    private readonly ICallGateSubscriber<float> navFlightProgress;
     private readonly ICallGateSubscriber<Vector3, int, float, ulong> moveTo;
     private readonly ICallGateSubscriber<ulong> currentPlanId;
     private readonly ICallGateSubscriber<ulong, (int, int, int, int, int, Vector3?, List<Vector3>)> planGetInfo;
     private readonly ICallGateSubscriber<object> moveStop;
     private readonly ICallGateSubscriber<Vector3, Vector3, Vector3?> queryGroundNearest;
     private readonly ICallGateSubscriber<Vector3, Vector3, bool> queryGroundConnected;
+    private readonly ICallGateSubscriber<Vector3, Vector3, bool> queryGroundLos;
     private readonly ICallGateSubscriber<Vector3, Vector3, Vector3?> queryFlightNearest;
     private readonly ICallGateSubscriber<Vector2, Vector3?> queryResolveWorldXz;
+
+    private ulong trackedPlanId;
+    private string? lastTerminationReason;
 
     public NavexNavigationProvider()
     {
@@ -38,12 +48,16 @@ internal sealed class NavexNavigationProvider : INavigationProvider
         navIsReady = pi.GetIpcSubscriber<bool>("Navex.Nav.IsReady");
         navIsGroundReady = pi.GetIpcSubscriber<bool>("Navex.Nav.IsGroundReady");
         navIsFlightReady = pi.GetIpcSubscriber<bool>("Navex.Nav.IsFlightReady");
+        navIsFlightSupported = pi.GetIpcSubscriber<bool>("Navex.Nav.IsFlightSupported");
+        navGroundProgress = pi.GetIpcSubscriber<float>("Navex.Nav.GroundProgress");
+        navFlightProgress = pi.GetIpcSubscriber<float>("Navex.Nav.FlightProgress");
         moveTo = pi.GetIpcSubscriber<Vector3, int, float, ulong>("Navex.Move.To");
         currentPlanId = pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID");
         planGetInfo = pi.GetIpcSubscriber<ulong, (int, int, int, int, int, Vector3?, List<Vector3>)>("Navex.Plan.GetInfo");
         moveStop = pi.GetIpcSubscriber<object>("Navex.Move.Stop");
         queryGroundNearest = pi.GetIpcSubscriber<Vector3, Vector3, Vector3?>("Navex.Query.Ground.NearestPoint");
         queryGroundConnected = pi.GetIpcSubscriber<Vector3, Vector3, bool>("Navex.Query.Ground.IsConnected");
+        queryGroundLos = pi.GetIpcSubscriber<Vector3, Vector3, bool>("Navex.Query.Ground.HasLineOfSight");
         queryFlightNearest = pi.GetIpcSubscriber<Vector3, Vector3, Vector3?>("Navex.Query.Flight.NearestPoint");
         queryResolveWorldXz = pi.GetIpcSubscriber<Vector2, Vector3?>("Navex.Query.ResolveWorldXZ");
     }
@@ -64,24 +78,68 @@ internal sealed class NavexNavigationProvider : INavigationProvider
         }
     }
 
+    public float? BuildProgress
+    {
+        get
+        {
+            if (!IsLoaded) return null;
+            try
+            {
+                var gReady = navIsGroundReady.HasFunction && navIsGroundReady.InvokeFunc();
+                var fSupported = navIsFlightSupported.HasFunction && navIsFlightSupported.InvokeFunc();
+                var fReady = !fSupported || (navIsFlightReady.HasFunction && navIsFlightReady.InvokeFunc());
+                var gProg = gReady ? 1f : (navGroundProgress.HasFunction ? navGroundProgress.InvokeFunc() : -1f);
+                var fProg = fReady ? 1f : (navFlightProgress.HasFunction ? navFlightProgress.InvokeFunc() : -1f);
+                if (!fSupported)
+                    return gProg >= 0f ? Math.Clamp(gProg, 0f, 1f) : null;
+                if (gProg < 0f && fProg < 0f) return null;
+                var combined = (Math.Clamp(gProg < 0f ? 0f : gProg, 0f, 1f) + Math.Clamp(fProg < 0f ? 0f : fProg, 0f, 1f)) * 0.5f;
+                return combined;
+            }
+            catch { return null; }
+        }
+    }
+
+    public string? LastTerminationReason
+    {
+        get
+        {
+            RefreshTrackedTermination();
+            return lastTerminationReason;
+        }
+    }
+
     public bool IsPathRunning => ActivePlanState() is PlanStateMoving or PlanStatePaused;
 
     public bool IsBusy => ActivePlanState() is PlanStatePlanning or PlanStateMoving or PlanStatePaused;
 
     public bool IsMovementAllowed => ActivePlanState() != PlanStatePaused;
 
+    public bool? HasGroundLineOfSight(Vector3 from, Vector3 to)
+    {
+        if (!queryGroundLos.HasFunction || !FarmSession.Finite(from) || !FarmSession.Finite(to)) return null;
+        try { return queryGroundLos.InvokeFunc(from, to); }
+        catch { return null; }
+    }
+
     public bool Move(Vector3 destination, bool fly)
     {
         if (!IsLoaded || !FarmSession.Finite(destination)) return false;
         try
         {
+            lastTerminationReason = null;
             if (!fly)
-                return moveTo.InvokeFunc(destination, ModeGround, 0f) != 0;
+            {
+                var groundPlan = moveTo.InvokeFunc(destination, ModeGround, 0f);
+                trackedPlanId = groundPlan;
+                return groundPlan != 0;
+            }
 
             // Hybrid handles flight, underwater diving and ground landing transitions seamlessly.
             var plan = moveTo.InvokeFunc(destination, ModeHybrid, 0f);
-            if (plan != 0) return true;
-            return moveTo.InvokeFunc(destination, ModeFlight, 0f) != 0;
+            if (plan == 0) plan = moveTo.InvokeFunc(destination, ModeFlight, 0f);
+            trackedPlanId = plan;
+            return plan != 0;
         }
         catch (Exception ex)
         {
@@ -95,11 +153,12 @@ internal sealed class NavexNavigationProvider : INavigationProvider
         if (!IsLoaded || !FarmSession.Finite(destination)) return false;
         try
         {
+            lastTerminationReason = null;
             var mode = fly ? ModeHybrid : ModeGround;
             var plan = moveTo.InvokeFunc(destination, mode, 0.25f);
-            if (plan != 0) return true;
-            if (fly) return moveTo.InvokeFunc(destination, ModeFlight, 0.25f) != 0;
-            return false;
+            if (plan == 0 && fly) plan = moveTo.InvokeFunc(destination, ModeFlight, 0.25f);
+            trackedPlanId = plan;
+            return plan != 0;
         }
         catch (Exception ex)
         {
@@ -110,6 +169,8 @@ internal sealed class NavexNavigationProvider : INavigationProvider
 
     public void Stop()
     {
+        trackedPlanId = 0;
+        lastTerminationReason = null;
         try
         {
             if (moveStop.HasAction) moveStop.InvokeAction();
@@ -201,12 +262,38 @@ internal sealed class NavexNavigationProvider : INavigationProvider
         try
         {
             var id = currentPlanId.InvokeFunc();
-            if (id == 0) return 0;
+            if (id == 0)
+            {
+                RefreshTrackedTermination();
+                return 0;
+            }
             return planGetInfo.InvokeFunc(id).Item1;
         }
         catch
         {
             return 0;
+        }
+    }
+
+    private void RefreshTrackedTermination()
+    {
+        if (trackedPlanId == 0 || !IsLoaded) return;
+        try
+        {
+            var state = planGetInfo.InvokeFunc(trackedPlanId).Item1;
+            if (state is PlanStatePlanning or PlanStateMoving or PlanStatePaused) return;
+            lastTerminationReason = state switch
+            {
+                PlanStateUserCanceled => "检测到手动操作中断了 Navex 寻路",
+                PlanStatePlanFailed => "Navex 算路失败，当前位置或目标无可达路径",
+                PlanStateStuckAborted => "Navex 检测到移动卡死并中止了当前路线",
+                _ => null
+            };
+            trackedPlanId = 0;
+        }
+        catch
+        {
+            trackedPlanId = 0;
         }
     }
 }

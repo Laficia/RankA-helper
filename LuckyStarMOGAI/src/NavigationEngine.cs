@@ -21,7 +21,9 @@ public readonly record struct NavigationStatus(
     bool Busy,
     bool PathRunning,
     bool MovementAllowed,
-    bool Locked)
+    bool Locked,
+    float? BuildProgress = null,
+    string? LastTerminationReason = null)
 {
     public string EngineLabel => Active switch
     {
@@ -33,6 +35,7 @@ public readonly record struct NavigationStatus(
     public string Summary => Active switch
     {
         NavigationBackend.None => "未检测到寻路引擎（请启用 Navex 或 vnavmesh）",
+        _ when !Ready && BuildProgress is { } pct => $"{EngineLabel} · 网格加载 {Math.Clamp((int)Math.Round(pct * 100f), 0, 99)}%",
         _ when !Ready => $"{EngineLabel} · 网格加载中",
         _ when !MovementAllowed => $"{EngineLabel} · 已暂停",
         _ when Busy => $"{EngineLabel} · 寻路中",
@@ -48,6 +51,9 @@ internal interface INavigationProvider
     bool IsPathRunning { get; }
     bool IsBusy { get; }
     bool IsMovementAllowed { get; }
+    float? BuildProgress => null;
+    string? LastTerminationReason => null;
+    bool? HasGroundLineOfSight(Vector3 from, Vector3 to) => null;
     bool Move(Vector3 destination, bool fly);
     bool MoveDirect(Vector3 destination, bool fly);
     void Stop();
@@ -89,7 +95,9 @@ internal sealed class NavigationRouter(INavigationProvider navex, INavigationPro
         var running = provider?.IsPathRunning ?? false;
         var busy = provider?.IsBusy ?? false;
         var allowed = provider?.IsMovementAllowed ?? false;
-        return new(active, navexLoaded, navexReady, vnavLoaded, vnavReady, ready, busy, running, allowed, lockedBackend.HasValue);
+        var progress = !ready ? provider?.BuildProgress : null;
+        var reason = provider?.LastTerminationReason;
+        return new(active, navexLoaded, navexReady, vnavLoaded, vnavReady, ready, busy, running, allowed, lockedBackend.HasValue, progress, reason);
     }
 
     public NavigationBackend Lock()
@@ -105,7 +113,9 @@ internal sealed class NavigationRouter(INavigationProvider navex, INavigationPro
     public bool PathRunning => SelectProvider()?.IsPathRunning ?? false;
     public bool NavigationBusy => SelectProvider()?.IsBusy ?? false;
     public bool MovementAllowed => SelectProvider()?.IsMovementAllowed ?? false;
+    public string? LastTerminationReason => SelectProvider()?.LastTerminationReason;
 
+    public bool? HasGroundLineOfSight(Vector3 from, Vector3 to) => SelectProvider()?.HasGroundLineOfSight(from, to);
     public bool Move(Vector3 destination, bool fly) => SelectProvider()?.Move(destination, fly) ?? false;
     public bool MoveDirect(Vector3 destination, bool fly) => SelectProvider()?.MoveDirect(destination, fly) ?? false;
     public void StopMovement() => SelectProvider()?.Stop();

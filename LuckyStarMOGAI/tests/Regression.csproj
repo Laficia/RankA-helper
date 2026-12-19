@@ -4,6 +4,8 @@
   <Compile Include="../src/CombatPositioning.cs" Link="CombatPositioning.cs" />
   <Compile Include="../src/BRankRoutes.cs" Link="BRankRoutes.cs" />
   <Compile Include="../src/NavigationEngine.cs" Link="NavigationEngine.cs" />
+  <Compile Include="../src/FarmGateModels.cs" Link="FarmGateModels.cs" />
+  <Compile Include="../src/CrossWorldTravel.cs" Link="CrossWorldTravel.cs" />
   <EmbeddedResource Include="../src/Data/BRankRoutes.json" LogicalName="LuckyStar.BRankRoutes.json" />
 </ItemGroup>
 </Project>
