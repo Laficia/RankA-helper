@@ -166,7 +166,7 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         if (!setup) return;
         if (pointer != null)
         {
-            if (prev?.NearbyPlayersText != value.NearbyPlayersText) UpdateSubtitle(value);
+            if (prev?.NearbyPlayersText != value.NearbyPlayersText || prev?.QueueEstimateText != value.QueueEstimateText) UpdateSubtitle(value);
             return;
         }
         if (lastLaidOutSnapshot != null && lastLaidOutSnapshot.ContentEquals(value) && Size == lastSize && layoutThemeGen == themeGen) return;
@@ -183,9 +183,10 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
     private void UpdateSubtitle(NativeTrainSnapshot snap)
     {
         var count = snap.Rows.Count(r => !r.Missing);
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (!string.IsNullOrWhiteSpace(snap.CurrentWorld)) parts.Add(snap.CurrentWorld);
         if (!string.IsNullOrWhiteSpace(snap.NearbyPlayersText)) parts.Add(snap.NearbyPlayersText);
+        if (snap.Rank == "S" && !string.IsNullOrWhiteSpace(snap.QueueEstimateText)) parts.Add(snap.QueueEstimateText);
         parts.Add($"已录入 {count}");
         SetWindowSubtitle(string.Join(" · ", parts));
     }
@@ -207,7 +208,8 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         recording = NativeUiStyle.Button(body, "开始录制", () => Send(NativeTrainAction.Recording));
         recording.AddEvent(AtkEventType.MouseDown, (_, _, _, _, data) =>
         {
-            if (data != null && data->MouseData.ButtonId == 1 && snapshot is { Rank: "A", Patrol: false, Verifying: false })
+            if (data != null && data->MouseData.ButtonId == 1 &&
+                (snapshot is { Rank: "A", Patrol: false, Verifying: false } || snapshot is { Rank: "S", Recording: true }))
                 Send(NativeTrainAction.Recording, value: true);
         });
         functions = NativeUiStyle.Button(body, "功能", () => Send(NativeTrainAction.Macros));
@@ -506,6 +508,10 @@ internal sealed partial class NativeTrainWindow : NativePersistentAddon
         if (snapshot.Rank == "A")
             recording.TextTooltip = snapshot.Patrol ? "按找怪任务的服务器和地图录制" :
                 snapshot.Recording ? "左键停止录制，右键重选服务器和版本" : "左键选择服务器和版本，确认后开始录制";
+        else
+            recording.TextTooltip = snapshot.Recording
+                ? "左键停止录制；右键立即重新请求 Sonar 中继数据并刷新雀巢"
+                : "左键开录：自动请求 Sonar 中继数据并拉取雀巢存活 S 怪，同时收录聊天播报与现场扫描";
         NativeUiStyle.StyleButton(functions!, enabled: true);
         NativeUiStyle.StyleButton(more!, enabled: true, active: contextPanel is { IsVisible: true });
 

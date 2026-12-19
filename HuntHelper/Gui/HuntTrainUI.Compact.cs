@@ -496,15 +496,36 @@ public partial class HuntTrainUI
         }
         else draw.AddCircle(dot, 3.5f * scale, ImGui.GetColorU32(ImGuiCol.TextDisabled), 0, 1.3f * scale);
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 14 * scale);
-        if (recording) ImGui.TextUnformatted(_trainManager.ManualARecording ? $"录制中 · {_trainManager.RecordingSummary}" : "正在录制");
-        else ImGui.TextDisabled(_trainManager.RecordingSuppressed ? "巡逻中 · 暂停录制" : "录制关闭");
+        var stateLabel = recording
+            ? (_trainManager.ManualARecording ? $"录制中 · {_trainManager.RecordingSummary}" : "正在录制")
+            : (_trainManager.RecordingSuppressed ? "巡逻中 · 暂停录制" : "录制关闭");
+        if (recording) ImGui.TextUnformatted(stateLabel);
+        else ImGui.TextDisabled(stateLabel);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip($"当前区服：{_trainManager.GetCurrentWorld().WorldName}\n已录入 {_compactRows.Count} 条\n{HuntFinderUI.RouteModeLabel(_config.HuntFinderRouteMode)}\n{_relayStatus?.Invoke()}\n{_navigation.LastMessage}\n{_macros?.Status}");
         int dead = 0;
         foreach (var row in _compactRows) if (row.Dead) dead++;
         var progress = leader is { Enabled: true } ? leader.Progress : $"已击杀 {dead} / {_compactRows.Count}";
-        var x = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(progress).X;
-        if (x >= ImGui.GetCursorPosX() + 14 * scale + ImGui.GetItemRectSize().X + ImGui.GetStyle().ItemSpacing.X)
+        var progressX = ImGui.GetWindowContentRegionMax().X - ImGui.CalcTextSize(progress).X;
+        if (recording)
+        {
+            var syncSummary = CompactRelayStatus?.Invoke() ?? string.Empty;
+            if (syncSummary.Length > 0)
+            {
+                var syncText = " · " + syncSummary;
+                var syncWidth = ImGui.CalcTextSize(syncText).X;
+                var afterStateX = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X;
+                if (afterStateX + syncWidth + 10 * scale <= progressX)
+                {
+                    ImGui.SameLine(0, 0);
+                    ImGui.TextDisabled(syncText);
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip(_relayStatus?.Invoke() ?? syncSummary);
+                }
+            }
+        }
+        var x = progressX;
+        if (x >= ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + ImGui.GetStyle().ItemSpacing.X)
             ImGui.SameLine();
         ImGui.SetCursorPosX(Math.Max(x, ImGui.GetCursorPosX()));
         ImGui.TextColored(Vector4.Lerp(TrainTheme.Color(ImGuiCol.Text), TrainTheme.Color(ImGuiCol.TextDisabled), .28f), progress);
@@ -544,6 +565,8 @@ public partial class HuntTrainUI
             NativeTrainAction.Recording when !_isS && !_patrolActive() =>
                 _trainManager.RecordTrain ? (FontAwesomeIcon.Pause, "左键停止录制，右键重选服务器和版本。")
                 : (FontAwesomeIcon.Play, "左键选择服务器和版本，确认后开始录制。"),
+            NativeTrainAction.Recording when _isS && _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n左键停止录制，保留已有车序。\n右键立即重新请求 Sonar 中继数据并刷新雀巢。"),
+            NativeTrainAction.Recording when _isS => (FontAwesomeIcon.Play, "开始录制\n左键开录：自动请求 Sonar 中继数据并拉取雀巢存活 S 怪，同时收录聊天播报与现场扫描。"),
             NativeTrainAction.Recording when _trainManager.RecordTrain => (FontAwesomeIcon.Pause, "停止录制\n停止扫描录入，保留已有车序。"),
             NativeTrainAction.Recording => (FontAwesomeIcon.Play, "开始录制\n将扫描到的怪物保存到当前所在服务器。"),
             NativeTrainAction.Clear => (FontAwesomeIcon.Skull, AllWorldsSelected ? "清空当前标签\n删除全部服务器中当前版本标签的记录，包括未勾选死亡的记录。可撤销。" : "清空当前标签\n删除当前服务器、当前标签的记录，包括未勾选死亡的记录。可撤销。"),
@@ -563,7 +586,7 @@ public partial class HuntTrainUI
         ImGui.PushFont(UiBuilder.IconFont);
         var clicked = theme.Button($"{icon.ToIconString()}###CompactTrainTool{(uint)action}", size);
         ImGui.PopFont();
-        if (!_isS && action == NativeTrainAction.Recording && ImGui.IsItemClicked(ImGuiMouseButton.Right))
+        if (action == NativeTrainAction.Recording && ImGui.IsItemClicked(ImGuiMouseButton.Right) && (!_isS || _trainManager.RecordTrain))
             ToggleRecording(reselect: true);
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left)) ImGuiUtil.ImGui_HoveredToolTip(description);
         return clicked;
@@ -639,6 +662,150 @@ public partial class HuntTrainUI
         var color = TrainTheme.Muted(.22f);
         draw.AddText(UiBuilder.IconFont, iconSize, new(min.X + padding, min.Y + MathF.Floor((height - glyphSize.Y) / 2)), color, glyph, 0);
         draw.AddText(new(min.X + padding + glyphSize.X + gap, min.Y + MathF.Floor((height - textSize.Y) / 2)), color, label);
+    }
+
+    private (uint WorldId, string WorldName) ResolveNextQueueTarget()
+    {
+        if (!_isS) return (0, string.Empty);
+        var currentWorld = _trainManager.CurrentWorldId;
+        if (_leader is { Enabled: true })
+        {
+            if (_leader.Next is { WorldID: > 0 } leaderNext)
+                return (leaderNext.WorldID, leaderNext.WorldName);
+            if (_leader.Current is { WorldID: > 0 } leaderCurrent)
+                return (leaderCurrent.WorldID, leaderCurrent.WorldName);
+        }
+        var selected = SelectedMacroMob;
+        if (selected is { Dead: false, WorldID: > 0 })
+        {
+            if (selected.WorldID != currentWorld)
+                return (selected.WorldID, selected.WorldName);
+            var ordered = _trainManager.GetAllTrainRecords(_settings.HuntTrainWorldTabOrder);
+            var idx = ordered.IndexOf(selected);
+            if (idx >= 0)
+            {
+                for (var i = idx + 1; i < ordered.Count; i++)
+                    if (!ordered[i].Dead && ordered[i].WorldID != 0)
+                        return (ordered[i].WorldID, ordered[i].WorldName);
+            }
+            return (selected.WorldID, selected.WorldName);
+        }
+        foreach (var mob in _trainManager.GetAllTrainRecords(_settings.HuntTrainWorldTabOrder))
+            if (!mob.Dead && mob.WorldID != 0)
+                return (mob.WorldID, mob.WorldName);
+        return (0, string.Empty);
+    }
+
+    private WorldTravelQueueEstimate ReadCurrentQueueEstimate()
+    {
+        if (!_isS || ReadQueueEstimate == null) return WorldTravelQueueEstimate.Empty;
+        var (worldId, worldName) = ResolveNextQueueTarget();
+        return ReadQueueEstimate(worldId, worldName);
+    }
+
+    private void DrawQueueEstimateChip(float scale, float height, bool compact)
+    {
+        var estimate = ReadCurrentQueueEstimate();
+        if (!estimate.Available || string.IsNullOrEmpty(estimate.ChipText)) return;
+
+        var icon = estimate.Level switch
+        {
+            WorldTravelQueueLevel.Queuing => FontAwesomeIcon.HourglassHalf,
+            WorldTravelQueueLevel.Ready => FontAwesomeIcon.CheckCircle,
+            WorldTravelQueueLevel.SameWorld => FontAwesomeIcon.Check,
+            _ => FontAwesomeIcon.Clock,
+        };
+        var glyph = icon.ToIconString();
+        var iconSize = MathF.Round(ImGui.GetFontSize() * .76f);
+        Vector2 glyphSize;
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            glyphSize = ImGui.CalcTextSize(glyph) * (iconSize / Math.Max(1, ImGui.GetFontSize()));
+
+        var padding = (compact ? 9 : 11) * scale;
+        var gap = 5 * scale;
+        float MeasureWidth(string text) => MathF.Ceiling(padding * 2 + glyphSize.X + gap + ImGui.CalcTextSize(text).X);
+
+        var fullWidth = MeasureWidth(estimate.ChipText);
+        var compactWidth = MeasureWidth(estimate.CompactText);
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var sameLineAvail = ImGui.GetWindowPos().X + ImGui.GetWindowContentRegionMax().X - ImGui.GetItemRectMax().X - spacing;
+
+        string label;
+        float width;
+        if (fullWidth <= sameLineAvail + 0.5f)
+        {
+            ImGui.SameLine();
+            label = estimate.ChipText;
+            width = fullWidth;
+        }
+        else if (compactWidth <= sameLineAvail + 0.5f)
+        {
+            ImGui.SameLine();
+            label = estimate.CompactText;
+            width = compactWidth;
+        }
+        else
+        {
+            label = estimate.ChipText;
+            width = MathF.Min(fullWidth, MathF.Max(compactWidth, ImGui.GetContentRegionAvail().X));
+        }
+
+        var size = new Vector2(width, height);
+        var min = ImGui.GetCursorScreenPos();
+        ImGui.InvisibleButton("##SQueueEstimateChip", size);
+        var hovered = ImGui.IsItemHovered();
+        if (hovered && estimate.Tooltip.Length > 0)
+            ImGui.SetTooltip(estimate.Tooltip);
+        if (ImGui.BeginPopupContextItem("##SQueueEstimateMenu"))
+        {
+            var canReset = estimate.SampleCount > 0 && ResetQueueSamples != null;
+            if (ImGui.MenuItem(canReset ? $"重置跨服学习样本（已累计 {estimate.SampleCount} 次）" : "暂无本地跨服学习样本", enabled: canReset))
+                ResetQueueSamples?.Invoke();
+            ImGui.EndPopup();
+        }
+
+        var text = TrainTheme.Color(ImGuiCol.Text);
+        var muted = TrainTheme.Muted(.22f);
+        var (bgCol, fgCol) = estimate.Level switch
+        {
+            WorldTravelQueueLevel.SameWorld => (
+                ImGui.GetColorU32(TrainTheme.Success with { W = hovered ? .19f : .12f }),
+                ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Success, .42f))),
+            WorldTravelQueueLevel.Moderate => (
+                ImGui.GetColorU32(TrainTheme.Warning with { W = hovered ? .21f : .14f }),
+                ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Warning, .38f))),
+            WorldTravelQueueLevel.Busy => (
+                ImGui.GetColorU32(Vector4.Lerp(TrainTheme.Warning, TrainTheme.Danger, .45f) with { W = hovered ? .24f : .16f }),
+                ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Warning, .48f))),
+            WorldTravelQueueLevel.Queuing => (
+                ImGui.GetColorU32(ImGuiCol.ButtonHovered, hovered ? .28f : .20f),
+                ImGui.GetColorU32(text)),
+            WorldTravelQueueLevel.Ready => (
+                ImGui.GetColorU32(TrainTheme.Success with { W = hovered ? .28f : .20f }),
+                ImGui.GetColorU32(Vector4.Lerp(text, TrainTheme.Success, .35f))),
+            _ => (
+                ImGui.GetColorU32(ImGuiCol.FrameBg, hovered ? .60f : .45f),
+                muted),
+        };
+
+        var draw = ImGui.GetWindowDrawList();
+        var radius = height / 2;
+        draw.AddRectFilled(min, min + size, bgCol, radius);
+        if (estimate.Level == WorldTravelQueueLevel.Queuing && estimate.QueueProgress > 0.01f)
+        {
+            var barH = MathF.Max(2f, 2f * scale);
+            var barInset = radius * 0.65f;
+            var barMaxW = MathF.Max(4f, size.X - barInset * 2);
+            var barMin = new Vector2(min.X + barInset, min.Y + size.Y - barH - 1f);
+            var barFill = new Vector2(barMin.X + barMaxW * Math.Clamp(estimate.QueueProgress, 0.04f, 1f), barMin.Y + barH);
+            draw.AddRectFilled(barMin, barFill, ImGui.GetColorU32(ImGuiCol.ButtonHovered, .85f), barH / 2);
+        }
+
+        var textSize = ImGui.CalcTextSize(label);
+        draw.PushClipRect(min, min + size, true);
+        draw.AddText(UiBuilder.IconFont, iconSize, new(min.X + padding, min.Y + MathF.Floor((height - glyphSize.Y) / 2)), fgCol, glyph, 0);
+        draw.AddText(new(min.X + padding + glyphSize.X + gap, min.Y + MathF.Floor((height - textSize.Y) / 2)), fgCol, label);
+        draw.PopClipRect();
     }
 
     private static void DrawStatusTag(string label, Vector4 hue, float scale)

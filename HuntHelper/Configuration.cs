@@ -50,6 +50,8 @@ namespace HuntHelper
         public bool PointCenterDcInitialized { get; set; }
         [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
         public List<uint> PointCenterTabOrder { get; set; } = new();
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<Utilities.WorldTravelQueueSample> WorldTravelQueueSamples { get; set; } = new();
 
         public void SaveSSMinionMacro(string text)
         {

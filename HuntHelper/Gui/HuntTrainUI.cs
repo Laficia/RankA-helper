@@ -50,13 +50,29 @@ public partial class HuntTrainUI : IDisposable
     private readonly TrainToolWindow _backupWindow;
     internal NarrowRiftUI? RiftWindow { get; set; }
     internal Action? OpenARecording { private get; set; }
+    internal Action? RequestLiveSync { private get; set; }
+    internal Func<string>? CompactRelayStatus { private get; set; }
+    internal Func<uint, string, WorldTravelQueueEstimate>? ReadQueueEstimate { private get; set; }
+    internal Action? ResetQueueSamples { private get; set; }
 
     private void ToggleRecording(bool reselect)
     {
-        if (_trainManager.RecordingSuppressed || reselect && (_isS || _patrolActive())) return;
-        if (!reselect && (_isS || _trainManager.RecordTrain))
+        if (_trainManager.RecordingSuppressed) return;
+        if (_isS)
         {
+            if (reselect)
+            {
+                if (_trainManager.RecordTrain) RequestLiveSync?.Invoke();
+                return;
+            }
             _trainManager.RecordTrain = !_trainManager.RecordTrain;
+            if (_trainManager.RecordTrain) RequestLiveSync?.Invoke();
+            return;
+        }
+        if (reselect && _patrolActive()) return;
+        if (!reselect && _trainManager.RecordTrain)
+        {
+            _trainManager.RecordTrain = false;
             return;
         }
         // An active search owns the scope even if the player pauses and resumes recording.
@@ -232,6 +248,7 @@ public partial class HuntTrainUI : IDisposable
         ImGui.PopStyleVar();
         if (showAll) SelectAllWorlds();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("按服务器标签顺序查看全部已录入记录");
+        if (_isS) DrawQueueEstimateChip(scale, pillHeight, compact);
         var action = _worldTabs.Draw(worlds, DisplayWorldId, _settings.HuntTrainWorldTabOrder, scale, compact);
         if (action.Selected is { } selected) SelectDisplayedWorld(selected);
         if (action.Deleted is { } deleted)

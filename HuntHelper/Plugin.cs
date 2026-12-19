@@ -52,6 +52,7 @@ namespace HuntHelper
         private IClientState ClientState { get; init; }
         private IObjectTable ObjectTable { get; init; }
         private readonly NearbyPlayerCounter _nearbyPlayers;
+        private readonly WorldTravelQueueEstimator _queueEstimator;
         private long _nextTrainScan;
         private long _nextSSMinionSightScan;
         private long _nextNativeSnapshot;
@@ -143,6 +144,7 @@ namespace HuntHelper
             var freshConfig = loadedConfig == null;
             Configuration = loadedConfig ?? new Configuration();
             Configuration.Initialize(pluginInterface);
+            _queueEstimator = new(clientState, playerState, condition, Configuration, _nearbyPlayers);
             if (Configuration.RepairLegacyMapImageVisibility()) Configuration.Save();
             if (!Configuration.AutoMapImagesInitialized)
             {
@@ -237,9 +239,14 @@ namespace HuntHelper
                 relayStatus: () => SonarRecorder.CombinedAStatus, toggleOther: () => SRankUI?.ToggleWindow(), macros: PointMacros, toggleMacros: () => PointMacroUI.ToggleWindow("A"));
             HuntTrainUI.OpenARecording = () => HuntFinderUI.OpenRecording(
                 (worlds, version) => TrainManager.StartManualARecording(worlds, version, HuntManager.GetARankVersion));
+            HuntTrainUI.CompactRelayStatus = () => SonarRecorder.CompactAStatus;
             SRankUI = new HuntTrainUI(SRankManager,Configuration,NavigationManager,Automation,()=>{},MapUi.ToggleWindow,()=>Automation.Session.Active,
                 ()=>Automation.Session.Stop(),mob=>HuntManager.GetSRankVersion(mob.MobID),HuntManager.SRankRoster, "S",
                 () => SonarRecorder.CombinedSStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
+            SRankUI.RequestLiveSync = () => SonarRecorder.TriggerManualSync(sRank: true, Environment.TickCount64);
+            SRankUI.CompactRelayStatus = () => SonarRecorder.CompactSStatus;
+            SRankUI.ReadQueueEstimate = (targetId, targetName) => _queueEstimator.Read(true, targetId, targetName, Environment.TickCount64);
+            SRankUI.ResetQueueSamples = _queueEstimator.ResetSamples;
             EorzeaClock.PublicEtAnnounced += minute =>
             {
                 if (!clientState.IsLoggedIn || !playerState.IsLoaded || condition[ConditionFlag.BetweenAreas] ||
@@ -542,6 +549,7 @@ namespace HuntHelper
             {
                 HuntTrainUI.NearbyPlayersText = SRankUI.NearbyPlayersText = _nearbyPlayers.Read(
                     HuntTrainUI.HuntTrainWindowVisible || SRankUI.HuntTrainWindowVisible, Environment.TickCount64);
+                _queueEstimator.TickBackground(Environment.TickCount64);
                 MapUi.Draw();
                 HuntTrainUI.Draw();
                 SRankUI.Draw();

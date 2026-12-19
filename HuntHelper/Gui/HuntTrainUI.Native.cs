@@ -93,12 +93,14 @@ public partial class HuntTrainUI
         }
         var status = new[] { _relayStatus?.Invoke(), _macros?.Status, _navigation.LastMessage, _automation.CrystalTravelStatus, _trainActionMessage, _trainManager.ActionError }
             .LastOrDefault(message => !string.IsNullOrWhiteSpace(message)) ?? "";
+        var queueEst = _isS && nativeVisible ? ReadCurrentQueueEstimate() : WorldTravelQueueEstimate.Empty;
         return new(nativeVisible, _rankLabel, world, current.WorldName, NearbyPlayersText, _trainManager.CanRecord,
             _patrolActive(), _navigation.OwnsMovement, status,
             worldOrder.Select(id => worlds.First(w => w.WorldID == id)).Select(w => new NativeTrainTab(w.WorldID, $"{w.WorldName} ({w.Count})", w.WorldID == world)).ToArray(),
             versionOrder.Select(id => groups.First(g => VersionKey(g.Version) == id)).Select(g => new NativeTrainTab(VersionKey(g.Version), g.DisplayLabel, g.Version == version)).ToArray(), rows,
             _nativeClearRecords == null ? null : new NativeClearSnapshot(_nativeClearToken, _rankLabel, _nativeClearLabel,
-                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader, _trainManager.RecordingSuppressed, _trainManager.RecordingSummary);
+                _nativeClearRecords.Count, _nativeClearRecords.Select(m => m.WorldID).Distinct().Count(), _nativeClearAll), AllWorldsSelected, leader, _trainManager.RecordingSuppressed, _trainManager.RecordingSummary,
+            queueEst.Available ? queueEst.ChipText : string.Empty);
     }
 
     internal void NativeDispatch(NativeTrainRequest request)

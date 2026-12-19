@@ -58,6 +58,49 @@ public sealed partial class SonarChatRecorder
     private SonarCapture? _captureA, _captureS;
     private SonarRelayRequest _lastRelay;
     private long _nextRelayRequest;
+    private long _lastManualRelayRequest;
+    private const long ManualSyncCooldownMs = 5_000;
+
+    internal void TriggerManualSync(bool sRank, long now)
+    {
+        if (!_client.IsLoggedIn) return;
+        if (sRank)
+        {
+            if (!_s.CanRecord) return;
+            if (!_sRecording)
+            {
+                try { BeginSRecording(); }
+                catch (Exception ex) { PluginLog.Warning(ex, "Unable to check previous S deaths"); }
+                _sRecording = true;
+            }
+            if (_config.SRankTrain.HuntTrainCaptureSonar)
+            {
+                _captureS = new(_s.RecordingGeneration);
+                if (_lastManualRelayRequest == 0 || now - _lastManualRelayRequest >= ManualSyncCooldownMs)
+                {
+                    if (now < _nextRelayRequest) _nextRelayRequest = now;
+                    _lastManualRelayRequest = now;
+                }
+                ReadSonar(_captureS, true, now);
+            }
+            if (_config.SRankTrain.HuntTrainCaptureNest)
+                RequestManualNestSync(true, now);
+            return;
+        }
+        if (!_a.CanRecord) return;
+        if (_config.HuntTrainCaptureSonar)
+        {
+            _captureA = new(_a.RecordingGeneration);
+            if (_lastManualRelayRequest == 0 || now - _lastManualRelayRequest >= ManualSyncCooldownMs)
+            {
+                if (now < _nextRelayRequest) _nextRelayRequest = now;
+                _lastManualRelayRequest = now;
+            }
+            ReadSonar(_captureA, false, now);
+        }
+        if (_config.HuntTrainCaptureNest)
+            RequestManualNestSync(false, now);
+    }
 
     // A and S share Sonar's request. Only poll its local tracker while the reply is
     // arriving in batches. No timers, background plugin calls or per-frame scans.
@@ -167,7 +210,11 @@ public sealed partial class SonarChatRecorder
             if (!sRank && !capture.ReadOnce) RecoverNestAKills();
             if (entries.Count == 0)
             {
-                if (!capture.ReadOnce) Report(rank, $"暂无存活的 {rank} 怪");
+                if (!capture.ReadOnce)
+                {
+                    var prefix = RequestRelayData != null && capture.Relay == SonarRelayRequest.Sent ? "已请求同步，" : string.Empty;
+                    Report(rank, $"{prefix}暂无存活的 {rank} 怪");
+                }
                 return true;
             }
             var worlds = _worlds.Get(currentWorld, []).ToDictionary(w => w.WorldID);
@@ -230,7 +277,11 @@ public sealed partial class SonarChatRecorder
             // Never restore a row the user removed between two batches of one request.
             foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
             if (sRank && count > 0) SynchronizeWorlds(candidates);
-            if (marked == 0 && (!capture.ReadOnce || count > 0)) Report(rank, $"已补录 {count} 只存活的 {rank} 怪");
+            if (marked == 0 && (!capture.ReadOnce || count > 0))
+            {
+                var prefix = !capture.ReadOnce && RequestRelayData != null && capture.Relay == SonarRelayRequest.Sent ? "已请求同步 · " : string.Empty;
+                Report(rank, $"{prefix}已补录 {count} 只存活的 {rank} 怪");
+            }
             return true;
         }
         catch (Exception ex)

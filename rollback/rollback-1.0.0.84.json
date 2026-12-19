@@ -1,0 +1,45 @@
+[
+  {
+    "Author": "img02 / Laficia",
+    "Name": "RankA/S Helper",
+    "InternalName": "RankA helper",
+    "AssemblyVersion": "1.0.0.84",
+    "Description": "HuntHelper 跨服找A，S车报点",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/Laficia/RankA-helper",
+    "Tags": [
+      "RankA helper",
+      "hht",
+      "hunthelper",
+      "hunt helper",
+      "hunt",
+      "radar",
+      "the hunt",
+      "train",
+      "s rank",
+      "map",
+      "mob"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "ImageUrls": [
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image1.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image2.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image3.png",
+      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image4.png"
+    ],
+    "IconUrl": "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/icon.png",
+    "Punchline": "魔改自 HuntHelper（HHT） 你开28服A车，S车也开。",
+    "Changelog": "点位中心、熊站优先双源低负载排点、寻路双引擎与触发人全面升级：① 彻底脱离第三方中转，改为「熊站优先 + 雀巢自动补全」低负载直连架构（熊站最多 2 并发、读取 RateLimit-Remaining 主动留 30% 余量熔断、单次冷查询上限 8 次；熊站已覆盖的服对雀巢 0 历史请求；三模块共享 5 分钟缓存、6 小时静态坐标缓存与 15 秒刷新倒计时防连点）；② 统一「狭缝点位」「挂机点位」「奥山奇里格」「SS 前置」四大模块美术风格，去掉页签多余数字并支持长按拖动调序（自动记忆），大区筛选首次默认当前大区且全模块持久化；③「狭缝点位」保留车序列表并新增「点位地图」视图，支持表头概率排序、有分线才显示分线号、点「+S车」直录活 S，各模块补全「未进闸/冷却中」列表；④ 所有「标点」均弹出游戏大地图并插红旗，「前往」自动拦截跨物理大区并在同大区跨服后自动起飞落地；⑤ 寻路全自动优先 Navex、未启用回退 vnavmesh；⑥「填写触发人」新增历史记录快选与「预填触发管理」（/hhtrigger）自定义排序。",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.84/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.84/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Laficia/RankA-helper/releases/download/v1.0.0.84/latest.zip",
+    "LastUpdate": 1797703654,
+    "IsHide": false,
+    "IsTestingExclusive": false
+  }
+]

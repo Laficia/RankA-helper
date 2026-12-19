@@ -88,5 +88,6 @@
     <Compile Include="..\..\HuntHelper\HuntTrainSettings.cs" Link="Production\HuntTrainSettings.cs" />
     <Compile Include="..\..\HuntHelper\Preset.cs" Link="Production\Preset.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\WorldTabOrder.cs" Link="Production\WorldTabOrder.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\WorldTravelQueueModel.cs" Link="Production\WorldTravelQueueModel.cs" />
   </ItemGroup>
 </Project>

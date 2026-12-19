@@ -28,11 +28,123 @@ public sealed partial class SonarChatRecorder
     private Task<IReadOnlyList<NestLiveEntry>>? _nestRequest;
     private IReadOnlyList<NestLiveEntry>? _latestNest;
     private NestCapture? _nestA, _nestS, _requestA, _requestS;
-    private long _nextNest, _nextNestWorldCheck, _nextALiveAllowed;
+    private long _nextNest, _nextNestWorldCheck, _nextALiveAllowed, _lastManualNestRequest;
     internal string CombinedAStatus => CombinedStatus(CombinedStatus(AStatus, _nestA?.Status), _nestA?.HistoryStatus);
     internal string CombinedSStatus => CombinedStatus(SStatus, _nestS?.Status);
+    internal string CompactAStatus => FormatCompactSyncStatus(AStatus, _nestA?.Status, _config.HuntTrainCaptureSonar, _config.HuntTrainCaptureNest);
+    internal string CompactSStatus => FormatCompactSyncStatus(SStatus, _nestS?.Status, _config.SRankTrain.HuntTrainCaptureSonar, _config.SRankTrain.HuntTrainCaptureNest);
+
     private static string CombinedStatus(string sonar, string? nest) => string.IsNullOrEmpty(nest) ? sonar :
         string.IsNullOrEmpty(sonar) ? nest : $"{sonar} · {nest}";
+
+    internal static string FormatCompactSyncStatus(string? sonar, string? nest, bool sonarEnabled, bool nestEnabled)
+    {
+        var parts = new List<string>(2);
+        if (sonarEnabled)
+        {
+            var s = ShortenSonarStatus(sonar);
+            if (s.Length > 0) parts.Add(s);
+        }
+        if (nestEnabled)
+        {
+            var n = ShortenNestStatus(nest);
+            if (n.Length > 0) parts.Add(n);
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private static string ShortenSonarStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status)) return string.Empty;
+        if (status.Contains("未加载")) return "Sonar未加载";
+        if (status.Contains("追踪范围")) return "Sonar已请求(限范围)";
+        if (status.Contains("暂时无法请求")) return "Sonar本地读取";
+        if (status.Contains("已请求同步"))
+        {
+            var idx = status.IndexOf("已补录 ", StringComparison.Ordinal);
+            if (idx >= 0)
+            {
+                var rest = status[(idx + 4)..];
+                var end = rest.IndexOf(' ');
+                if (end > 0 && int.TryParse(rest[..end], out var count) && count > 0)
+                    return $"Sonar+{count}";
+            }
+            return "Sonar已请求";
+        }
+        if (status.Contains("已补录 "))
+        {
+            var idx = status.IndexOf("已补录 ", StringComparison.Ordinal);
+            var rest = status[(idx + 4)..];
+            var end = rest.IndexOf(' ');
+            if (end > 0 && int.TryParse(rest[..end], out var count))
+                return count > 0 ? $"Sonar+{count}" : "Sonar已同步";
+        }
+        if (status.Contains("已录入") || status.Contains("已更新")) return "Sonar已收录";
+        if (status.Contains("暂无存活")) return "Sonar已同步";
+        return string.Empty;
+    }
+
+    private static string ShortenNestStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status)) return string.Empty;
+        if (status.Contains("正在同步")) return "雀巢同步中";
+        if (status.Contains("不可用")) return "雀巢重试中";
+        if (status.Contains("暂无存活")) return "雀巢0";
+        var idx = status.IndexOf("新增 ", StringComparison.Ordinal);
+        if (idx >= 0)
+        {
+            var rest = status[(idx + 3)..];
+            var end = rest.IndexOf(' ');
+            if (end > 0 && int.TryParse(rest[..end], out var added))
+                return added > 0 ? $"雀巢+{added}" : "雀巢已同步";
+        }
+        return string.Empty;
+    }
+
+    private void RequestManualNestSync(bool sRank, long now)
+    {
+        if (!_client.IsLoggedIn || ResolveMap == null || (NestReader == null && ReadNest == null)) return;
+        if (sRank && !CaptureNestS || !sRank && !CaptureNestA) return;
+        if (sRank)
+        {
+            _nestS ??= new(0);
+            if (_nestRequest is { IsCompleted: false })
+            {
+                _requestS = _nestS;
+                if (string.IsNullOrEmpty(_nestS.Status)) _nestS.Status = "雀巢：正在同步…";
+                return;
+            }
+            if (_lastManualNestRequest == 0 || now - _lastManualNestRequest >= ManualSyncCooldownMs)
+            {
+                // Drain any already-completed prior transfer before issuing a fresh manual request.
+                if (_nestRequest is { IsCompleted: true }) TickNest(now);
+                _nestS = new(0) { Status = "雀巢：正在同步…" };
+                _requestS = null;
+                if (now < _nextNest) _nextNest = now;
+                if (now < _nextALiveAllowed) _nextALiveAllowed = now;
+                _lastManualNestRequest = now;
+                TickNest(now);
+            }
+            else if (_latestNest != null)
+            {
+                ApplyNest(_nestS, _latestNest);
+            }
+            return;
+        }
+        if (_nestRequest is { IsCompleted: false })
+        {
+            if (_nestA != null) _requestA = _nestA;
+            return;
+        }
+        if (_lastManualNestRequest == 0 || now - _lastManualNestRequest >= ManualSyncCooldownMs)
+        {
+            if (_nestRequest is { IsCompleted: true }) TickNest(now);
+            if (now < _nextNest) _nextNest = now;
+            if (now < _nextALiveAllowed) _nextALiveAllowed = now;
+            _lastManualNestRequest = now;
+            TickNest(now);
+        }
+    }
 
     private void StopNest()
     {

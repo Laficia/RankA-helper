@@ -270,4 +270,65 @@ internal static partial class SonarEventChecks
         f.Recorder.TickSRecording(6000);
         if (f.S.GetAllTrainRecords().Count != 0 || f.Reads != 1) throw new Exception("recorded while disabled");
     }
+
+    private static void SManualSyncBypassesSharedCooldownWithGuard()
+    {
+        using var f = new LiveFixture();
+        var sonarRequests = 0;
+        var nestRequests = 0;
+        f.Recorder.RequestRelayData = () => { sonarRequests++; return SonarRelayRequest.Sent; };
+        f.Recorder.ReadNest = _ =>
+        {
+            nestRequests++;
+            return Task.FromResult<IReadOnlyList<NestLiveEntry>>([
+                new(2, 102, "水晶塔", 134, 1, new(18.5f, 12.5f), DateTime.UtcNow.AddSeconds(-4))
+            ]);
+        };
+
+        // First trigger A recording so the 30s shared cooldown is active.
+        f.BeginManualA(7, 101);
+        f.Recorder.TickSRecording(1_000);
+        if (sonarRequests != 1 || nestRequests != 1) throw new Exception("Expected initial A relay + Nest request");
+
+        // 2 seconds later (still well inside 30s auto cooldown), user clicks S Start Recording -> TriggerManualSync.
+        f.Entries.Add(f.Row(2, 101, 0, 2));
+        f.S.RecordTrain = true;
+        f.Recorder.TriggerManualSync(true, 3_000);
+        f.Recorder.TickSRecording(3_001);
+        if (sonarRequests != 2 || nestRequests != 2)
+            throw new Exception($"S manual sync did not bypass shared cooldown: sonar={sonarRequests} nest={nestRequests}");
+        if (!f.Recorder.SStatus.Contains("已请求同步") || !f.Recorder.CompactSStatus.Contains("Sonar"))
+            throw new Exception($"Missing explicit sync status: SStatus={f.Recorder.SStatus} Compact={f.Recorder.CompactSStatus}");
+        if (f.S.GetAllTrainRecords().Count != 2)
+            throw new Exception($"Expected both Sonar (101) and Nest (102) S rows, got {f.S.GetAllTrainRecords().Count}");
+
+        // Rapid click 1 second later must be throttled by the 5s anti-spam guard.
+        f.Recorder.TriggerManualSync(true, 4_000);
+        if (sonarRequests != 2 || nestRequests != 2)
+            throw new Exception($"5s guard failed: sonar={sonarRequests} nest={nestRequests}");
+
+        // Right-click manual refresh after 5 seconds triggers a fresh Sonar + Nest request.
+        f.Recorder.TriggerManualSync(true, 9_000);
+        f.Recorder.TickSRecording(9_001);
+        if (sonarRequests != 3 || nestRequests != 3)
+            throw new Exception($"Manual refresh after 5s guard did not fire: sonar={sonarRequests} nest={nestRequests}");
+    }
+
+    private static void SManualSyncRecoversRecentKillsFirst()
+    {
+        using var f = new LiveFixture();
+        var old = OldWorm(f);
+        f.S.RecordTrain = true;
+        f.Recorder.TickSRecording(1_000);
+        if (f.S.TrainRemoveDead() != 1) throw new Exception("Expected dead S row removal");
+        f.S.RecordTrain = false;
+        f.Recorder.TickSRecording(2_000);
+
+        // Fresh manual S start must recover the snapshot death before reading stale Sonar live rows.
+        f.Entries.Add(f.Row(2, 101, 0, 26));
+        f.S.RecordTrain = true;
+        f.Recorder.TriggerManualSync(true, 10_000);
+        if (f.S.GetAllTrainRecords().Count != 0)
+            throw new Exception("Manual sync resurrected a recently killed S mob before BeginSRecording ran");
+    }
 }
