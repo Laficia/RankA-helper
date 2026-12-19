@@ -83,4 +83,4 @@ jobs:
           fi
       - name: Show main catalog handoff
         run: |
-          echo '核对 Release 附件后，将暂存的 `manifest.json` 交给 Laficia/DalamudPlugins 的 main 分支，更新 `plugins/RankA-helper/manifest.json` 并运行 `scripts/Sync-Feeds.ps1`。' >> "$GITHUB_STEP_SUMMARY"
+          echo '核对 Release 附件后，将暂存的 `manifest.json` 交给 Laficia/DalamudPlugins 的 main 分支，更新 `plugins/RankAS-Helper/manifest.json` 并运行 `scripts/Sync-Feeds.ps1`。' >> "$GITHUB_STEP_SUMMARY"
