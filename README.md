@@ -17,12 +17,8 @@ https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 刷新后搜索 **RankA/S Helper** 安装即可（首次使用请先停用原版 Hunt Helper 避免命令冲突）。
 
 - [详细使用指南](USER_GUIDE.zh-CN.md)
-- [安装包下载](https://github.com/Laficia/RankA-helper/releases)
+- [安装包下载](https://github.com/Laficia/RankAS-Helper/releases)
 - [旧订阅换源说明](https://github.com/Laficia/DalamudPlugins/blob/main/MIGRATION.md)
-
-## 同仓库源码
-
-- **[LuckyStarMOGAI](LuckyStarMOGAI/README.md)**：S 怪触发农怪（含红玉海三洞）、进闸查询与 B 怪巡航（独立采用 AGPL-3.0 许可，源码位于 `LuckyStarMOGAI/`）。
 
 ## 本地编译
 

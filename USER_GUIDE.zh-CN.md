@@ -4,7 +4,7 @@
 
 > 导入无服务器编号的原版分享码时，须先选择点位所属服务器。带区服的多服码按原服务器导入。
 
-[RankA/S Helper](https://github.com/Laficia/RankA-helper) 原名 **RankA helper**。从 1.0.0.45 起，内部名一直是 `RankA helper`。更换订阅不会改动本机的配置、宏和车序。
+[RankA/S Helper](https://github.com/Laficia/RankAS-Helper) 原名 **RankA helper**。从 1.0.0.45 起，内部名一直是 `RankA helper`。更换订阅不会改动本机的配置、宏和车序。
 
 ## 目录
 
@@ -43,7 +43,7 @@ https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 - 使用本定制版前停用原版 Hunt Helper，避免 `/hh`、`/hht` 等命令冲突。
 - 旧订阅只提供[迁移说明](https://github.com/Laficia/DalamudPlugins/blob/main/MIGRATION.md)，无需安装提示包。
 - **从 1.0.0.44 或更早版本迁移**时，先停用内部名为 `HuntHelperCN` 的旧插件并保留配置，再从上面的主库安装并启用内部名为 `RankA helper` 的新版。两者可能显示相同的名称，可用版本号和内部名区分。首次启用会将旧设置、宏、A/S 车记录、操作备份和地图缓存复制到新目录，已有的新文件优先。
-- [GitHub Release](https://github.com/Laficia/RankA-helper/releases/latest) 可下载最新安装包。第三方库填写上面的 JSON 地址。
+- [GitHub Release](https://github.com/Laficia/RankAS-Helper/releases/latest) 可下载最新安装包。第三方库填写上面的 JSON 地址。
 
 ### 1.2 按需要安装的联动插件
 
@@ -701,63 +701,63 @@ HHT/HHS **各自保留最近 10 份**手动操作前的怪物记录快照，跨�
 
 #### 回退到 1.0.0.48
 
-先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.48。[1.0.0.48 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.48.json) · [1.0.0.48 安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.48)
+先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.48。[1.0.0.48 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.48.json) · [1.0.0.48 安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.48)
 
 #### 回退到 1.0.0.47
 
-先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.47。[1.0.0.47 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.47.json) · [1.0.0.47 安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.47)
+先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.47。[1.0.0.47 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.47.json) · [1.0.0.47 安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.47)
 
 #### 回退到 1.0.0.46
 
-先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.46。[1.0.0.46 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.46.json) · [1.0.0.46 安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.46)
+先备份记录和设置，在卫月停用日常订阅并卸载插件时保留配置，再添加固定版本订阅，安装 1.0.0.46。[1.0.0.46 固定订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.46.json) · [1.0.0.46 安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.46)
 
 #### 回退到 1.0.0.44
 
-先备份新版的设置和记录，再停用新版，启用旧标识 `HuntHelperCN` 的 1.0.0.44。旧版会读取迁移前保留的配置和记录。若要带回新版新增的 A/S 车记录，可先在对应窗口导出分享码，再到旧版导入。[v1.0.0.44 发布页](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.44) · [1.0.0.44 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.44.json)
+先备份新版的设置和记录，再停用新版，启用旧标识 `HuntHelperCN` 的 1.0.0.44。旧版会读取迁移前保留的配置和记录。若要带回新版新增的 A/S 车记录，可先在对应窗口导出分享码，再到旧版导入。[v1.0.0.44 发布页](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.44) · [1.0.0.44 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.44.json)
 
 #### 回退到 1.0.0.43
 
-另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.43 发布页](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.43) · [1.0.0.43 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.43.json)
+另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.43 发布页](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.43) · [1.0.0.43 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.43.json)
 
 #### 回退到 1.0.0.42
 
-另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.42 发布页](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.42) · [1.0.0.42 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.42.json)
+另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.42 发布页](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.42) · [1.0.0.42 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.42.json)
 
 #### 回退到 1.0.0.41
 
-另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.41 发布页](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.41) · [1.0.0.41 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.41.json)
+另存最新配置和记录，停用原订阅，卸载时保留配置，再从旧版订阅安装。[v1.0.0.41 发布页](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.41) · [1.0.0.41 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.41.json)
 
 #### 回退到 1.0.0.33
 
-另存最新配置和记录，停用原订阅，保留配置卸载后再从旧版订阅安装。[v1.0.0.33 安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.33) · [1.0.0.33 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.33.json)
+另存最新配置和记录，停用原订阅，保留配置卸载后再从旧版订阅安装。[v1.0.0.33 安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.33) · [1.0.0.33 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.33.json)
 
 #### 回退到 1.0.0.32
 
-另存最新配置和记录，停用原订阅，保留配置卸载后再从旧版订阅安装。[v1.0.0.32 安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.32) · [1.0.0.32 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.32.json)
+另存最新配置和记录，停用原订阅，保留配置卸载后再从旧版订阅安装。[v1.0.0.32 安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.32) · [1.0.0.32 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.32.json)
 
 #### 回退到 1.0.0.28
 
-先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.28 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.28) · [1.0.0.28 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.28.json)
+先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.28 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.28) · [1.0.0.28 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.28.json)
 
 #### 回退到 1.0.0.27
 
-先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.27 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.27) · [1.0.0.27 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.27.json)
+先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.27 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.27) · [1.0.0.27 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.27.json)
 
 #### 回退到 1.0.0.26
 
-先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.26 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.26) · [1.0.0.26 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.26.json)
+先另存最新配置与记录，再停用原订阅，保留配置后卸载当前版，从旧版订阅重新安装。[v1.0.0.26 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.26) · [1.0.0.26 固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.26.json)
 
 #### 回退到 1.0.0.23
 
-本次保留 [v1.0.0.23 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.23)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.23.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
+本次保留 [v1.0.0.23 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.23)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.23.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
 
 ### 14.4 回退到 1.0.0.22
 
-本次保留 [v1.0.0.22 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.22)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.22.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
+本次保留 [v1.0.0.22 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.22)及[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.22.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装；仅启用一个提供 HuntHelperCN 的订阅，恢复新版时切回主库。
 
 ### 14.5 回退到 1.0.0.21
 
-本次保留 [v1.0.0.21 源码与安装包](https://github.com/Laficia/RankA-helper/releases/tag/v1.0.0.21)，并增加[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.21.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装。卫月不会自动降级，仅启用一个提供 HuntHelperCN 的订阅；恢复新版时切回主库。本机配置单独备份，玩家文件不上传。
+本次保留 [v1.0.0.21 源码与安装包](https://github.com/Laficia/RankAS-Helper/releases/tag/v1.0.0.21)，并增加[固定回退订阅](https://raw.githubusercontent.com/Laficia/RankA-helper/source/rollback/rollback-1.0.0.21.json)。先另存最新配置与记录，停用原订阅，保留配置卸载后从回退订阅安装。卫月不会自动降级，仅启用一个提供 HuntHelperCN 的订阅；恢复新版时切回主库。本机配置单独备份，玩家文件不上传。
 
 ### 14.6 回退到原生界面之前的 1.0.0.20
 
@@ -806,7 +806,7 @@ HHT/HHS **各自保留最近 10 份**手动操作前的怪物记录快照，跨�
 
 ### 提交问题时提供什么信息？
 
-请在 [Issues](https://github.com/Laficia/RankA-helper/issues) 提供插件版本、A/S 模块、当前服务器/地图/分线、操作步骤、状态提示和必要截图。Sonar 问题附带那条实际输出消息；导航问题附带 vnavmesh 状态。分享配置或日志前移除不想公开的个人内容。
+请在 [Issues](https://github.com/Laficia/RankAS-Helper/issues) 提供插件版本、A/S 模块、当前服务器/地图/分线、操作步骤、状态提示和必要截图。Sonar 问题附带那条实际输出消息；导航问题附带 vnavmesh 状态。分享配置或日志前移除不想公开的个人内容。
 
 ---
 
