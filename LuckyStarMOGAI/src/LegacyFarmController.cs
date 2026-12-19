@@ -6,6 +6,7 @@ using ECommons.DalamudServices;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 
@@ -92,7 +93,7 @@ public unsafe class LegacyFarmController : IDisposable
         IsRunning = false;
         try
         {
-            if (host == null || flyingToPoint) VnavmeshStop();
+            if (host == null || flyingToPoint) StopNavigation();
         }
         finally
         {
@@ -203,8 +204,12 @@ public unsafe class LegacyFarmController : IDisposable
             }
             State = $"寻路至下一只小怪 ({DataIndex + 1}/{CurrentList.Count})";
             ReadyToTheNextPos = false;
-            VnavmeshStop();
-            Flyto(target.X, target.Y, target.Z);
+            StopNavigation();
+            if (!Flyto(target.X, target.Y, target.Z))
+            {
+                StopWithReason($"无法提交飞行路线，请检查 {host?.NavigationEngineName ?? "vnavmesh"}");
+                return;
+            }
             flyingToPoint = true;
             navigation?.Begin(playerPosition, new(target.X, target.Y, target.Z), true, now);
             return;
@@ -351,7 +356,7 @@ public unsafe class LegacyFarmController : IDisposable
                 State = "正在接近巡航点";
                 return;
             }
-            if (host == null || flyingToPoint) VnavmeshStop();
+            if (host == null || flyingToPoint) StopNavigation();
             flyingToPoint = false;
             navigation?.Reset();
             dismountStartedAt = now;
@@ -423,16 +428,23 @@ public unsafe class LegacyFarmController : IDisposable
         ActionManager.Instance()->UseAction(ActionType.GeneralAction, 2);
     }
 
-    private void Flyto(float x, float y, float z)
+    private bool Flyto(float x, float y, float z)
     {
         if (!Svc.Condition[ConditionFlag.InFlight])
         {
             NeedToTakeOff = true;
+            return true;
         }
-        else
-        {
-            Chat.ExecuteCommand($"/vnav flyto {x} {y} {z}");
-        }
+        if (host is { PreferHostFlight: true })
+            return host.Move(new(x, y, z), true);
+        Chat.ExecuteCommand(string.Create(CultureInfo.InvariantCulture, $"/vnav flyto {x} {y} {z}"));
+        return true;
+    }
+
+    private void StopNavigation()
+    {
+        if (host is { PreferHostFlight: true }) host.StopMovement();
+        else VnavmeshStop();
     }
 
     public static void VnavmeshStop()

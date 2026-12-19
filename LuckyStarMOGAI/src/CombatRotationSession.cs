@@ -53,7 +53,7 @@ public sealed class CombatRotationSession(IRotationApi api) : IDisposable
 
     public void Begin(RotationProvider provider, bool allowStart=false)
     {
-        if(Begun || _lease!=null || _ownsSwitch || _enabled) throw new InvalidOperationException("已有循环控制尚未释放，请先执行 /luckystarmogai stop");
+        if(Begun || _lease!=null || _ownsSwitch || _enabled) throw new InvalidOperationException("已有循环控制尚未释放，请先执行 /luckystar stop");
         var unavailable=Availability(provider);
         if(unavailable.Length>0) throw new InvalidOperationException(unavailable);
         Provider=provider;_enabled=_ownsSwitch=_revoked=false;Message="已选择 "+Names[(int)provider];

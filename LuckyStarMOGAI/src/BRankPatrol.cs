@@ -30,6 +30,7 @@ internal sealed class BRankPatrol(IBRankHost host)
     private readonly HashSet<int> pending = [];
     private readonly List<int> route = [];
     private readonly Dictionary<ulong, long> retryAfter = [];
+    private readonly List<ulong> expiredRetries = [];
     private readonly List<BRankSighting> sightings = new(2);
     private BRankMark[] selected = [];
     private Vector2[] mapPoints = [];
@@ -53,6 +54,10 @@ internal sealed class BRankPatrol(IBRankHost host)
     public FarmScope Scope { get; private set; }
     public int Laps { get; private set; }
     public int KillGoal { get; private set; }
+    public int CoveredCount => covered;
+    public int PendingCount => pending.Count;
+    public int TotalPointCount => mapPoints.Length;
+    public int SkippedCount => skipped;
     public IReadOnlyDictionary<uint, int> Kills => kills;
     public IReadOnlyList<BRankMark> Selected => selected;
     public object Diagnostics => new { Laps, Covered = covered, Skipped = skipped, Unresolved = unresolved, Pending = pending.Count,
@@ -71,7 +76,7 @@ internal sealed class BRankPatrol(IBRankHost host)
             context.Scope.World == 0 || context.Scope.Territory != map.Territory || !FarmSession.Finite(context.Position))
             return Reject("请在目标地图内、角色存活且加载完成后开始");
         if (!host.NavigationReady || !host.MovementAllowed || host.NavigationBusy)
-            return Reject("请等待 vnavmesh 网格就绪，并结束其他导航任务");
+            return Reject($"请等待 {host.NavigationEngineName} 网格就绪，并结束其他导航任务");
 
         Scope = context.Scope;
         selected = marks;
@@ -164,8 +169,11 @@ internal sealed class BRankPatrol(IBRankHost host)
             else EndFight(now);
         }
 
+        expiredRetries.Clear();
         foreach (var entry in retryAfter)
-            if (entry.Value <= now) retryAfter.Remove(entry.Key);
+            if (entry.Value <= now) expiredRetries.Add(entry.Key);
+        foreach (var key in expiredRetries)
+            retryAfter.Remove(key);
         var next = NearestTarget(context.Position, out var mark);
         if (next.Id != 0)
         {
@@ -383,7 +391,7 @@ internal sealed class BRankPatrol(IBRankHost host)
         {
             if (covered == 0)
             {
-                Stop("没有可到达的 B 怪巡航点，请检查飞行解锁和 vnavmesh");
+                Stop($"没有可到达的 B 怪巡航点，请检查飞行解锁和 {host.NavigationEngineName}");
                 return;
             }
             if (nextLap == 0)

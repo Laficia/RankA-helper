@@ -1,6 +1,7 @@
 using Dalamud.Configuration;
 using Dalamud.Plugin;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 namespace LuckyStar;
 [Serializable]
@@ -18,6 +19,8 @@ public class Configuration : IPluginConfiguration
     public bool MountBetweenTargets = true;
     public bool FlyBetweenTargets = true;
     public int BRankKillGoal;
+    public bool PlayNotificationSound;
+    public Dictionary<uint, uint[]> BRankSelections = [];
     [NonSerialized] private IDalamudPluginInterface? pluginInterface;
     public void Initialize(IDalamudPluginInterface pi)
     {
@@ -35,6 +38,8 @@ public class Configuration : IPluginConfiguration
         for(var i=0;i<Selections.Length;i++) if(Selections[i] == null || Selections[i].Length != FarmProfiles.NameIds[i].Length)
             Selections[i]=System.Linq.Enumerable.Repeat(true,FarmProfiles.NameIds[i].Length).ToArray();
         DelayTime=Math.Max(DelayTime,0);
+        BRankKillGoal=Math.Clamp(BRankKillGoal,0,9999);
+        BRankSelections ??= [];
         if(!Enum.IsDefined(Rotation)) Rotation=RotationProvider.AE;
     }
     public void Save()=>pluginInterface!.SavePluginConfig(this);

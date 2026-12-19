@@ -1,4 +1,4 @@
-param([string]$Version='0.0.0.16')
+param([string]$Version='0.0.0.18')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $stage=Join-Path $root "obj/release-v$Version"
@@ -23,7 +23,7 @@ $rollbackName=if($previous){"rollback-luckystarmogai-$($previous.AssemblyVersion
 $entry=Get-Content (Join-Path $buildOutput 'LuckyStarMOGAI/LuckyStarMOGAI.json') -Raw | ConvertFrom-Json
 if($entry.InternalName -cne 'LuckyStarMOGAI' -or $entry.DalamudApiLevel -ne 15 -or $entry.AssemblyVersion -ne $Version){throw 'Manifest identity, API or version mismatch'}
 $link="https://github.com/Laficia/RankA-helper/releases/download/luckystarmogai-v$Version/latest.zip"
-$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：修复北萨纳兰等原六项农怪在目标上方悬停的问题。接近巡航点后会检查高度差，下降时继续监测卡路。确认落地和下骑后再选怪，下骑超时会停止并提示。原点位和巡航顺序不变。"} -Force
+$entry | Add-Member -NotePropertyMembers @{DownloadLinkInstall=$link;DownloadLinkUpdate=$link;DownloadLinkTesting=$link;LastUpdate=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();IsHide=$false;IsTestingExclusive=$false;Changelog="$Version：自动检测寻路插件，优先调用 Navex，未装载时自动回退 vnavmesh（无需手动选择）；修复原六项硬编码 /vnav 与多项审计问题；全面美化重构界面（新增状态胶囊、独立运行设置页、B 怪进度条与快捷次数、/luckystar nav 与 /luckystar b 命令）。"} -Force
 $stagedManifest=Join-Path $stage 'manifest.json'
 [IO.File]::WriteAllText($stagedManifest,(ConvertTo-Json -InputObject $entry -Depth 12) + "`n",[Text.UTF8Encoding]::new($false))
 Copy-Item (Join-Path $root 'README.md') (Join-Path $stage 'LuckyStarMOGAI-README.md') -Force

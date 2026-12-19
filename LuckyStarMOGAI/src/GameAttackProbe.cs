@@ -109,7 +109,8 @@ internal sealed unsafe partial class GameFarmHost
         for (var slot = 0; slot < 24; slot++)
         {
             var action = manager->GetActiveBlueMageActionInSlot(slot);
-            if (action is 11385 or 18308) return action; // 水炮、音爆
+            // 常用单体有视线要求的青魔法：水炮、音爆、飞刃、苦闷之歌、锋利菜刀、惊奇光、鱼叉三段
+            if (action is 11385 or 18308 or 11387 or 11401 or 11421 or 23267 or 18318) return action;
         }
         return 0;
     }

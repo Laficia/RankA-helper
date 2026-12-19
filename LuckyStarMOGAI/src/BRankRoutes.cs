@@ -26,6 +26,8 @@ internal static class BRankRoutes
         return Read(resource);
     });
 
+    public static IReadOnlyDictionary<uint, BRankRouteData> All => Data.Value;
+
     public static BRankRouteData? ForTerritory(uint territory) => Data.Value.GetValueOrDefault(territory);
 
     internal static IReadOnlyDictionary<uint, BRankRouteData> Read(Stream stream)

@@ -1,8 +1,15 @@
-# LuckyStarMOGAI 0.0.0.16
+# LuckyStarMOGAI 0.0.0.18
 
 基于 [NiGuangOwO/LuckyStar](https://github.com/NiGuangOwO/LuckyStar) 的独立国服 API 15 定制版。保留原作六个农怪项目，新增红玉海巨大鳐三洞循环。原作署名与 AGPL-3.0-or-later 许可证保留；完整可构建源码随发行版提供。
 
 原六项保留独立巡点控制器，沿用原有点位、三维最近邻排序、水平接近和下坐骑距离、换点及首怪刷新等待。三洞循环、分类计数和完成通知仅用于红玉海。
+
+## 0.0.0.18 更新
+
+- **自动寻路引擎调度（Navex 优先，自动回退 vnavmesh）**：自动检测卫月装载状态，优先调用 [Navex](https://plugins.atmoomen.top/pluginmaster.json) 公共 IPC 寻路与空间查询；未装载或未启用 Navex 时自动回退至国服 vnavmesh，无需手动选择，并在启动期间锁定生效引擎防止半途错乱。
+- **全面代码审计与问题修复**：修复原版六项硬编码 `/vnav` 命令导致无法接入 Navex 与小数点区域格式隐患；缓存双引擎 IPC 订阅器零重复分配；安全过滤 `ObjectKind.BattleNpc` 降低对象表扫描开销；补全 B 怪启动前循环与引擎校验、清理过期重试字典安全遍历、扩充青魔法师单体探测技能、修正旧命令提示与配置边界夹紧。
+- **主界面现代化美化重构**：新增暗色卡片主题与状态胶囊（实时显示寻路引擎与循环就绪状态、运行耗时）、B 级狩猎快捷次数按钮（1/5/10/20）与每图勾选记忆、巡航覆盖与击杀双进度条、47 图速查；将「运行设置」提升为独立页签并支持完成/发现 S 怪播放提示音。
+- **扩展快捷命令**：新增 `/luckystar nav`（查看当前自动选中的寻路引擎与双引擎状态）、`/luckystar b [次数]`（一键启动当前地图 B 级狩猎）与 `/luckystar help`。264 项回归检查全部通过。
 
 ## 0.0.0.16 更新
 
@@ -43,10 +50,13 @@ https://raw.githubusercontent.com/Laficia/DalamudPlugins/main/pluginmaster.json
 在卫月插件安装器中刷新仓库并搜索 **LuckyStarMOGAI**。程序集与配置独立于 LuckyStar、HHT。请先停止原 LuckyStar 和 HHT 找怪，避免同时控制导航。
 
 - `/luckystar`：打开或关闭窗口。
-- `/luckystar start`：开始上次选择的农怪项目，与农怪页对应行的 Go 使用同一入口；红玉海成功／失败会给出聊天与屏幕提示；原版项目沿用原版状态栏。
+- `/luckystar start`：开始上次选择的农怪项目，与农怪页对应行的「开始」使用同一入口；红玉海成功／失败会给出聊天与屏幕提示；原版项目沿用原版状态栏。
+- `/luckystar b [次数]`：在当前野外地图一键启动 B 级狩猎巡航（可省略次数沿用已保存值）。
+- `/luckystar nav`：查看当前自动生效的寻路引擎（Navex / vnavmesh）与装载就绪状态。
 - `/luckystar status`：查看运行状态；开发诊断也可读取 `LuckyStarMOGAI.GetStatus`（Func<string>）。
 - `/luckystar stop`：停止本插件的农怪、导航并释放本会话的循环控制。
-- 需要 [国服 vnavmesh](https://github.com/AtmoOmen/ffxiv_navmesh-cn)（API 15）。自动循环现在可选 AE、RotationSolverReborn、Wrath Combo 或 PromeRotation，配置方式见下一节；不再强制依赖 AE。
+- `/luckystar help`：在聊天栏查看完整命令说明。
+- 寻路自动优先调用 [Navex](https://plugins.atmoomen.top/pluginmaster.json)（API 15），未装载时自动回退 [国服 vnavmesh](https://github.com/AtmoOmen/ffxiv_navmesh-cn)（API 15），无需手动切换。自动循环可选 AE、RotationSolverReborn、Wrath Combo 或 PromeRotation；不再强制依赖 AE。
 
 0.0.0.10 恢复原版紧凑界面：顶部保留停止／状态、每轮首怪延迟和开发者模式；农怪页保留六个原版项目的勾选框与独立 Go，在伊休妲下方增加「红玉海 - 巨大鳐」一行。循环插件下拉框位于首怪延迟选项右侧。每行 Go 保存该项目并直接启动，命令 start 则沿用上次项目。
 
