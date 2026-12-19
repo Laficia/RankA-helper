@@ -21,6 +21,7 @@ internal static class RelayChecks
         ("Sonar instance glyphs and text resolve distinct lines and reject contradictory lines", Instances),
         ("Sonar missing unknown or ambiguous worlds never fall back to the visited server", InvalidWorlds),
         ("Sonar rejects wrong maps nonfinite coordinates unknown monsters and unsupported ranks", InvalidMessages),
+        ("Sonar accepts spawned SS boss announcements while rejecting SS minions", SpawnedSSMessages),
         ("same localized monster names are disambiguated by territory", AmbiguousNames),
         ("tagged formats cannot match an empty alias or unidentified name", TaggedNames),
         ("legacy A settings stay flat while S settings persist independently", Settings),
@@ -85,6 +86,24 @@ internal static class RelayChecks
         { Check(Parse(text)==null); Check(Parse(text,tagged:true)==null); }
         foreach(var map in new HuntRelayMap[]{new(135,30,new(18,12),42),new(134,0,new(18,12),42),new(134,30,new(float.NaN,12),42),
             new(134,30,new(0,12),42),new(134,30,new(43,12),42)})Check(Parse(map:map)==null);
+    }
+    private static void SpawnedSSMessages()
+    {
+        HuntRelaySpecies[] list =
+        [
+            .. Species,
+            new("SS", 10615, "克尔", "Ker", 0, 6),
+            new("SS", 10616, "克尔的侍从", "Ker Shroud", 0, 6),
+        ];
+        var elpis = new HuntRelayMap(961, 700, new(22.7f, 19.8f), 42, "厄尔庇斯");
+        var r1 = Parse("Rank SS: 克尔 ", " <红茶川>", elpis, list)!;
+        Check(r1.Rank == "SS" && r1.Mob.MobID == 10615 && r1.Mob.WorldID == 102 && r1.Mob.TerritoryID == 961);
+        var r2 = Parse("[Sonar] 克尔 ", " <银泪湖>", elpis, list, tagged: true)!;
+        Check(r2.Rank == "SS" && r2.Mob.MobID == 10615 && r2.Mob.WorldID == 101);
+        var r3 = Parse("Rank S: Ker ", " <红茶川>", elpis, list)!;
+        Check(r3.Rank == "SS" && r3.Mob.MobID == 10615);
+        Check(Parse("Rank SS: 克尔的侍从 ", " <红茶川>", elpis, list) == null);
+        Check(Parse("[Sonar] 克尔的侍从 ", " <红茶川>", elpis, list, tagged: true) == null);
     }
     private static void AmbiguousNames()
     {

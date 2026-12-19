@@ -80,6 +80,63 @@ internal sealed class SonarLiveReader(ICommandManager commands)
         }
     }
 
+    internal bool TryReadSKills(out List<SonarLiveEntry> kills, out string error)
+    {
+        kills = [];
+        try
+        {
+            if (HuntStates(Client(out var host, out error)) is not { } states || host == null) return false;
+            error = "";
+            foreach (var state in states)
+            {
+                if (state != null && TryCopySKill(state, double.MaxValue, out var entry)) kills.Add(entry);
+            }
+            return true;
+        }
+        catch (Exception)
+        {
+            kills.Clear();
+            error = "Sonar 击杀列表暂时不可用";
+            return false;
+        }
+    }
+
+    internal static bool TryCopySKill(object state, double lifetimeMs, out SonarLiveEntry entry)
+    {
+        entry = default;
+        if (Read(state, "LastSeenAgo") is not double age || !double.IsFinite(age) || age > lifetimeMs || age < -60000 ||
+            Read(state, "LastSeen") is not double seen || Read(state, "LastFound") is not double found ||
+            Read(state, "LastKilled") is not double killed || !double.IsFinite(killed) || killed <= 0 ||
+            !double.IsFinite(seen) || !double.IsFinite(found) || found < 0 ||
+            killed > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return false;
+
+        var status = Read(state, "Status")?.ToString();
+        if (status != "Killed" || killed < found) return false;
+
+        var relay = state.GetType().GetProperty("Relay", Public | BindingFlags.DeclaredOnly)?.GetValue(state);
+        var info = Read(relay, "Info");
+        var infoRank = Read(info, "Rank")?.ToString();
+        if (Read(relay, "Id") is not uint id || id == 0 ||
+            !(infoRank == "S" || (infoRank == "SS" && HuntMobMarkerPalette.IsSSMain(id))) ||
+            Read(relay, "WorldId") is not uint world || world == 0 ||
+            Read(relay, "ZoneId") is not uint zone || zone == 0 ||
+            Read(info, "ZoneIds") is not IReadOnlySet<uint> zones || !zones.Contains(zone) ||
+            Read(relay, "InstanceId") is not uint instance || instance > 9 ||
+            Read(relay, "ActorId") is not uint actor || actor is 0 or 0xE0000000 ||
+            Read(relay, "CurrentHp") is not uint hp || hp != 0 ||
+            Read(relay, "MaxHp") is not uint maxHp || maxHp <= 1 ||
+            Read(relay, "Release")?.ToString() == "Hold") return false;
+
+        if (!Equals(Read(state, "LastSeen"), seen) || !Equals(Read(state, "LastKilled"), killed) ||
+            !Equals(Read(state, "LastFound"), found) || !Equals(Read(relay, "ActorId"), actor) ||
+            !Equals(Read(relay, "CurrentHp"), hp)) return false;
+
+        var killedUtc = DateTimeOffset.FromUnixTimeMilliseconds((long)killed).UtcDateTime;
+        var foundUtc = found > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)found).UtcDateTime : killedUtc;
+        entry = new(id, world, zone, instance, default, foundUtc, killedUtc, killedUtc);
+        return true;
+    }
+
     private static IEnumerable? HuntStates(object? client)
     {
         var hunts = Read(Read(client, "Trackers"), "Hunts");
@@ -105,7 +162,9 @@ internal sealed class SonarLiveReader(ICommandManager commands)
         // RelayState<T>.Relay hides the untyped base property, so request only the derived member.
         var relay = state.GetType().GetProperty("Relay", Public | BindingFlags.DeclaredOnly)?.GetValue(state);
         var info = Read(relay, "Info");
-        if (Read(info, "Rank")?.ToString() != rank || Read(relay, "Id") is not uint id || id == 0 ||
+        var infoRank = Read(info, "Rank")?.ToString();
+        if (Read(relay, "Id") is not uint id || id == 0 ||
+            !(infoRank == rank || (rank == "S" && !isKill && infoRank == "SS" && HuntMobMarkerPalette.IsSSMain(id))) ||
             Read(relay, "WorldId") is not uint world || world == 0 ||
             Read(relay, "ZoneId") is not uint zone || zone == 0 ||
             Read(info, "ZoneIds") is not IReadOnlySet<uint> zones || !zones.Contains(zone) ||

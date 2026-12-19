@@ -106,7 +106,7 @@ namespace HuntHelper.Managers
 
 namespace HuntHelper.Utilities
 {
-    public static class PluginLog { public static void Error(string _) { } public static void Warning(Exception _, string __) {} }
+    public static class PluginLog { public static void Log(string _, params object[] __) { } public static void Error(string _) { } public static void Warning(Exception _, string __) {} }
     public static class LocalizationUtil { public static string GetInstanceGlyph(this uint i) => i is >=1 and <=9 ? ((char)(0xe0b0+i)).ToString() : string.Empty; }
     public static class MapHelpers
     {

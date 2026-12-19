@@ -52,6 +52,7 @@ internal static partial class SonarEventChecks
         ("Stale dead S-rank record revives when a fresh Sonar spawn arrives after 30 minutes", TestSRankStaleDeadRevival),
         ("S manual recording start immediately triggers Sonar relay + Nest sync even within A shared cooldown and guards rapid clicks", SManualSyncBypassesSharedCooldownWithGuard),
         ("S manual sync recovers prior S deaths before importing live snapshots", SManualSyncRecoversRecentKillsFirst),
+        ("Spawned SS bosses enter S train via chat, Sonar snapshot and Nest across multiple zones while minions stay excluded", SpawnedSSMainEntersSTrainMultiZoneAndKillSync),
     ];
     private sealed class Host : IChatGui, IGameGui
     {
@@ -225,12 +226,14 @@ namespace Dalamud.Plugin.Services
     public interface IDataManager { TestSheet<T> GetExcelSheet<T>() where T : struct; }
     public sealed class TestSheet<T> where T : struct
     {
-        public T? GetRowOrDefault(uint _) => typeof(T) == typeof(Lumina.Excel.Sheets.Map) ? (T)(object)new Lumina.Excel.Sheets.Map() : null;
+        public T? GetRowOrDefault(uint id) => typeof(T) == typeof(Lumina.Excel.Sheets.Map)
+            ? (T)(object)new Lumina.Excel.Sheets.Map(id switch { 695 => 956u, 700 => 961u, _ => 134u })
+            : null;
     }
 }
 namespace Lumina.Excel.Sheets
 {
-    public struct Map { public TestRow TerritoryType => new(134); public uint SizeFactor => 100; }
+    public struct Map(uint territory = 134) { public TestRow TerritoryType => new(territory); public uint SizeFactor => 100; }
 }
 namespace HuntHelper.Managers.Hunts
 {
@@ -241,6 +244,7 @@ namespace HuntHelper.Managers.Hunts
             new("A", 1, "女王蜂", "Queen Hawk", 134, 7),
             new("S", 2, "测试S", "TestS", 134, 7),
             new("A", 3, "测试六", "Test A6", 135, 6),
+            new("SS", 10615, "克尔", "Ker", 0, 6),
         ];
     }
 }

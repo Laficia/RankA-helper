@@ -72,6 +72,8 @@ namespace HuntHelper
         private AfkSpotClient AfkSpots { get; init; }
         private KirlirgerClient Kirlirger { get; init; }
         private SSMinionBroadcastManager SSMinionBroadcast { get; init; }
+        private BearSKillClient BearSKills { get; init; }
+        private STrainKillVerifier SKillVerifier { get; init; }
         private IPlayerState PlayerState { get; init; }
         private SonarChatRecorder SonarRecorder { get; init; }
         private EorzeaChatClock EorzeaClock { get; init; }
@@ -187,12 +189,13 @@ namespace HuntHelper
             Automation = new HuntAutomationManager(clientState, playerState, objectTable, condition, aeth, dataManager,
                 TrainManager, HuntManager, NavigationManager, MapDataManager, Configuration, pluginInterface, gameConfig, framework, commandManager, gameGui, SRankManager);
             var sonarReader = new SonarLiveReader(commandManager);
+            var nestReader = new NestLiveReader();
             SonarRecorder = new SonarChatRecorder(chatGui, clientState, dataManager, HuntManager, TrainManager, SRankManager,
                 Configuration, Automation.GetMapInstances)
             {
                 ReadSnapshot = sonarReader.TryRead,
                 RequestRelayData = sonarReader.TryRequestRelayData,
-                NestReader = new NestLiveReader(),
+                NestReader = nestReader,
                 ResolveMap = territory =>
                 {
                     var zone = dataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(territory);
@@ -245,6 +248,22 @@ namespace HuntHelper
                 () => SonarRecorder.CombinedSStatus, HuntTrainUI.ToggleWindow, PointMacros, () => PointMacroUI.ToggleWindow("S"));
             SRankUI.RequestLiveSync = () => SonarRecorder.TriggerManualSync(sRank: true, Environment.TickCount64);
             SRankUI.CompactRelayStatus = () => SonarRecorder.CompactSStatus;
+            BearSKills = new BearSKillClient();
+            SKillVerifier = new STrainKillVerifier(
+                SRankManager,
+                () => HuntManager.RelaySpecies,
+                Automation.GetMapInstances,
+                () => sonarReader.TryReadSKills(out var kills, out _) ? (true, kills) : (false, new System.Collections.Generic.List<SonarLiveEntry>()),
+                (sWorlds, ssWorlds, token) => nestReader.ReadSKillsAsync(sWorlds, ssWorlds, token),
+                (worldNames, mobByEnglish, token) => BearSKills.QueryKillsAsync(worldNames, mobByEnglish, token),
+                SonarRecorder.RememberSKill);
+            SRankUI.ConsumeVerifiedDeadOverlap = SKillVerifier.ConsumeVerifiedDeadOverlap;
+            SRankUI.StartSKillVerify = removedBefore =>
+            {
+                SKillVerifier.TryStartVerify(removedBefore, Environment.TickCount64, out var msg);
+                return msg;
+            };
+            SRankUI.IsSKillVerifyBusy = () => SKillVerifier.Busy;
             SRankUI.ReadQueueEstimate = (targetId, targetName) => _queueEstimator.Read(true, targetId, targetName, Environment.TickCount64);
             SRankUI.ResetQueueSamples = _queueEstimator.ResetSamples;
             EorzeaClock.PublicEtAnnounced += minute =>
@@ -287,7 +306,23 @@ namespace HuntHelper
             SSMinionBroadcast.MinionAlertTriggered += territoryId =>
                 SRankUI.RiftWindow?.OpenFromSSAlert(territoryId, playerState.CurrentWorld.RowId);
             SSMinionBroadcast.BossAlertTriggered += territoryId =>
+            {
                 SRankUI.RiftWindow?.OpenFromSSAlert(territoryId, playerState.CurrentWorld.RowId);
+                if (SRankManager.RecordTrain && SSMinionCatalog.TryGetZone(territoryId, out var zone))
+                {
+                    var currentWorld = SRankManager.GetCurrentWorld();
+                    var (mapId, placeName, _) = SSMinionBroadcast.GetZoneMeta(territoryId);
+                    if (currentWorld.WorldID != 0 && mapId != 0)
+                    {
+                        var bossName = SSMinionBroadcast.ResolveBossName(zone);
+                        var displayZone = string.IsNullOrWhiteSpace(placeName) ? zone.ZoneName : placeName;
+                        SRankManager.AddManualLiveMob(new HuntHelper.Managers.Hunts.Models.HuntTrainMob(
+                            bossName, zone.BossNameId, territoryId, mapId, MapHelpers.CurrentInstance, displayZone,
+                            zone.BossPoint, DateTime.UtcNow, worldId: currentWorld.WorldID,
+                            worldName: currentWorld.WorldName, dataCenterName: currentWorld.DataCenterName));
+                    }
+                }
+            };
             SSMinionBroadcast.ZoneChanged += () => SRankUI.RiftWindow?.OnZoneChanged();
             PointMacroUI.OpenNativeUi = () => Configuration.SetNativeHuntWindows(true);
             PointMacroUI.OpenLegacyUi = () => Configuration.SetNativeHuntWindows(false);
@@ -379,6 +414,8 @@ namespace HuntHelper
             SpawnPointFinderUI.SaveSettings();
 
             IpcSystem.Dispose();
+            SKillVerifier.Dispose();
+            BearSKills.Dispose();
             SonarRecorder.Dispose();
             EorzeaClock.Dispose();
             SSMinionBroadcast.Dispose();
@@ -542,6 +579,8 @@ namespace HuntHelper
             // Recording runs even when the map is closed, collapsed, or fails to draw.
             // Keep train mutations on the same UI tick as row/menu operations.
             SonarRecorder.TickSRecording(Environment.TickCount64);
+            if (SKillVerifier.Drain() is { } verifyOutcome)
+                SRankUI.SetActionMessage(verifyOutcome.Message);
             ScanHuntTrain();
             ScanLivingSSMinion();
             Automation.Tick();

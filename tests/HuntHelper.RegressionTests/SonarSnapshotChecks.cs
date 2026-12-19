@@ -26,7 +26,7 @@ internal static partial class SonarEventChecks
             var host = Chat;
             HuntTrainWorld Visited() => new(World, World == 101 ? "银泪湖" : "水晶塔", "", 0);
             A = new(host, host, Path.Combine(_dir.Path, "a.json"), Visited, defaultARankMapOrder: true);
-            S = new(host, host, Path.Combine(_dir.Path, "s.json"), Visited, m => m.MobID == 2);
+            S = new(host, host, Path.Combine(_dir.Path, "s.json"), Visited, m => m.MobID == 2 || m.MobID == 10615);
             Recorder = new(host, new Client(), new Data(), new HuntManager(), A, S, Config, (_, _) => [0])
             {
                 ReadSnapshot = (bool sRank, out List<SonarLiveEntry> rows, out string error) =>
@@ -36,7 +36,14 @@ internal static partial class SonarEventChecks
                     error = Fail ? "Sonar 未加载" : "";
                     return !Fail;
                 },
-                ResolveMap = id => id switch { 134 => new(30, 100, 5, "地图"), 135 => new(31, 100, 4, "旧图"), _ => default },
+                ResolveMap = id => id switch
+                {
+                    134 => new(30, 100, 5, "地图"),
+                    135 => new(31, 100, 4, "旧图"),
+                    956 => new(695, 100, 4, "迷津"),
+                    961 => new(700, 100, 4, "厄尔庇斯"),
+                    _ => default
+                },
                 SaveWorldOrder = () => Saves++,
             };
         }
@@ -330,5 +337,46 @@ internal static partial class SonarEventChecks
         f.Recorder.TriggerManualSync(true, 10_000);
         if (f.S.GetAllTrainRecords().Count != 0)
             throw new Exception("Manual sync resurrected a recently killed S mob before BeginSRecording ran");
+    }
+
+    private static void SpawnedSSMainEntersSTrainMultiZoneAndKillSync()
+    {
+        using var f = new LiveFixture();
+        f.S.RecordTrain = true;
+
+        // 1. Sonar live snapshot reports Ker (10615) in Labyrinthos (956) + Nest reports Ker (10615) in Elpis (961) on the SAME world,
+        // plus an SS minion (10616) that must be ignored.
+        f.Entries.Add(new SonarLiveEntry(10615, 101, 956, 0, new(10, 20, 30), f.Now.AddMinutes(-3), f.Now.AddMinutes(-1)));
+        f.Entries.Add(new SonarLiveEntry(10616, 101, 956, 0, new(12, 20, 32), f.Now.AddMinutes(-2), f.Now.AddMinutes(-1)));
+        f.Recorder.ReadNest = _ => Task.FromResult<IReadOnlyList<NestLiveEntry>>([
+            new(10615, 101, "银泪湖", 961, 0, new(22.7f, 19.8f), DateTime.UtcNow.AddSeconds(-4), "SS"),
+            new(10616, 101, "银泪湖", 961, 0, new(17.2f, 6.8f), DateTime.UtcNow.AddSeconds(-4), "SS"),
+        ]);
+
+        f.Recorder.TickSRecording(1_000);
+        f.Recorder.TickSRecording(1_001);
+        var rows = f.S.GetTrainRecords(101);
+        if (rows.Count != 2 || !rows.Any(m => m.MobID == 10615 && m.TerritoryID == 956) || !rows.Any(m => m.MobID == 10615 && m.TerritoryID == 961))
+            throw new Exception($"Expected two Ker SS entries across distinct zones on same world, got {rows.Count}");
+
+        // 2. Sonar chat report for Ker in Elpis on world 102 also enters S train.
+        var chatSpawn = new SeString();
+        chatSpawn.Payloads.Add(new TextPayload("Rank SS: 克尔 "));
+        chatSpawn.Payloads.Add(new MapLinkPayload(961, 700, 22.7f, 19.8f));
+        chatSpawn.Payloads.Add(new TextPayload(" <水晶塔>"));
+        f.Chat.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, chatSpawn));
+        if (f.S.GetTrainRecords(102).Single().MobID != 10615)
+            throw new Exception("Sonar Rank SS chat message did not enter S train");
+
+        // 3. Sonar kill for Ker in Labyrinthos (956) marks ONLY 956 dead, leaving Elpis (961) alive.
+        var chatKill = new SeString();
+        chatKill.Payloads.Add(new TextPayload("Rank SS: 克尔 "));
+        chatKill.Payloads.Add(new MapLinkPayload(956, 695, 25.0f, 16.0f));
+        chatKill.Payloads.Add(new TextPayload(" <银泪湖> was just killed"));
+        f.Chat.Raise(new RelayMessage(new SeString { TextValue = "Sonar" }, chatKill));
+        var lab = f.S.GetTrainRecords(101).Single(m => m.TerritoryID == 956);
+        var elpis = f.S.GetTrainRecords(101).Single(m => m.TerritoryID == 961);
+        if (!lab.Dead || elpis.Dead)
+            throw new Exception($"Expected only Labyrinthos Ker dead: lab={lab.Dead}, elpis={elpis.Dead}");
     }
 }

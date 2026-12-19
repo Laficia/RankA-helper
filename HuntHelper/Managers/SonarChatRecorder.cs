@@ -73,12 +73,11 @@ public sealed partial class SonarChatRecorder : IDisposable
             if (rank == null && !_hunts.RelaySpecies.Any(s =>
                 !string.IsNullOrWhiteSpace(s.Name) && before.Contains(s.Name, StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrWhiteSpace(s.Alias) && before.Contains(s.Alias, StringComparison.OrdinalIgnoreCase))) return;
-            if (rank == "SS") { Report("S", "未录入：目前仅支持 S 怪，不含 SS 及随从"); return; }
             if (killed)
             {
                 if (!tagged) return;
                 if (rank == "A" && !_config.SonarSyncAKills) return;
-                if (rank == "S" && !_config.SonarSyncSKills) return;
+                if (IsSModuleRank(rank) && !_config.SonarSyncSKills) return;
                 if (rank == null && !_config.SonarSyncAKills && !_config.SonarSyncSKills) return;
             }
             else if (rank != null && !CanCapture(rank)) return;
@@ -96,22 +95,25 @@ public sealed partial class SonarChatRecorder : IDisposable
                 DateTime.UtcNow, out var relay, out var failure, tagged) || relay == null)
             { Report(rank, "未录入：" + failure); return; }
             rank = relay.Rank;
+            if (HuntMobMarkerPalette.IsSSMinion(relay.Mob.MobID))
+            { Report("S", "未录入：SS 前置随从不录入 S 车"); return; }
+            var isSRank = IsSModuleRank(rank);
             if (killed)
             {
-                var syncEnabled = rank == "A" ? _config.SonarSyncAKills : _config.SonarSyncSKills;
+                var syncEnabled = isSRank ? _config.SonarSyncSKills : _config.SonarSyncAKills;
                 if (!syncEnabled) return;
-                var targetManager = rank == "A" ? _a : _s;
+                var targetManager = isSRank ? _s : _a;
                 if (relay.Mob.Instance == 0 && _mapInstances(relay.Mob.WorldID, relay.Mob.TerritoryID)[0] != 0)
                 { Report(rank, "未标记死亡：击杀播报未指定分线"); return; }
                 // A pending public snapshot can predate this kill even when the train has no row yet.
                 var received = DateTime.UtcNow;
-                if (rank == "S") RememberSKill(relay.Mob, received);
+                if (isSRank) RememberSKill(relay.Mob, received);
                 else RememberNestAKill(relay.Mob, received);
                 var marked = targetManager.MarkSonarKilled(relay.Mob, received, out var reason);
                 Report(rank, marked ? $"已标记死亡 {relay.Mob.Name}（{relay.Mob.WorldName}，{relay.Mob.Instance}线）" : "未标记死亡：" + reason);
                 return;
             }
-            var manager = rank == "A" ? _a : _s;
+            var manager = isSRank ? _s : _a;
             if (!CanCapture(rank)) return;
             if (rank == "A" && !_a.AllowsRecording(relay.Mob.WorldID, relay.Mob.MobID, relay.Mob.TerritoryID)) return;
             if (rank == "A" && !_a.ManualARecording && AcceptPatrolA != null)
@@ -120,8 +122,8 @@ public sealed partial class SonarChatRecorder : IDisposable
                 if (species == null || !AcceptPatrolA(relay.Mob.WorldID, relay.Mob.TerritoryID, relay.Mob.MapID, species.Version - 2))
                     return;
             }
-            if (rank == "S" && StaleSReport(relay.Mob.WorldID, relay.Mob.MobID, relay.Mob.Instance, relay.Mob.LastSeenUTC))
-            { Report(rank, "已跳过近期击杀的 S 怪"); return; }
+            if (isSRank && StaleSReport(relay.Mob.WorldID, relay.Mob.MobID, relay.Mob.TerritoryID, relay.Mob.Instance, relay.Mob.LastSeenUTC))
+            { Report(rank, "已跳过近期击杀的 S/SS 怪"); return; }
             var outcome = manager.RecordRelay(relay.Mob);
             if (outcome == RelayRecordResult.Ignored) { Report(rank, "未录入：记录区服或目标无效"); return; }
             var action = outcome == RelayRecordResult.Added ? "已录入" : "已更新";
@@ -134,12 +136,15 @@ public sealed partial class SonarChatRecorder : IDisposable
         }
     }
 
+    private static bool IsSModuleRank(string? rank) => rank is "S" or "SS";
+
     private bool CanCapture(string rank)
     {
-        var manager = rank == "A" ? _a : _s;
-        if (rank == "A" && _a.RecordingSuppressed) return false;
+        var isSRank = IsSModuleRank(rank);
+        var manager = isSRank ? _s : _a;
+        if (!isSRank && _a.RecordingSuppressed) return false;
         if (!manager.RecordTrain) { Report(rank, "未录入：本模块未开启录制"); return false; }
-        if (rank == "A" ? _config.HuntTrainCaptureSonar : _config.SRankTrain.HuntTrainCaptureSonar) return true;
+        if (isSRank ? _config.SRankTrain.HuntTrainCaptureSonar : _config.HuntTrainCaptureSonar) return true;
         Report(rank, "未录入：本模块的 Sonar 聊天录制设置已关闭");
         return false;
     }
@@ -148,7 +153,7 @@ public sealed partial class SonarChatRecorder : IDisposable
     {
         var text = $"Sonar：{message} · {DateTime.Now:HH:mm:ss}";
         if (rank == "A" || rank == null && _a.RecordTrain) AStatus = text;
-        if (rank == "S" || rank == null && _s.RecordTrain) SStatus = text;
+        if (IsSModuleRank(rank) || rank == null && _s.RecordTrain) SStatus = text;
     }
 
     public void Dispose()

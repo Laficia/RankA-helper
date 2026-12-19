@@ -15,6 +15,7 @@ internal static class PointCenterChecks
     [
         ("BearRiftWindow computes progress percent, forced status and maintenance cycle durations", RiftTriggerProgress),
         ("Bear-first dual-source engine prioritizes Bear, enforces polite rate-limit reserve and falls back to Nest cleanly", BearFirstDualSourceAndRateLimit),
+        ("Bear huntmap alignment strictly excludes non-S points such as Il Mheg B-rank spawn (29.35, 5.39)", BearAlignmentDropsNonSPoints),
         ("KirlirgerClient matches exact Eorzea New Moon Fog windows and fetches dual-source Urqopacha spawn points", KirlirgerWeatherAndCycles),
         ("SpotArrivalState enforces same-DC guard and orchestrates flight, lower retry, dismount landing and user cancel", SpotArrivalStateLifecycle),
         ("SSMinionCatalog covers all 18 zones across 5.0-7.0 with fixed boss coordinates and parses numbered flags safely", SSMinionCatalogParsing),
@@ -54,6 +55,48 @@ internal static class PointCenterChecks
         var maintNow = baseTime.AddHours(79.5);
         var maintWin = new BearRiftWindow("延夏", 0, cycle, true, maintNow);
         Check(maintWin.IsForced(maintNow) && maintWin.ProgressDetail(maintNow).Contains("维护周期"));
+    }
+
+    private static void BearAlignmentDropsNonSPoints()
+    {
+        // Canonical S points for Il Mheg (816): #1 (7.53, 22.91), #12 (24.91, 37.23).
+        // (29.35, 5.39) is a B-rank-only spawn point that Bear Tracker may include in /public/huntmap.
+        var canonical = new List<AfkSpotPointCoord>
+        {
+            new(1, 7.53f, 22.91f),
+            new(12, 24.91f, 37.23f),
+        };
+        using var doc = JsonDocument.Parse("""
+        {
+          "spawnPoints": [
+            { "x": 24.90, "y": 37.24, "state": false },
+            { "x": 29.35, "y": 5.39, "state": false },
+            { "x": 7.53, "y": 22.91, "state": true }
+          ]
+        }
+        """);
+        var aligned = NestDirectSpotService.ParseAndAlignBearSpawnPoints(doc.RootElement, canonical);
+        Check(aligned.Count == 1 && aligned[0].Id == 12 && MathF.Abs(aligned[0].X - 24.91f) < 0.01f,
+            $"Expected only canonical S point #12, got [{string.Join(", ", aligned.Select(p => $"#{p.Id}({p.X},{p.Y})"))}]");
+
+        // If Bear returns ONLY non-S points, alignment returns empty so caller cleanly falls back to Nest.
+        using var bOnlyDoc = JsonDocument.Parse("""{ "spawnPoints": [{ "x": 29.35, "y": 5.39, "state": false }] }""");
+        var bOnlyAligned = NestDirectSpotService.ParseAndAlignBearSpawnPoints(bOnlyDoc.RootElement, canonical);
+        Check(bOnlyAligned.Count == 0, $"Expected 0 aligned points for B-only Bear payload, got {bOnlyAligned.Count}");
+
+        // Bear 502 Bad Gateway immediately trips the short circuit-breaker so remaining worlds don't hammer a downed Bear server.
+        var now502 = new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero);
+        var bear502Hits = 0;
+        var h502 = new DualSourceStubHandler((_, _) =>
+        {
+            bear502Hits++;
+            return new HttpResponseMessage(HttpStatusCode.BadGateway);
+        });
+        using var cache502 = new BucketFeedCache(h502, () => now502);
+        var r502First = cache502.PostBearHuntMapAsync(NestDirectSpotService.DefaultBearHuntMapUrl, "Aglaope", "银泪湖", false, CancellationToken.None).GetAwaiter().GetResult();
+        var r502Second = cache502.PostBearHuntMapAsync(NestDirectSpotService.DefaultBearHuntMapUrl, "Aglaope", "水晶塔", false, CancellationToken.None).GetAwaiter().GetResult();
+        Check(r502First.Doc == null && r502First.RateLimited && r502Second.Doc == null && r502Second.RateLimited && bear502Hits == 1,
+            $"Expected 502 circuit-breaker after 1 hit, got hits={bear502Hits}");
     }
 
     private static void BearFirstDualSourceAndRateLimit()

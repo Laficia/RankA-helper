@@ -241,9 +241,15 @@ public sealed class BucketFeedCache : IDisposable
 
             UpdateBearRateLimitBudget(resp);
 
-            if (resp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+            if (resp.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 PauseBearFor(ReadRetrySeconds(resp, fallbackSeconds: 60));
+                return new(null, RateLimited: true);
+            }
+
+            if ((int)resp.StatusCode >= 500)
+            {
+                PauseBearFor(ReadRetrySeconds(resp, fallbackSeconds: 30));
                 return new(null, RateLimited: true);
             }
 

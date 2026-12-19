@@ -19,6 +19,8 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntRiftStore.cs" Link="Production\HuntRiftStore.cs" />
     <Compile Include="..\..\HuntHelper\Managers\BearNarrowRiftClient.cs" Link="Production\BearNarrowRiftClient.cs" />
     <Compile Include="..\..\HuntHelper\Managers\BearRiftTimers.cs" Link="Production\BearRiftTimers.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BearSKillClient.cs" Link="Production\BearSKillClient.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\STrainKillVerifier.cs" Link="Production\STrainKillVerifier.cs" />
     <Compile Include="..\..\HuntHelper\Managers\BucketFeedCache.cs" Link="Production\BucketFeedCache.cs" />
     <Compile Include="..\..\HuntHelper\Managers\NestDirectSpotService.cs" Link="Production\NestDirectSpotService.cs" />
     <Compile Include="..\..\HuntHelper\Managers\NarrowRiftBucketClient.cs" Link="Production\NarrowRiftBucketClient.cs" />

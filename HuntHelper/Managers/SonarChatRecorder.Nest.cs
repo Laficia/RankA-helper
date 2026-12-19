@@ -21,7 +21,7 @@ public sealed partial class SonarChatRecorder
         public bool Error { get; set; }
         public bool HistoryChecked { get; set; }
         public string HistoryStatus { get; set; } = "";
-        public HashSet<(uint World, uint Mob, uint Instance)> Seen { get; } = new();
+        public HashSet<(uint World, uint Mob, uint Territory, uint Instance)> Seen { get; } = new();
     }
 
     private CancellationTokenSource? _nestSession;
@@ -266,7 +266,7 @@ public sealed partial class SonarChatRecorder
             var current = manager.CurrentWorldId;
             if (current == 0 || !s && (capture.Generation != _a.RecordingGeneration ||
                 !_a.ManualARecording && current != capture.World)) return;
-            var relevant = entries.Where(e => e.KilledUtc == null && (s ? e.Rank == "S" : e.Rank == "A" &&
+            var relevant = entries.Where(e => e.KilledUtc == null && (s ? e.Rank == "S" || (e.Rank == "SS" && HuntMobMarkerPalette.IsSSMain(e.MobId)) : e.Rank == "A" &&
                     (_a.ManualARecording || e.WorldId == current) && _a.AllowsRecording(e.WorldId, e.MobId, e.TerritoryId)))
                 .OrderByDescending(e => e.SeenUtc).DistinctBy(e => (e.WorldId, e.MobId, e.TerritoryId, e.Instance))
                 .OrderBy(e => e.SeenUtc).ToList();
@@ -289,8 +289,8 @@ public sealed partial class SonarChatRecorder
         var candidates = new List<HuntTrainMob>();
         foreach (var entry in entries)
         {
-            var key = (entry.WorldId, entry.MobId, entry.Instance);
-            if (s ? StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)
+            var key = SpawnKey(entry.WorldId, entry.MobId, entry.TerritoryId, entry.Instance);
+            if (s ? StaleSReport(entry.WorldId, entry.MobId, entry.TerritoryId, entry.Instance, entry.SeenUtc)
                 : StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.SeenUtc)) continue;
             if (!worlds.TryGetValue(entry.WorldId, out var world) ||
                 world.WorldName != entry.WorldName || entry.Instance > 9 || entry.TerritoryId == 0 ||
@@ -299,6 +299,7 @@ public sealed partial class SonarChatRecorder
             if (capture.Seen.Contains(key) && !manager.GetTrainRecords(entry.WorldId).Any(m =>
                     m.IsSameAs(entry.MobId, entry.Instance, entry.WorldId) && m.TerritoryID == entry.TerritoryId &&
                     !m.Dead && entry.SeenUtc > m.NestUpdatedUtc.GetValueOrDefault())) continue;
+            if (entry.Rank == "SS" && !HuntMobMarkerPalette.IsSSMain(entry.MobId)) continue;
             var species = _hunts.RelaySpecies.FirstOrDefault(h => h.NameId == entry.MobId && h.Rank == entry.Rank);
             if (species == null || species.TerritoryId != 0 && species.TerritoryId != entry.TerritoryId) continue;
             var map = ResolveMap(entry.TerritoryId);
@@ -317,7 +318,7 @@ public sealed partial class SonarChatRecorder
             !(s ? CaptureNestS : CaptureNestA && capture.Generation == _a.RecordingGeneration)) return 0;
         var added = manager.AddLiveSnapshot(candidates);
         if (added < 0) throw new InvalidOperationException(manager.ActionError);
-        foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
+        foreach (var row in candidates) capture.Seen.Add(SpawnKey(row.WorldID, row.MobID, row.TerritoryID, row.Instance));
         if (s && added > 0) SynchronizeWorlds(candidates);
         return added;
     }

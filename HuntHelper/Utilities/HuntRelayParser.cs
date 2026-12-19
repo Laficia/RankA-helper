@@ -43,12 +43,22 @@ public static class HuntRelayParser
             map.Position.X > map.MaximumCoordinate || map.Position.Y > map.MaximumCoordinate)
         { failure = "地图链接或坐标无效"; return false; }
         var prefix = Clean(beforeLink);
+        if (ContainsSSMinionName(prefix)) { failure = "SS 前置随从不在录制范围"; return false; }
         var header = Header.Match(prefix);
         var rank = header.Success ? header.Groups["rank"].Value.ToUpperInvariant() : null;
-        if (header.Success && rank is not ("A" or "S")) { failure = "仅支持 A/S 怪，SS及随从不在录制范围"; return false; }
-        if (!header.Success && !sonarTagged) { failure = "无法识别 Rank A/S 消息格式"; return false; }
+        if (header.Success && rank is not ("A" or "S" or "SS")) { failure = "仅支持 A/S/SS 本体怪，SS 前置随从及其他等级不在录制范围"; return false; }
+        if (!header.Success && !sonarTagged) { failure = "无法识别 Rank A/S/SS 消息格式"; return false; }
         var name = header.Success ? Clean(header.Groups["name"].Value) : prefix;
-        var named = species.Where(s => s.Rank is "A" or "S" && (rank == null || rank == s.Rank) &&
+        static bool MatchesRank(string? requested, HuntRelaySpecies item)
+        {
+            if (HuntMobMarkerPalette.IsSSMinion(item.NameId)) return false;
+            if (item.Rank == "SS" && !HuntMobMarkerPalette.IsSSMain(item.NameId)) return false;
+            if (item.Rank is not ("A" or "S" or "SS")) return false;
+            if (requested == null) return true;
+            if (requested == "S") return item.Rank == "S" || (item.Rank == "SS" && HuntMobMarkerPalette.IsSSMain(item.NameId));
+            return requested == item.Rank;
+        }
+        var named = species.Where(s => MatchesRank(rank, s) &&
             (header.Success ? Same(name, s.Name) || Same(name, s.Alias)
                 : ContainsName(name, s.Name) || ContainsName(name, s.Alias)))
             .DistinctBy(s => s.NameId).ToList();
@@ -80,6 +90,19 @@ public static class HuntRelayParser
         if (nl < 0) return text;
         var first = text[..nl];
         return WorldTags.IsMatch(first) ? first : text;
+    }
+
+    private static bool ContainsSSMinionName(string text)
+    {
+        if (text.Contains("克尔的侍从", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Ker Shroud", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("得到宽恕的流言", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Forgiven Gossip", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("crystal incarnation", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("SSMinion", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return text.Contains("水晶化身", StringComparison.OrdinalIgnoreCase) &&
+            !text.Contains("水晶化身之王", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ContainsName(string text, string name) => !string.IsNullOrWhiteSpace(name) &&

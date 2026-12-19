@@ -1,31 +1,31 @@
 {
-    "Author":  "img02 / Laficia",
-    "Name":  "RankA/S Helper",
-    "Punchline":  "魔改自 HuntHelper（HHT），你开 28 服 A 车，S 车也开。",
-    "Changelog":  "新增 S 车跨服排队耗时预估；S 车开启录制时自动同步 Sonar 与雀巢存活情报。",
-    "Description":  "基于 img02/HuntHelper 的国服定制版。输入 /hht 打开 A 车，/hhs 打开 S 车，/hh 打开狩猎地图。\n支持按区服和版本管理车序、导入导出分享码、同步 Sonar 与雀巢播报、自定义报点宏，以及 A 怪自动巡点、S 车带车和跨服联动。",
-    "Tags":  [
-                 "RankA helper",
-                 "hht",
-                 "hunthelper",
-                 "hunt helper",
-                 "hunt",
-                 "radar",
-                 "the hunt",
-                 "train",
-                 "s rank",
-                 "map",
-                 "mob"
-             ],
-    "InternalName":  "RankA helper",
-    "RepoUrl":  "https://github.com/Laficia/RankAS-Helper",
-    "ApplicableVersion":  "any",
-    "LoadPriority":  0,
-    "ImageUrls":  [
-                      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image1.png",
-                      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image2.png",
-                      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image3.png",
-                      "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image4.png"
-                  ],
-    "IconUrl":  "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/icon.png"
+  "Author": "img02 / Laficia",
+  "Name": "RankA/S Helper",
+  "Punchline": "魔改自 HuntHelper（HHT），你开 28 服 A 车，S 车也开。",
+  "Changelog": "已触发的 SS 本体可录入 S 车；S 车清理死亡改为先清已死再按 Sonar、熊站、雀巢逐层核对置灰；过滤点位中心混入的 B 怪点位并精简跨服排队提示。",
+  "Description": "基于 img02/HuntHelper 的国服定制版。输入 /hht 打开 A 车，/hhs 打开 S 车，/hh 打开狩猎地图。\n支持按区服和版本管理车序、导入导出分享码、同步 Sonar 与雀巢播报、自定义报点宏，以及 A 怪自动巡点、S 车带车和跨服联动。",
+  "Tags": [
+    "RankA helper",
+    "hht",
+    "hunthelper",
+    "hunt helper",
+    "hunt",
+    "radar",
+    "the hunt",
+    "train",
+    "s rank",
+    "map",
+    "mob"
+  ],
+  "InternalName": "RankA helper",
+  "RepoUrl": "https://github.com/Laficia/RankAS-Helper",
+  "ApplicableVersion": "any",
+  "LoadPriority": 0,
+  "ImageUrls": [
+    "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image1.png",
+    "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image2.png",
+    "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image3.png",
+    "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/image4.png"
+  ],
+  "IconUrl": "https://raw.githubusercontent.com/img02/HuntHelper/main/Images/icon.png"
 }

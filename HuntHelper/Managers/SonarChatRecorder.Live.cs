@@ -19,16 +19,19 @@ public sealed partial class SonarChatRecorder
     internal Action? SaveWorldOrder { get; set; }
 
     private bool _sRecording;
-    private readonly Dictionary<(uint World, uint Mob, uint Instance), DateTime> _sKills = new();
+    private readonly Dictionary<(uint World, uint Mob, uint Territory, uint Instance), DateTime> _sKills = new();
 
-    private void RememberSKill(HuntTrainMob mob, DateTime time)
+    private static (uint World, uint Mob, uint Territory, uint Instance) SpawnKey(uint world, uint mob, uint territory, uint instance) =>
+        (world, mob, HuntMobMarkerPalette.IsSSMain(mob) ? territory : 0u, instance);
+
+    internal void RememberSKill(HuntTrainMob mob, DateTime time)
     {
-        var key = (mob.WorldID, mob.MobID, mob.Instance);
+        var key = SpawnKey(mob.WorldID, mob.MobID, mob.TerritoryID, mob.Instance);
         if (!_sKills.TryGetValue(key, out var previous) || previous < time) _sKills[key] = time;
     }
 
-    private bool StaleSReport(uint world, uint mob, uint instance, DateTime sighting) =>
-        _sKills.TryGetValue((world, mob, instance), out var killed) &&
+    private bool StaleSReport(uint world, uint mob, uint territory, uint instance, DateTime sighting) =>
+        _sKills.TryGetValue(SpawnKey(world, mob, territory, instance), out var killed) &&
         sighting - killed < TimeSpan.FromMinutes(30);
 
     private void BeginSRecording()
@@ -46,7 +49,7 @@ public sealed partial class SonarChatRecorder
     private sealed class SonarCapture(long generation)
     {
         internal readonly long Generation = generation;
-        internal readonly HashSet<(uint World, uint Mob, uint Instance)> Seen = [];
+        internal readonly HashSet<(uint World, uint Mob, uint Territory, uint Instance)> Seen = [];
         internal uint FinderWorld;
         internal IReadOnlyList<PatrolRoute> Routes = [];
         internal long NextRead;
@@ -231,15 +234,18 @@ public sealed partial class SonarChatRecorder
                 .OrderBy(e => e.FoundUtc).ThenBy(e => e.WorldId).ThenBy(e => e.MobId);
             foreach (var entry in newest)
             {
+                var seenKey = SpawnKey(entry.WorldId, entry.MobId, entry.TerritoryId, entry.Instance);
                 // Later relay batches can refresh a timestamp, but must not recreate a deleted row.
-                if (!entry.KilledUtc.HasValue && capture.Seen.Contains((entry.WorldId, entry.MobId, entry.Instance)) &&
+                if (!entry.KilledUtc.HasValue && capture.Seen.Contains(seenKey) &&
                     !manager.GetTrainRecords(entry.WorldId).Any(row => !row.Dead && row.TerritoryID == entry.TerritoryId &&
                         row.IsSameAs(entry.MobId, entry.Instance) && (row.SonarUpdatedUtc ?? DateTime.MinValue) < entry.SeenUtc)) continue;
-                if (sRank && StaleSReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
+                if (sRank && StaleSReport(entry.WorldId, entry.MobId, entry.TerritoryId, entry.Instance, entry.FoundUtc)) continue;
                 if (!sRank && !entry.KilledUtc.HasValue && StaleAReport(entry.WorldId, entry.MobId, entry.Instance, entry.FoundUtc)) continue;
                 if (!worlds.TryGetValue(entry.WorldId, out var world) || entry.TerritoryId == 0 || entry.Instance > 9 ||
                     entry.FoundUtc == default || entry.SeenUtc < entry.FoundUtc || entry.SeenUtc > now.AddMinutes(2)) continue;
-                var species = _hunts.RelaySpecies.FirstOrDefault(h => h.Rank == rank && h.NameId == entry.MobId);
+                var species = _hunts.RelaySpecies.FirstOrDefault(h =>
+                    (sRank ? h.Rank == "S" || (h.Rank == "SS" && HuntMobMarkerPalette.IsSSMain(h.NameId)) : h.Rank == "A") &&
+                    h.NameId == entry.MobId);
                 if (species == null || species.TerritoryId != 0 && species.TerritoryId != entry.TerritoryId) continue;
                 if (!maps.TryGetValue(entry.TerritoryId, out var map))
                     maps[entry.TerritoryId] = map = ResolveMap(entry.TerritoryId);
@@ -275,7 +281,7 @@ public sealed partial class SonarChatRecorder
             var count = manager.AddLiveSnapshot(candidates);
             if (count < 0) { Report(rank, manager.ActionError ?? "补录失败"); return true; }
             // Never restore a row the user removed between two batches of one request.
-            foreach (var row in candidates) capture.Seen.Add((row.WorldID, row.MobID, row.Instance));
+            foreach (var row in candidates) capture.Seen.Add(SpawnKey(row.WorldID, row.MobID, row.TerritoryID, row.Instance));
             if (sRank && count > 0) SynchronizeWorlds(candidates);
             if (marked == 0 && (!capture.ReadOnce || count > 0))
             {

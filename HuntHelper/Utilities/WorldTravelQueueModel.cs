@@ -288,11 +288,8 @@ internal sealed class WorldTravelQueueModel
         var hasTarget = targetWorldId != 0 && !string.IsNullOrWhiteSpace(targetWorldName);
         if (hasTarget && targetWorldId == currentWorldId)
         {
-            var tooltip = $"跨服排队智能估算（本地模型）\n" +
-                $"下一站：{targetWorldName}（与当前同服）\n" +
-                $"预计耗时：免排队，直接水晶传送\n" +
-                $"依据：附近 {current} 人（近3分峰值 {peak} 人）\n" +
-                BuildLearningFooter();
+            var tooltip = $"跨服排队智能估算\n" +
+                $"下一站：{targetWorldName}（同服免排队）";
             return new WorldTravelQueueEstimate(
                 true, WorldTravelQueueLevel.SameWorld,
                 "同服 免排队", "免排队", tooltip,
@@ -328,16 +325,11 @@ internal sealed class WorldTravelQueueModel
         var targetDesc = hasTarget
             ? $"目标：{targetWorldName}" + (dstGroup.Length > 0 ? $"（{dstGroup}）" : string.Empty)
             : $"当前大区：{(dcLabel.Length > 0 ? dcLabel : "国服")}常规跨服";
-        var advice = BuildConductorAdvice(displayEst);
-        var crowdTag = effCrowd >= 85 ? "大车高峰" : effCrowd >= 45 ? "中型车流" : effCrowd >= 15 ? "轻度车流" : "人少畅通";
 
         var tooltipText =
-            $"跨服排队智能估算（本地模型）\n" +
+            $"跨服排队智能估算\n" +
             $"{targetDesc}\n" +
-            $"预计耗时：约 {FormatLongDuration(displayEst)}（区间 {FormatShortDuration(low)}～{FormatShortDuration(high)}）\n" +
-            $"车头建议：{advice}\n" +
-            $"依据：附近 {current} 人（近3分峰值 {peak} 人，{crowdTag}） · {timeLabel}\n" +
-            BuildLearningFooter(blendWeight, matchedCount);
+            $"预计耗时：约 {FormatLongDuration(displayEst)}（区间 {FormatShortDuration(low)}～{FormatShortDuration(high)}）";
 
         return new WorldTravelQueueEstimate(
             true, level, chipText, compactText, tooltipText,
@@ -356,9 +348,8 @@ internal sealed class WorldTravelQueueModel
         if (live.IsReady)
         {
             var tip = $"跨服排队实时追踪\n" +
-                $"状态：已排到 → {destName}（正在准备切服）\n" +
-                $"已等待：{FormatLongDuration(elapsedSec)}\n" +
-                BuildLearningFooter();
+                $"状态：已排到 → {destName}（准备切服）\n" +
+                $"已等待：{FormatLongDuration(elapsedSec)}";
             return new WorldTravelQueueEstimate(
                 true, WorldTravelQueueLevel.Ready,
                 "跨服 就绪", "就绪", tip,
@@ -422,15 +413,10 @@ internal sealed class WorldTravelQueueModel
         var chipText = pos > 0 ? $"排队 #{pos} · ~{shortDur}" : $"排队中 ~{shortDur}";
         var compactText = pos > 0 ? $"#{pos} ~{shortDur}" : $"~{shortDur}";
 
-        var gameEstLine = live.QueueEstimatedWaitSeconds is > 0 and <= 1800
-            ? $"\n游戏预估：{FormatLongDuration((int)live.QueueEstimatedWaitSeconds)}"
-            : string.Empty;
         var tooltip =
             $"跨服排队实时追踪 → {destName}\n" +
             (pos > 0 ? $"当前排位：第 {pos} 位（已等 {FormatLongDuration(elapsedSec)}）\n" : $"已等待：{FormatLongDuration(elapsedSec)}\n") +
-            $"AI 剩余预估：约 {FormatLongDuration(displayRem)}（区间 {FormatShortDuration(low)}～{FormatShortDuration(high)}）\n" +
-            $"放行速率：{rateText}{gameEstLine}\n" +
-            BuildLearningFooter();
+            $"预计剩余：约 {FormatLongDuration(displayRem)}（区间 {FormatShortDuration(low)}～{FormatShortDuration(high)}）";
 
         return new WorldTravelQueueEstimate(
             true, WorldTravelQueueLevel.Queuing,
@@ -542,23 +528,6 @@ internal sealed class WorldTravelQueueModel
             removeCount++;
         if (removeCount > 0) _crowdHistory.RemoveRange(0, removeCount);
     }
-
-    private string BuildLearningFooter(double blendWeight = 0, int matchedCount = 0)
-    {
-        if (_samples.Count == 0)
-            return "自学习校准：暂无本地样本（完成跨服后自动记录校准）";
-        if (matchedCount > 0 && blendWeight >= 0.05)
-            return $"自学习校准：已累计 {_samples.Count} 次实测（相似 {matchedCount} 次，校准权重 {(int)Math.Round(blendWeight * 100)}%） · 右键可重置";
-        return $"自学习校准：已累计 {_samples.Count} 次实测 · 右键可重置";
-    }
-
-    private static string BuildConductorAdvice(int seconds) => seconds switch
-    {
-        < 25 => "跨服畅通，正常报点即可",
-        < 55 => "轻度排队，建议开怪预留 1 分钟左右",
-        < 110 => "排队较长，建议开怪预留 2 分钟左右",
-        _ => "高峰拥堵，建议开怪预留 3 分钟以上",
-    };
 
     private static double ResolveBeijingTimeFactor(DateTime bj, out string label)
     {

@@ -69,6 +69,12 @@ internal static partial class Program
             Equal(0, Read(Row(field)).Count);
             Equal(0, Read(Row(("rank", "A"), field)).Count);
         }
+        // Spawned SS bosses (e.g. Ker 10615, Arch Aethereater 13406) are accepted, while SS minions (10616/13407) are rejected.
+        var ssKer = Read(Row(("rank", "SS"), ("rawId", "10615"), ("name", "克尔"), ("territoryId", "961"))).Single();
+        Equal("SS", ssKer.Rank);
+        Equal(10615u, ssKer.MobId);
+        Equal(0, Read(Row(("rank", "SS"), ("rawId", "10616"), ("name", "克尔的侍从"), ("territoryId", "961"))).Count);
+        Equal(0, Read(Row(("rank", "SS"), ("rawId", "13407"), ("name", "水晶化身"), ("territoryId", "1187"))).Count);
         Equal(1, Read("bad", Row(("x", false)), Row(("worldId", "1044"), ("worldName", "拉诺西亚"))).Count);
         foreach (var header in new[]
         {

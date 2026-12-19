@@ -302,11 +302,14 @@ public partial class HuntTrainUI
                 ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(ImGuiCol.FrameBg, .55f));
             var trigger = _isS ? TriggerLabel(mob) : "";
             var glyph = mob.Instance.GetInstanceGlyph();
-            var name = glyph.Length == 0 ? mob.Name : mob.Name + " " + glyph;
+            var isSSMain = _isS && HuntMobMarkerPalette.IsSSMain(mob.MobID);
+            var baseName = glyph.Length == 0 ? mob.Name : mob.Name + " " + glyph;
+            var name = isSSMain ? "[SS] " + baseName : baseName;
             var origin = ImGui.GetCursorScreenPos();
             var nameWidth = ImGui.GetContentRegionAvail().X;
             var icon = CompactTrainTable.TriggerButton(scale, name, trigger);
-            var rowText = mob.Dead ? mutedText : text;
+            var rowText = mob.Dead ? mutedText
+                : isSSMain ? Vector4.Lerp(text, HuntMobMarkerPalette.DefaultSSMinionMobColour, .48f) : text;
             // The row background already shows selection and hover; keep the name cell transparent.
             ImGui.PushStyleColor(ImGuiCol.Header, Vector4.Zero);
             ImGui.PushStyleColor(ImGuiCol.HeaderHovered, Vector4.Zero);
@@ -557,6 +560,7 @@ public partial class HuntTrainUI
     {
         var (icon, description) = action switch
         {
+            NativeTrainAction.ClearDead when _isS => (FontAwesomeIcon.History, "清理死亡\n先清理点击时已标死的 S/SS 怪；若还有存活记录，按 Sonar → 熊站 → 雀巢 逐层递进核对（已确认的不重复请求）并置灰已死亡目标，再点一次即可清理。"),
             NativeTrainAction.ClearDead => (FontAwesomeIcon.History, $"清理死亡\n只删除所有服务器中「死亡」已勾选的 {_rankLabel} 怪，可撤销。"),
             NativeTrainAction.Revive => (FontAwesomeIcon.Syringe, "恢复存活\n清除当前标签中记录的死亡标记。"),
             NativeTrainAction.Backups => (FontAwesomeIcon.Archive, "备份与撤销\n点击查看备份，再点关闭。"),
@@ -576,6 +580,7 @@ public partial class HuntTrainUI
         // Only recording keeps a strong color: accent when idle, red while recording, amber while patrol pauses it.
         var theme = action switch
         {
+            NativeTrainAction.ClearDead when _isS && IsSKillVerifyBusy?.Invoke() == true => TrainTheme.Tinted(TrainTheme.Warning, .42f),
             NativeTrainAction.Recording when _trainManager.RecordingSuppressed => TrainTheme.Tinted(TrainTheme.Warning, .45f),
             NativeTrainAction.Recording when _trainManager.RecordTrain => TrainTheme.Tinted(TrainTheme.Danger, .55f),
             NativeTrainAction.Recording => new TrainTheme(TrainButtonTone.Accent),

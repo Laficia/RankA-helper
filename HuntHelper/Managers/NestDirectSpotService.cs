@@ -744,7 +744,8 @@ public sealed class NestDirectSpotService : IDisposable
 
     /// <summary>
     /// Parses Bear Tracker /public/huntmap spawnPoints and snaps each point onto the canonical
-    /// Nest zone point IDs (#1..#N) within MatchRadius so map labels stay 100% consistent.
+    /// Nest S-rank zone point IDs (#1..#N) within MatchRadius so map labels stay 100% consistent
+    /// and non-S points (such as B-rank-only spawns like Il Mheg 29.35, 5.39) are strictly excluded.
     /// </summary>
     public static IReadOnlyList<AfkSpotPointCoord> ParseAndAlignBearSpawnPoints(
         JsonElement root, IReadOnlyList<AfkSpotPointCoord> canonicalPoints)
@@ -755,7 +756,7 @@ public sealed class NestDirectSpotService : IDisposable
             return list;
 
         var usedIds = new HashSet<int>();
-        var nextFallbackId = canonicalPoints.Count + 1;
+        var nextFallbackId = 1;
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
@@ -764,10 +765,10 @@ public sealed class NestDirectSpotService : IDisposable
             if (!TryReadFloat(item, "x", out var x) || !TryReadFloat(item, "y", out var y)) continue;
             if (x is < 1f or > 45f || y is < 1f or > 45f) continue;
 
-            var matched = MatchCanonicalPoint(x, y, canonicalPoints);
-            if (matched != null)
+            if (canonicalPoints.Count > 0)
             {
-                if (usedIds.Add(matched.Id))
+                var matched = MatchCanonicalPoint(x, y, canonicalPoints);
+                if (matched != null && usedIds.Add(matched.Id))
                     list.Add(matched);
             }
             else
@@ -844,32 +845,34 @@ public sealed class NestDirectSpotService : IDisposable
             allCached &= cachedB0;
             bool rankBHasMore = false;
             int rankBPage0Count = 0;
+            var rankBObs = new List<ParsedObservation>();
             using (docB0)
             {
                 if (docB0 != null)
                 {
                     var b0Obs = ParseObservations(docB0.RootElement, territoryId);
                     rankBPage0Count = b0Obs.Count;
+                    rankBObs.AddRange(b0Obs);
                     collected.AddRange(b0Obs);
                     rankBHasMore = docB0.RootElement.TryGetProperty("hasMore", out var hmB) && hmB.ValueKind == JsonValueKind.True;
                 }
             }
 
-            var working = new Dictionary<(string World, uint Inst), (long AnchorMs, HashSet<int> Excluded)>();
+            // Step 2: Rank-A history pages with adaptive subset narrowing & time-consistent early-stop.
+            // Only observations at/newer than the oldest Rank-A timestamp fetched so far may trigger early-stop,
+            // preventing an older Rank-B record from cutting off newer Rank-A pages before they are fetched.
+            var workingA = new Dictionary<(string World, uint Inst), (long AnchorMs, HashSet<int> Excluded)>();
             foreach (var t in dcTargets)
-                working[(t.WorldName, t.DisplayInstance)] = (t.AnchorAt!.Value.ToUnixTimeMilliseconds(), new HashSet<int>());
+                workingA[(t.WorldName, t.DisplayInstance)] = (t.AnchorAt!.Value.ToUnixTimeMilliseconds(), new HashSet<int>());
+            ApplyObservationsGoldenRule(sPts, liveObs, workingA);
 
-            ApplyObservationsGoldenRule(sPts, liveObs, working);
-            ApplyObservationsGoldenRule(sPts, collected, working);
-
-            // Step 2: Rank-A history pages with adaptive subset narrowing & strict early-stop
             var activeLabels = lblStr;
             var activeFromMs = fromCycleMs;
             var offset = 0;
             for (int page = 0; page < MaxRankAPagesPerDc; page++)
             {
                 var unresolved = dcTargets
-                    .Where(t => working[(t.WorldName, t.DisplayInstance)].Excluded.Count < sPts.Count - 1)
+                    .Where(t => workingA[(t.WorldName, t.DisplayInstance)].Excluded.Count < sPts.Count - 1)
                     .ToList();
                 if (unresolved.Count == 0)
                     break;
@@ -900,12 +903,24 @@ public sealed class NestDirectSpotService : IDisposable
                     var pageObs = ParseObservations(docA.RootElement, territoryId);
                     count = pageObs.Count;
                     collected.AddRange(pageObs);
-                    ApplyObservationsGoldenRule(sPts, pageObs, working);
+                    ApplyObservationsGoldenRule(sPts, pageObs, workingA);
+                    if (pageObs.Count > 0 && rankBObs.Count > 0)
+                    {
+                        var pageOldestA = pageObs.Min(o => o.TimestampMs);
+                        ApplyObservationsGoldenRule(sPts, rankBObs.Where(b => b.TimestampMs >= pageOldestA).ToList(), workingA);
+                    }
                     hasMore = docA.RootElement.TryGetProperty("hasMore", out var hm) && hm.ValueKind == JsonValueKind.True;
                 }
                 if (!hasMore || count < HistoryPageLimit) break;
                 offset += HistoryPageLimit;
             }
+
+            // Combine all fetched Rank-A + Rank-B observations to see if any world still needs older Rank-B pages
+            var working = new Dictionary<(string World, uint Inst), (long AnchorMs, HashSet<int> Excluded)>();
+            foreach (var t in dcTargets)
+                working[(t.WorldName, t.DisplayInstance)] = (t.AnchorAt!.Value.ToUnixTimeMilliseconds(), new HashSet<int>());
+            ApplyObservationsGoldenRule(sPts, liveObs, working);
+            ApplyObservationsGoldenRule(sPts, collected.OrderByDescending(o => o.TimestampMs).ToList(), working);
 
             // Step 3: Focused extra Rank-B pages only if unresolved worlds remain AND Rank-B had more older records
             if (rankBHasMore && rankBPage0Count >= HistoryPageLimit)

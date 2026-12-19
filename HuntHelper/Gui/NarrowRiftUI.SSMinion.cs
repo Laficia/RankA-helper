@@ -277,9 +277,13 @@ internal sealed partial class NarrowRiftUI
                     ImGui.AlignTextToFramePadding();
                     ImGui.TextDisabled(curZone == zone.TerritoryId ? "当前所在地图" : "预览模式");
 
+                    var curWorldInfo = sRankManager.GetCurrentWorld();
+                    var curInstance = curZone == zone.TerritoryId ? MapHelpers.CurrentInstance : 0u;
+                    var ssInS = curWorldInfo.WorldID != 0 && IsSpotInSRank(curWorldInfo.WorldID, zone.BossNameId, curInstance, zone.TerritoryId);
+                    var addLabel = ssInS ? "已在S车" : "+S车";
                     var btnsW = ImGui.CalcTextSize("标点").X + ImGui.CalcTextSize("播报").X +
-                                ImGui.CalcTextSize("测试").X + ImGui.CalcTextSize("前往").X +
-                                pad2 * 4f + 14f * scale;
+                                ImGui.CalcTextSize("测试").X + ImGui.CalcTextSize(addLabel).X + ImGui.CalcTextSize("前往").X +
+                                pad2 * 5f + 18f * scale;
                     RightAlignSameLine(btnsW, 6f * scale);
 
                     if (ImGui.SmallButton("标点##BossFlag"))
@@ -304,6 +308,15 @@ internal sealed partial class NarrowRiftUI
                     ImGui.EndDisabled();
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                         ImGui.SetTooltip("仅发 /e 默语测试 SS 位置链接，绝不外发公屏");
+
+                    ImGui.SameLine(0, 4f * scale);
+                    ImGui.BeginDisabled(curWorldInfo.WorldID == 0 || mapId == 0);
+                    if (DrawAddToSTrainSmallButton("SSBossAdd", ssInS))
+                        _ssLocalStatus = AddSpotToSRank(curWorldInfo.WorldID, curWorldInfo.WorldName, curInstance,
+                            zone.BossNameId, bossName, zone.TerritoryId, mapId, displayZone, zone.BossPoint.X, zone.BossPoint.Y);
+                    ImGui.EndDisabled();
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip($"将已触发的 SS 本体「{bossName}」加入当前服务器（{curWorldInfo.WorldName}）的 S 车列表");
 
                     ImGui.SameLine(0, 4f * scale);
                     if (ImGui.SmallButton("前往##BossGo"))

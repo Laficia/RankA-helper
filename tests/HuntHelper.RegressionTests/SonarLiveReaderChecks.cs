@@ -8,6 +8,7 @@ internal static class SonarLiveReaderChecks
         ("Sonar A kill snapshots use the reported death time, including kill-only relays", Kill),
         ("Sonar rejects stale, inconsistent and non-A death states", InvalidKill),
         ("Sonar live A and S rows retain their coordinates and ignore earlier kills", Respawn),
+        ("Sonar S reader accepts spawned SS bosses while rejecting SS minions and fake SS IDs", SpawnedSSBossOnly),
     ];
 
     private const double Now = 1_800_000_000_000;
@@ -67,5 +68,29 @@ internal static class SonarLiveReaderChecks
                 SonarLiveReader.TryCopy(live with { Relay = live.Relay with { CurrentHp = 0 } }, rank, Lifetime, out _))
                 throw new Exception($"Sonar {rank} confused an older kill with the latest live report");
         }
+    }
+
+    private static void SpawnedSSBossOnly()
+    {
+        var ker = Killed with
+        {
+            LastKilled = Now - 120000, Status = "Found",
+            Relay = Killed.Relay with
+            {
+                Id = 10615, ZoneId = 956, CurrentHp = 500, Coords = new Vector3(12, 5, 18),
+                Info = new("SS", new HashSet<uint> { 956, 961 })
+            }
+        };
+        if (!SonarLiveReader.TryCopy(ker, "S", Lifetime, out var row) || row.MobId != 10615 || row.TerritoryId != 956 || row.KilledUtc != null)
+            throw new Exception("Spawned SS boss (Ker) should be accepted by S snapshot reader");
+        var minion = ker with { Relay = ker.Relay with { Id = 10616, Info = new("SSMinion", new HashSet<uint> { 956, 961 }) } };
+        var fakeRankMinion = ker with { Relay = ker.Relay with { Id = 10616 } };
+        var fakeSS = ker with { Relay = ker.Relay with { Id = 42 } };
+        var deadKer = ker with { Status = "Killed", LastKilled = Now, Relay = ker.Relay with { CurrentHp = 0 } };
+        foreach (var bad in new[] { minion, fakeRankMinion, fakeSS, deadKer })
+            if (SonarLiveReader.TryCopy(bad, "S", Lifetime, out _))
+                throw new Exception($"Invalid SS entry accepted: {bad}");
+        if (SonarLiveReader.TryCopy(ker, "A", Lifetime, out _))
+            throw new Exception("A reader must never accept SS boss");
     }
 }

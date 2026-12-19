@@ -489,11 +489,16 @@ public class HuntManager : IDisposable
             if (dictionary.TryGetValue(HuntRank.S, out var monsters))
                 foreach (var monster in monsters)
                 {
+                    // Never admit SS reconnaissance minions into S-train versions, roster or relay species.
+                    if (HuntMobMarkerPalette.IsSSMinion(monster.ModelID)) continue;
                     if (!_sRankVersions.TryAdd(monster.ModelID, version)) continue;
                     var localName = MapHelpers.GetMobName(monster.ModelID, monster.Name);
-                    var territory = _huntTerritories.GetValueOrDefault(monster.ModelID);
-                    _sRankRoster.Add(new(version, monster.ModelID, localName, territory));
-                    _relaySpecies.Add(new("S", monster.ModelID, localName, monster.Name, territory, version));
+                    var isSSMain = HuntMobMarkerPalette.IsSSMain(monster.ModelID);
+                    // Spawned SS bosses can appear in any zone of their expansion; keep territory unconstrained
+                    // and exclude them from ordinary missing-S roster placeholders.
+                    var territory = isSSMain ? 0u : _huntTerritories.GetValueOrDefault(monster.ModelID);
+                    if (!isSSMain) _sRankRoster.Add(new(version, monster.ModelID, localName, territory));
+                    _relaySpecies.Add(new(isSSMain ? "SS" : "S", monster.ModelID, localName, monster.Name, territory, version));
                 }
     }
 

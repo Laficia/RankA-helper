@@ -34,8 +34,11 @@ internal static class WorldTravelQueueChecks
         model.RecordCrowd(95, 10_000);
         model.RecordCrowd(3, 30_000);
         var afterKill = model.Estimate(default, 1177, "海猫茶屋", 1042, "拉诺西亚", 3, 30_000, primeUtc);
-        if (afterKill.EstimatedSeconds < 90 || afterKill.Level != WorldTravelQueueLevel.Busy || !afterKill.Tooltip.Contains("峰值 95 人"))
-            throw new Exception($"Post-kill crowd peak was not preserved: {afterKill.EstimatedSeconds}s / {afterKill.Level}");
+        var (_, peak, _) = model.GetCrowdMetrics(3, 30_000);
+        if (afterKill.EstimatedSeconds < 90 || afterKill.Level != WorldTravelQueueLevel.Busy || peak != 95)
+            throw new Exception($"Post-kill crowd peak was not preserved: {afterKill.EstimatedSeconds}s / {afterKill.Level} / peak={peak}");
+        if (afterKill.Tooltip.Contains("车头建议") || afterKill.Tooltip.Contains("依据：") || afterKill.Tooltip.Contains("自学习校准"))
+            throw new Exception($"Trimmed tooltip lines must not appear: {afterKill.Tooltip}");
 
         // After > 3 minutes the stale peak expires and returns to quiet baseline.
         var expired = model.Estimate(default, 1177, "海猫茶屋", 1042, "拉诺西亚", 3, 220_000, primeUtc);
@@ -92,7 +95,7 @@ internal static class WorldTravelQueueChecks
             });
         }
         var afterLearning = model.Estimate(default, 1177, "海猫茶屋", 1106, "静语庄园", 45, 60_000, utc);
-        if (afterLearning.EstimatedSeconds <= beforeLearning.EstimatedSeconds + 20 || !afterLearning.Tooltip.Contains("校准权重"))
+        if (afterLearning.EstimatedSeconds <= beforeLearning.EstimatedSeconds + 20 || afterLearning.SampleCount != 7)
             throw new Exception($"Self-learning calibration did not shift estimate: before={beforeLearning.EstimatedSeconds}s after={afterLearning.EstimatedSeconds}s");
 
         model.ClearSamples();

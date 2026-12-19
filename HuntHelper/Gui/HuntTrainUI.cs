@@ -54,6 +54,11 @@ public partial class HuntTrainUI : IDisposable
     internal Func<string>? CompactRelayStatus { private get; set; }
     internal Func<uint, string, WorldTravelQueueEstimate>? ReadQueueEstimate { private get; set; }
     internal Action? ResetQueueSamples { private get; set; }
+    internal Func<IReadOnlyCollection<HuntTrainMob>, bool>? ConsumeVerifiedDeadOverlap { private get; set; }
+    internal Func<int, string>? StartSKillVerify { private get; set; }
+    internal Func<bool>? IsSKillVerifyBusy { private get; set; }
+
+    internal void SetActionMessage(string message) => _trainActionMessage = message;
 
     private void ToggleRecording(bool reselect)
     {
@@ -537,18 +542,39 @@ public partial class HuntTrainUI : IDisposable
 
     private void ClearDeadAcrossWorlds()
     {
-        var stop = _trainManager.GetAllTrainRecords().Any(m => m.Dead && _navigation.IsMovingTo(m));
+        var allRecords = _trainManager.GetAllTrainRecords();
+        var alreadyDead = allRecords.Where(m => m.Dead).ToList();
+        var stop = alreadyDead.Any(_navigation.IsMovingTo);
+        var clearedVerified = _isS && ConsumeVerifiedDeadOverlap != null && ConsumeVerifiedDeadOverlap(alreadyDead);
+
         int removed = 0;
-        ApplyTrainChange(() => removed = _trainManager.TrainRemoveDead());
-        if (removed > 0)
+        if (alreadyDead.Count > 0)
         {
-            if (stop) _navigation.Stop();
-            if (!AllWorldsSelected && _mobList.Count == 0)
+            ApplyTrainChange(() => removed = _trainManager.TrainRemoveDead());
+            if (removed > 0)
             {
-                var next = _trainManager.GetAllTrainRecords(_settings.HuntTrainWorldTabOrder).FirstOrDefault();
-                if (next != null) SelectDisplayedWorld(next.WorldID);
+                if (stop) _navigation.Stop();
+                if (!AllWorldsSelected && _mobList.Count == 0)
+                {
+                    var next = _trainManager.GetAllTrainRecords(_settings.HuntTrainWorldTabOrder).FirstOrDefault();
+                    if (next != null) SelectDisplayedWorld(next.WorldID);
+                }
             }
         }
+
+        if (_isS && StartSKillVerify != null)
+        {
+            var hasAlive = _trainManager.GetAllTrainRecords().Any(m => !m.Dead);
+            if (clearedVerified || !hasAlive)
+            {
+                _trainActionMessage = _trainManager.ActionError ??
+                    (removed > 0 ? $"已清理所有服务器的死亡记录，共 {removed} 条" : "当前没有已死亡的 S 怪记录");
+                return;
+            }
+            _trainActionMessage = StartSKillVerify(removed);
+            return;
+        }
+
         _trainActionMessage = _trainManager.ActionError ?? $"已清理所有服务器的死亡记录，共 {removed} 条";
     }
 

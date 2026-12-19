@@ -292,6 +292,12 @@ public class TrainManager : IDisposable
         foreach (var train in _trainsByWorld.Values) train.TrainChanged -= OnTrainChanged;
     }
 
+    private static bool IsSameSpawn(HuntTrainMob existing, uint mobId, uint territoryId, uint instance, uint worldId) =>
+        existing.IsSameAs(mobId, instance, worldId) && (!HuntMobMarkerPalette.IsSSMain(mobId) || existing.TerritoryID == territoryId);
+
+    private static (uint World, uint Mob, uint Territory, uint Instance) SpawnKey(uint worldId, uint mobId, uint territoryId, uint instance) =>
+        (worldId, mobId, HuntMobMarkerPalette.IsSSMain(mobId) ? territoryId : 0u, instance);
+
     private void AddObservedMob(HuntTrainWorld world, IBattleNpc mob, uint territoryId, uint mapId,
         uint instance, string mapName, float zoneMapCoordSize)
     {
@@ -304,7 +310,7 @@ public class TrainManager : IDisposable
         if (!CanRecord) return;
         var world = GetCurrentWorld();
         if (!AllowsRecording(world.WorldID, mob.NameId, territoryid)) return;
-        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => IsSameSpawn(m, mob.NameId, territoryid, instance, world.WorldID));
         if (existing == null)
         {
             AddObservedMob(world, mob, territoryid, mapid, instance, mapName, zoneMapCoordSize);
@@ -359,7 +365,7 @@ public class TrainManager : IDisposable
         if (!CanRecord) return;
         var world = GetCurrentWorld();
         if (!AllowsRecording(world.WorldID, mob.NameId, territoryId)) return;
-        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => m.IsSameAs(mob.NameId, instance, world.WorldID));
+        var existing = GetOrCreateTrain(world.WorldID).FirstOrDefault(m => IsSameSpawn(m, mob.NameId, territoryId, instance, world.WorldID));
         if (existing != null) UpdateSeenRecord(existing, mob, zoneMapCoordSize);
         else if (isARank) AddObservedMob(world, mob, territoryId, mapId, instance, mapName, zoneMapCoordSize);
     }
@@ -371,7 +377,7 @@ public class TrainManager : IDisposable
         var world = GetCurrentWorld();
         if (_recordFilter != null && !AllowsRecording(world.WorldID, mob.MobID, mob.TerritoryID)) return;
         var train = GetOrCreateTrain(world.WorldID);
-        if (train.Any(m => m.IsSameAs(mob.MobID, mob.Instance, world.WorldID))) return;
+        if (train.Any(m => IsSameSpawn(m, mob.MobID, mob.TerritoryID, mob.Instance, world.WorldID))) return;
         InsertRecordedMob(train, mob.WithWorld(world));
     }
 
@@ -454,7 +460,7 @@ public class TrainManager : IDisposable
     {
         if (!CanRecord) return 0;
         var additions = new List<HuntTrainMob>();
-        var pending = new Dictionary<(uint World, uint Mob, uint Instance), HuntTrainMob>();
+        var pending = new Dictionary<(uint World, uint Mob, uint Territory, uint Instance), HuntTrainMob>();
         var refreshed = false;
         foreach (var m in records)
         {
@@ -462,13 +468,13 @@ public class TrainManager : IDisposable
                 m.Source is not (HuntRecordSource.Sonar or HuntRecordSource.Nest) || m.Dead ||
                 m.WorldID == 0 || m.TerritoryID == 0 || m.MapID == 0 || !_acceptRecord(m) ||
                 !float.IsFinite(m.Position.X) || !float.IsFinite(m.Position.Y)) continue;
-            var key = (m.WorldID, m.MobID, m.Instance);
+            var key = SpawnKey(m.WorldID, m.MobID, m.TerritoryID, m.Instance);
             if (pending.TryGetValue(key, out var prior))
             {
                 prior.RefreshReportTime(m);
                 continue;
             }
-            var existing = GetTrainRecords(m.WorldID).FirstOrDefault(r => r.IsSameAs(m.MobID, m.Instance, m.WorldID));
+            var existing = GetTrainRecords(m.WorldID).FirstOrDefault(r => IsSameSpawn(r, m.MobID, m.TerritoryID, m.Instance, m.WorldID));
             if (existing != null)
             {
                 refreshed |= existing.RefreshReportTime(m);
@@ -568,6 +574,34 @@ public class TrainManager : IDisposable
                     else row.SonarKilledUtc = row.SonarUpdatedUtc = time;
                 }
             }) ? pending.Length : -1;
+    }
+
+    internal int ApplySKillReconciliation(IReadOnlyDictionary<HuntTrainMob, (DateTime KilledUtc, HuntRecordSource Source)> kills)
+    {
+        ActionError = null;
+        if (kills.Count == 0) return 0;
+        var pending = kills.Where(pair =>
+        {
+            var (row, info) = pair;
+            var time = info.KilledUtc;
+            var aliveAnchor = row.LastSeenUTC;
+            if (row.LastObservedUtc is { } obs && obs > aliveAnchor) aliveAnchor = obs;
+            if (row.SonarUpdatedUtc is { } su && su > aliveAnchor) aliveAnchor = su;
+            if (row.NestUpdatedUtc is { } nu && nu > aliveAnchor) aliveAnchor = nu;
+            return ContainsMob(row) && !row.Dead && aliveAnchor != default &&
+                time >= aliveAnchor - TimeSpan.FromSeconds(10);
+        }).ToArray();
+        if (pending.Length == 0) return 0;
+        return Change("核对 S 怪击杀", pending.Select(pair => pair.Key.WorldID), () =>
+        {
+            foreach (var (row, info) in pending)
+            {
+                row.Dead = true;
+                row.DismissedSonarKill = false;
+                if (info.Source == HuntRecordSource.Nest) row.NestKilledUtc = info.KilledUtc;
+                else row.SonarKilledUtc = info.KilledUtc;
+            }
+        }) ? pending.Length : -1;
     }
 
     public bool MarkSonarKilled(HuntTrainMob relay, DateTime receivedUtc, out string failure)
@@ -736,7 +770,7 @@ public class TrainManager : IDisposable
             foreach (var mob in ImportedTrain)
             {
                 var train = GetOrCreateTrain(mob.WorldID);
-                var existing = train.FirstOrDefault(m => m.IsSameAs(mob.MobID, mob.Instance, mob.WorldID));
+                var existing = train.FirstOrDefault(m => IsSameSpawn(m, mob.MobID, mob.TerritoryID, mob.Instance, mob.WorldID));
                 if (existing == null) train.Add(ImportCopy(mob, WorldWithCount(mob.WorldID)));
                 else if (updateOldTime && mob.LastSeenUTC > existing.LastSeenUTC)
                 {
@@ -847,7 +881,7 @@ public class TrainManager : IDisposable
     }
     public bool ContainsMob(HuntTrainMob mob) =>
         _trainsByWorld.TryGetValue(mob.WorldID, out var train) &&
-        train.Any(existing => existing.IsSameAs(mob.MobID, mob.Instance, mob.WorldID));
+        train.Any(existing => IsSameSpawn(existing, mob.MobID, mob.TerritoryID, mob.Instance, mob.WorldID));
     public void TrainRemove(HuntTrainMob mob)
     {
         if (mob != null && _trainsByWorld.TryGetValue(mob.WorldID, out var train) && train.Contains(mob))

@@ -78,8 +78,9 @@ public partial class HuntTrainUI
             var tooltip = HuntRecordTooltip.Format(mob, mapName);
             var reason = GetMoveProblem(mob);
             var teleportProblem = _automation.GetHuntTeleportProblem(mob, !_isS);
+            var displayName = _isS && HuntMobMarkerPalette.IsSSMain(mob.MobID) ? "[SS] " + mob.Name : mob.Name;
             return new NativeTrainRow(NativeKey(mob), mob.TerritoryID, mob.Instance, mapName,
-                mob.Name, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
+                displayName, false, mob.Dead, index == _selectedIndex, teleportProblem.Length == 0, reason.Length == 0,
                 reason, tooltip.Text,
                 TeleportTooltip(mob, teleportProblem), mob.WorldID, mob.WorldName,
                 IsLeaderCurrent(mob), TriggerLabel(mob), _automation.IsTravelTarget(mob), tooltip.Origin, tooltip.Update);
