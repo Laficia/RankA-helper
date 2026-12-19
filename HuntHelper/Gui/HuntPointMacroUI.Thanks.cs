@@ -226,12 +226,19 @@ public sealed partial class HuntPointMacroUI
         var left = ImGui.GetCursorPosX();
         var right = left + available;
         const string add = "+ 添加";
+        const string managePresets = "预填管理";
         var addWidth = ImGui.CalcTextSize(add).X + padding;
+        var manageWidth = ImGui.CalcTextSize(managePresets).X + padding;
+        var rightGroupWidth = addWidth + manageWidth + gap;
         ImGui.AlignTextToFramePadding();
-        ImGui.PushTextWrapPos(Math.Max(left + font * 5, right - addWidth - gap));
+        ImGui.PushTextWrapPos(Math.Max(left + font * 5, right - rightGroupWidth - gap));
         ImGui.TextUnformatted(Station(mob));
         ImGui.PopTextWrapPos();
-        if (available > addWidth + gap + font * 5) ImGui.SameLine(right - addWidth);
+        if (available > rightGroupWidth + gap + font * 5) ImGui.SameLine(right - rightGroupWidth);
+        if (new TrainTheme(TrainButtonTone.Ghost).Button(managePresets))
+            ToggleTriggerPresetsWindow();
+        if (ImGui.IsItemHovered()) TextTooltip("打开预填触发管理模块：自定义常用触发顺序与管理历史记录。");
+        ImGui.SameLine();
         ImGui.BeginDisabled(_draftError.Length > 0);
         if (new TrainTheme(TrainButtonTone.Row).Button(add))
         {
@@ -315,6 +322,7 @@ public sealed partial class HuntPointMacroUI
                 _editSession++;
             }
         }
+        DrawQuickPickStripInThanks(MathF.Max(0.85f, font / 14f));
         ImGui.Separator();
         DrawBoundEditor(mob, enter);
         ImGui.PopID();
@@ -389,6 +397,10 @@ public sealed partial class HuntPointMacroUI
             }
         }
         catch (Exception ex) { _thanksStatus = $"保存失败：{ex.Message}"; return; }
+        if (recipients.Length > 0 && _settings.RecordTriggerHistory(recipients))
+        {
+            try { _save(); } catch { }
+        }
         _leaderPreview = null;
         if (session == _editSession) CloseThanks();
     }

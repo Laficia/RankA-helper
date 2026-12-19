@@ -186,6 +186,27 @@ internal static class CompactLeaderChecks
         view = sample with { CurrentKey = "", Current = "本轮已结束" };
         Frame(); Frame();
         Check(bounds.Count == 1, "finished route must hide live actions");
+        // Verify station progress dots and relaxed spacing never overflow from narrow to wide.
+        foreach (var compact in new[] { true, false })
+        foreach (var w in new[] { 280f, 420f, 590f })
+        {
+            width = w; scale = 1f;
+            view = sample with { CurrentStation = 3, TotalStations = 8, CompletedStations = 2 };
+            bounds.Clear();
+            ImGui.NewFrame();
+            ImGui.SetNextWindowPos(new(12, 12));
+            ImGui.SetNextWindowSize(new(width, 800));
+            ImGui.Begin("TestLeader", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoSavedSettings);
+            float left = ImGui.GetCursorScreenPos().X, right = left + ImGui.GetContentRegionAvail().X;
+            CompactTrainLeader.Draw(view, scale, (id, min, max) => bounds[id] = (min, max), compact: compact);
+            var bottom = ImGui.GetCursorScreenPos().Y;
+            ImGui.End();
+            ImGui.Render();
+            foreach (var (id, box) in bounds)
+                Check(box.Min.X >= left - 1 && box.Max.X <= right + 1 && box.Max.Y <= bottom + 1,
+                    $"station progress compact={compact} width={w} {id} escaped panel");
+        }
+        Console.WriteLine("PASS S leader station progress bar fits both compact and relaxed modes without clipping");
         CheckTimeModes();
         io.DisplaySize = original;
         io.AddMousePosEvent(-100, -100);

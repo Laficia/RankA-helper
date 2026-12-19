@@ -29,7 +29,7 @@ internal static class FinderPatrolChecks
         finder.NativeDispatch(new("start"));
         var before = finder.NativeSnapshot();
         Check(before.Status == "DR unavailable", "Ordinary start must still validate the selected mode");
-        Check(before.Toolbar.Select(b => b.Label).SequenceEqual(["开始找怪", "巡逻", "设置"]),
+        Check(before.Toolbar.Select(b => b.Label).SequenceEqual(["开始找怪", "巡逻列表", "设置"]),
             "Native finder must put patrol between the search and settings buttons");
         finder.NativeDispatch(new(before.Toolbar[1].Id));
         var running = finder.NativeSnapshot();

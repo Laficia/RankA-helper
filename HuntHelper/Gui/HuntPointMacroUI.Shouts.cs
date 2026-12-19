@@ -221,11 +221,19 @@ public sealed partial class HuntPointMacroUI
         var hint = key switch
         {
             "thanks" or "joint" => "<名单> 触发人列表，兼容 <ID>@<服务器>",
-            "et" or "lt" or "countdown" => "<时间> 开怪时间　<t> 目标　<pos> 位置　<targethpp> 血量",
-            "current" or "unset" => "<t> 当前目标　<pos> 当前位置　<targethpp> 目标血量",
-            "rift" => "<记录服务器> 狭缝所在服　<flag> 狭缝点位",
-            "s" => "用于 S 车坐标和下一站。<服务器> 同服显示本地　<名字> 怪名　<flag> 点位",
-            _ => "<服务器> 同服显示本地　<名字> 怪名　<flag> 记录点位",
+            "et" or "lt" or "countdown" => "<时间> 开怪时间 ｜游戏实时替换：<t> 目标  <targethpp> 血量  <pos> 位置  <hpp>",
+            "current" or "unset" => "游戏实时替换：<t> 当前目标  <targethpp> 目标血量  <pos> 当前位置  <hpp> 自身血量",
+            "rift" => "<记录服务器> 狭缝所在服  <flag> 狭缝点位 ｜游戏实时替换：<pos>",
+            "s" => "用于 S 车坐标和下一站。<服务器> 同服显示本地  <名字> 怪名  <flag> 点位 ｜游戏实时：<t> <targethpp> <pos>",
+            _ => "<服务器> 同服显示本地  <名字> 怪名  <flag> 记录点位 ｜游戏实时：<t> <targethpp> <pos>",
+        };
+        (string Token, string Tip)[] quickTokens = key switch
+        {
+            "thanks" or "joint" => [("<名单>", "触发人列表"), ("<ID>@<服务器>", "触发人单人格式")],
+            "et" or "lt" or "countdown" => [("<时间>", "计划开怪时间"), ("<t>", "当前目标（游戏实时替换）"), ("<targethpp>", "目标血量%（游戏实时替换）"), ("<pos>", "玩家当前位置（游戏实时替换）")],
+            "current" or "unset" => [("<t>", "当前目标（游戏实时替换）"), ("<targethpp>", "目标血量%（游戏实时替换）"), ("<pos>", "玩家当前位置（游戏实时替换）"), ("<hpp>", "自身血量%（游戏实时替换）")],
+            "rift" => [("<记录服务器>", "狭缝所在服务器"), ("<flag>", "狭缝点位链接"), ("<pos>", "玩家当前位置（游戏实时替换）")],
+            _ => [("<名字>", "记录怪物名"), ("<服务器>", "同服显示本地"), ("<flag>", "记录点位链接"), ("<t>", "当前目标（游戏实时替换）"), ("<targethpp>", "目标血量%（游戏实时替换）"), ("<pos>", "玩家当前位置（游戏实时替换）")],
         };
         var draft = _shoutDrafts.GetValueOrDefault(key) ?? ShoutText(key);
         var dirty = _shoutDrafts.ContainsKey(key) || _shoutNames.ContainsKey(key);
@@ -241,6 +249,11 @@ public sealed partial class HuntPointMacroUI
             _shoutStatus = "";
         }
         Remember("shout-text");
+        if (DrawTokenChips("shout-insert:", quickTokens, scale, ref draft, singleRow: false))
+        {
+            _shoutDrafts[key] = draft;
+            _shoutStatus = "";
+        }
         MutedWrapped(hint);
         PreviewShout(key, draft);
         var invalid = _shoutError.Length > 0;

@@ -2,8 +2,8 @@
   "Author": "NiGuangOwO / Laficia",
   "Name": "LuckyStarMOGAI",
   "InternalName": "LuckyStarMOGAI",
-  "Punchline": "骑乘飞行农怪，潜水也骑乘；分类数量达标自动跳过并通知",
-  "Description": "基于NiGuangOwO/LuckyStar新增红玉海农怪循环。",
+  "Punchline": "S 怪触发农怪（含红玉海三洞）、进闸查询与 B 怪巡航",
+  "Description": "基于 NiGuangOwO/LuckyStar 的国服定制版，输入 /luckystar 打开。\n包含原版六项农怪与红玉海巨大鳐三洞循环，支持查看农怪 S 怪四大区进闸情况并一键跨服前往，以及野外 B 怪自动巡航。寻路自动适配 Navex / vnavmesh，战斗循环支持 AE、RSR、Wrath 和 Prome。",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -11,6 +11,6 @@
     "RankS",
     "farm"
   ],
-  "RepoUrl": "https://github.com/Laficia/RankA-helper",
+  "RepoUrl": "https://github.com/Laficia/RankA-helper/tree/main/LuckyStarMOGAI",
   "AcceptsFeedback": true
 }

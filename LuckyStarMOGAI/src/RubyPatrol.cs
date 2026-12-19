@@ -46,7 +46,7 @@ public sealed class RubyPatrol(IFarmHost host)
         var c = host.Context;
         string? reason = !c.Ready || c.Loading || !c.LoggedIn || c.Dead || c.Busy || c.Combat ? "请先登录、脱战并等待加载完成" :
             c.Scope.Territory != 613 || c.Scope.World == 0 ? "请先到红玉海" :
-            !host.NavigationReady || !host.MovementAllowed ? "请等待国服 vnavmesh 网格就绪并允许移动" :
+            !host.NavigationReady || !host.MovementAllowed ? $"请等待 {host.NavigationEngineName} 网格就绪并允许移动" :
             host.NavigationBusy ? "请先停止其他导航任务" :
             profile.Names.Length == 0 ? "请至少勾选一种小怪" :
             !RubyCaves.CanStartPatrol(c) ? "当前位置不在农怪洞穴或玉水村；请先到玉水村，或在红玉海下潜后开始" : null;
@@ -109,7 +109,7 @@ public sealed class RubyPatrol(IFarmHost host)
         if(c.Busy){navigation.Suspend(now);sceneReadySince=null;State="等待洞穴过渡动画";if(now-_phaseAt>180000)Stop("过渡动画超时，已停止");return;}
         if(c.Scope!=_scope){sceneReadySince=null;State="等待场景身份恢复";if(now-_phaseAt>180000)Stop("场景身份未恢复，已停止");return;}
         if(!host.NavigationReady){sceneReadySince=null;State="等待洞穴导航网格就绪";if(now-_phaseAt>180000)Stop("网格加载超时，已停止");return;}
-        if(!host.MovementAllowed){Stop("vnavmesh 移动已暂停，农怪已停止");return;}
+        if(!host.MovementAllowed){Stop($"{host.NavigationEngineName} 移动已暂停，农怪已停止");return;}
         if(awaitingSceneReady)
         {
             if(!TransitionDestinationReady(c))
@@ -266,7 +266,7 @@ public sealed class RubyPatrol(IFarmHost host)
         {
             if(host.NavigationBusy){Stop("检测到其他导航任务，已停止");return;}
             if(!(transition ? host.MoveDirect(destination,fly) : host.Move(destination,fly)))
-            {Stop("无法提交洞穴路线，请检查 vnavmesh");return;}
+            {Stop($"无法提交洞穴路线，请检查 {host.NavigationEngineName}");return;}
             _moving=true;_moveAt=_progressAt=now;_progress=c.Position;
             if (!transition) navigation.Begin(c.Position, destination, fly, now);
             return;

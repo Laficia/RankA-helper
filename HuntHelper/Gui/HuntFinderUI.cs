@@ -57,6 +57,7 @@ public sealed partial class HuntFinderUI
     {
         _recording = null;
         _open = true;
+        _pendingCompactResize = true;
         if (_selectedMaps.Count == 0 && _automation.GetMaps(_options.RouteMode).Any(m => m.TerritoryId == _automation.Context.Territory))
             _selectedMaps.Add(_automation.Context.Territory);
     }
@@ -81,6 +82,7 @@ public sealed partial class HuntFinderUI
         _recording.FocusRequested = true;
         _recordingFocusId++;
         _open = true;
+        _pendingCompactResize = true;
         RefreshWorlds();
     }
 
@@ -157,8 +159,12 @@ public sealed partial class HuntFinderUI
         var routes = _options.RouteMode == PatrolRouteMode.RecordedPatrol
             ? Enumerable.Empty<PatrolRoute>()
             : _automation.GetMaps(_options.RouteMode).Where(m => _selectedMaps.Contains(m.TerritoryId))
-                .OrderByDescending(m => m.TerritoryId == current).ThenBy(m => m.Expansion).ThenBy(m => m.TerritoryId);
+                .OrderByDescending(m => m.TerritoryId == current)
+                .ThenBy(m => HuntFinderMapOrder.SortKey(m.Expansion, m.TerritoryId));
         _options.ExpansionFilter = _expansion;
+        _options.TerritoryFilter = _options.RouteMode == PatrolRouteMode.RecordedPatrol && _selectedMaps.Count > 0
+            ? new HashSet<uint>(_selectedMaps)
+            : null;
         _options.Worlds = _config.HuntFinderMultiWorld
             ? (_config.HuntFinderWorlds ??= new()).Select(_worldCatalog.Find).OfType<HuntTrainWorld>().ToList() : new();
         if (_options.RouteMode == PatrolRouteMode.DRCoverage && _automation.CoverageDataError.Length > 0) _feedback = _automation.CoverageDataError;
@@ -169,12 +175,39 @@ public sealed partial class HuntFinderUI
         else { _feedback = string.Empty; _automation.Session.Start(routes, _options, Environment.TickCount64); }
     }
 
+    private void TogglePause()
+    {
+        var session = _automation.Session;
+        if (!session.Active) return;
+        _feedback = string.Empty;
+        if (session.Paused) session.Resume(Environment.TickCount64);
+        else session.Pause(Environment.TickCount64);
+    }
+
     private bool MatchesExpansion(PatrolRoute map) => _expansion < 0 || map.Expansion == _expansion;
+
+    private static IReadOnlyList<PatrolRoute> SortedMaps(IReadOnlyList<PatrolRoute> maps) =>
+        maps.OrderBy(m => HuntFinderMapOrder.SortKey(m.Expansion, m.TerritoryId)).ToList();
 
     private void SelectVisibleMaps(IReadOnlyList<PatrolRoute> maps)
     {
         foreach (var map in maps)
             if (MatchesExpansion(map)) _selectedMaps.Add(map.TerritoryId);
+    }
+
+    private void SelectCurrentMapOnly(IReadOnlyList<PatrolRoute> maps)
+    {
+        var current = _automation.Context.Territory;
+        var found = maps.FirstOrDefault(m => m.TerritoryId == current);
+        if (found == null)
+        {
+            _feedback = "当前所在地图不是可狩猎地图";
+            return;
+        }
+        _selectedMaps.Clear();
+        _selectedMaps.Add(found.TerritoryId);
+        if (_expansion >= 0 && _expansion != found.Expansion) _expansion = found.Expansion;
+        _feedback = string.Empty;
     }
 
     private void SetRouteMode(PatrolRouteMode mode)
@@ -217,10 +250,14 @@ public sealed partial class HuntFinderUI
             _singleWorldBuffer[0] = currentWorld;
             worlds = _singleWorldBuffer;
         }
-        _automation.GetRecordedPatrolCounts(worlds, _expansion, out var worldHits, out var mapCount, out var total);
-        return total == 0
-            ? "当前范围内没有未击杀的已记录 A 怪点位。"
-            : $"按筛选巡逻 {worldHits} 个服务器、{mapCount} 张地图上的 {total} 只 A 怪。到点等待后未发现的会标记死亡，保留记录。";
+        var filterMaps = _selectedMaps.Count > 0 ? _selectedMaps : null;
+        _automation.GetRecordedPatrolCounts(worlds, _expansion, out var worldHits, out var mapCount, out var total, filterMaps);
+        if (total == 0)
+            return filterMaps != null
+                ? "所选地图中没有未击杀的已记录 A 怪（清空地图可巡逻本版本全图）。"
+                : "当前范围内没有未击杀的已记录 A 怪点位。";
+        var scope = filterMaps != null ? $"指定 {mapCount} 张图" : $"本版本 {mapCount} 张图（勾选地图可限定）";
+        return $"将巡逻 {worldHits} 服 · {scope}，共 {total} 只存活 A 怪。未发现仅标死不删除。";
     }
 
     private void RefreshWorlds()
@@ -269,30 +306,5 @@ public sealed partial class HuntFinderUI
             ? "https://github.com/NightmareXIV/Lifestream"
             : "https://github.com/Dalamud-DailyRoutines/DailyRoutines";
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-    }
-
-    private void DrawWorldSelection()
-    {
-        var enabled = _config.HuntFinderMultiWorld;
-        if (ImGui.Checkbox("多服找怪（按勾选顺序）", ref enabled))
-        { _config.HuntFinderMultiWorld = enabled; _config.Save(); }
-        if (!enabled) return;
-        var provider = TravelProvider.ToString();
-        ImGui.SetNextItemWidth(Math.Max(120 * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X - 90 * ImGuiHelpers.GlobalScale));
-        if (ImGui.BeginCombo("跨服方式", provider))
-        {
-            foreach (var choice in TravelChoices)
-                if (ImGui.Selectable(choice.Label, choice.Id == provider)) SetTravelProvider(choice.Id);
-            ImGui.EndCombo();
-        }
-        ImGui.TextWrapped(TravelHelp);
-        if (ImGui.SmallButton("下载说明")) OpenTravelHelp();
-        var error = _automation.WorldTravelError;
-        if (error.Length != 0) ImGui.TextWrapped(error);
-        if (ImGui.SmallButton("刷新服务器列表")) { _catalogWorld = 0; _nextCatalogRefresh = 0; }
-        RefreshWorlds();
-        if (MapHelpers.WorldCatalogError.Length != 0) ImGui.TextWrapped(MapHelpers.WorldCatalogError);
-        var order = _config.HuntFinderWorlds ??= new();
-        if (_worldPicker.Draw(_worldCatalog,_automation.Context.World,order,ImGuiHelpers.GlobalScale)) _config.Save();
     }
 }

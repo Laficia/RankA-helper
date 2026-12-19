@@ -11,6 +11,7 @@ internal sealed class NearbyPlayerCounter(IClientState client, IPlayerState play
     private (uint World, uint Territory, uint Map, uint Instance) _location;
     private long _nextSample;
     private string _label = Unavailable;
+    internal int LastCount { get; private set; } = -1;
 
     internal string Read(bool windowOpen, long now)
     {
@@ -19,6 +20,7 @@ internal sealed class NearbyPlayerCounter(IClientState client, IPlayerState play
             objects.LocalPlayer is not { GameObjectId: > 0 } local)
         {
             _location = default;
+            LastCount = -1;
             return Unavailable;
         }
 
@@ -33,6 +35,7 @@ internal sealed class NearbyPlayerCounter(IClientState client, IPlayerState play
 
         _location = location;
         _nextSample = now + 1_000;
+        LastCount = count;
         _label = $"附近人数：{count}";
         return _label;
     }

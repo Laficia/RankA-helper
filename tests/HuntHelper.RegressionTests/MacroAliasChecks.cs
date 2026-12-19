@@ -14,6 +14,8 @@ internal static class MacroAliasChecks
         ("Removed x and y variables fail clearly before a message can be submitted", RemovedCoordinates),
         ("Only missing A and S presets receive fresh defaults across all legacy versions", Defaults),
         ("Saving a real legacy configuration preserves macros, game glyphs, line endings and both shortcut orders", SavedMacros),
+        ("Fresh installation seeds default A preset, 4 named custom macros, exact pinned order and all 7 S templates", FreshInstallDefaultMacros),
+        ("Legacy empty custom list gets seeded once without overwriting A/S presets and stays empty if later deleted", LegacyEmptyCustomSeedOnce),
     ];
     private static HuntTrainMob Mob(uint line = 2) => new("女王蜂", 1, 134, 30, line, "基拉巴尼亚边区", new Vector2(20, 25),
         DateTime.UtcNow, worldId: 102, worldName: "水晶塔");
@@ -45,26 +47,27 @@ internal static class MacroAliasChecks
     }
     private static void Defaults()
     {
-        const string expected = "/sh 下一站【<服务器>】<名字><flag>";
+        const string expected = "/sh Make...狩猎..Gre..a...t..... (¦3[▓▓]<名字><flag>";
+        const string oldDefault = "/sh 下一站【<服务器>】<名字><flag>";
         const string expectedS = "/sh 无下一站【<服务器>】<名字><flag>，请等待触发倒计时/定，不要抢开！";
         var fresh = new HuntPointMacroSettings(); Check(fresh.A == expected && fresh.S == expectedS);
-        foreach (var json in new[] { "{}", """{"PointMacros":{}}""", """{"PointMacros":{"DefaultsVersion":1}}""" })
+        foreach (var json in new[] { "{}", """{"PointMacros":{}}""", """{"PointMacros":{"DefaultsVersion":1}}""", """{"PointMacros":{"DefaultsVersion":2}}""" })
         {
             var config = JsonConvert.DeserializeObject<Configuration>(json)!;
             config.PointMacros.UpgradeLegacyDefaults();
             Check(config.PointMacros.A == expected && config.PointMacros.S == expectedS);
         }
-        foreach (int version in new[] { 0, 1, 2 })
+        foreach (int version in new[] { 0, 1, 2, 3 })
         foreach (var text in new[] {
             "/p 下一站【<服务器>】<名字><flag>",
             "/p 下一站【<服务器>】S怪<flag>，请等待触发倒计时/定，不要抢开！",
             "/sh 下一站【<服务器>】S怪<flag>，请等待触发倒计时/定，不要抢开！",
             "/echo 【<服务器>】<等级>怪 <名字><flag><分线>",
-            expected, expectedS, "", "  ", "/p 自定义<name><flag>\r\n/y \uE0D2<wait.1>"
+            oldDefault, expected, expectedS, "", "  ", "/p 自定义<name><flag>\r\n/y \uE0D2<wait.1>"
         })
         {
             var stored = new HuntPointMacroSettings { A = text, S = text, DefaultsVersion = version };
-            Check(stored.UpgradeLegacyDefaults() == (version < 2));
+            Check(stored.UpgradeLegacyDefaults() == (version < HuntPointMacroSettings.CurrentDefaultsVersion));
             Check(stored.A == text && stored.S == text && !stored.UpgradeLegacyDefaults());
         }
     }
@@ -100,7 +103,7 @@ internal static class MacroAliasChecks
           "RiftMacro": "/sh 下一站【<记录服务器>】<名字>踩点 <flag><分线>，请带上小异亚。"
         }
         """;
-        foreach (int? version in new int?[] { null, 0, 1, 2 })
+        foreach (int? version in new int?[] { null, 0, 1, 2, 3 })
         {
             var input = JObject.Parse(json);
             if (version.HasValue) input["PointMacros"]!["DefaultsVersion"] = version.Value;
@@ -120,5 +123,79 @@ internal static class MacroAliasChecks
             Check(!reopened.PointMacros.UpgradeLegacyDefaults() && !reopened.UpgradeRiftMacroDefault());
             Check(JToken.DeepEquals(saved["PointMacros"], JObject.FromObject(reopened.PointMacros)));
         }
+    }
+
+    private static void FreshInstallDefaultMacros()
+    {
+        var config = new Configuration();
+        var store = new ConfigStore();
+        config.Initialize(store);
+        Check(config.PointMacros.UpgradeLegacyDefaults(isFreshInstall: true));
+        Check(config.PointMacros.DefaultsVersion == HuntPointMacroSettings.CurrentDefaultsVersion);
+        Check(config.PointMacros.A == HuntPointMacroSettings.DefaultTemplate);
+        Check(config.PointMacros.S == HuntPointMacroSettings.DefaultSTemplate);
+        Check(config.PointMacros.STrainTemplateOrder == null);
+        Check(config.PointMacros.Custom.Select(m => m.Name).SequenceEqual(new[] { "发车宏", "减速宏", "通知群广告", "转站宏" }));
+        Check(config.PointMacros.Collection.SequenceEqual(HuntPointMacroSettings.DefaultCustomCollectionIds));
+
+        var library = new HuntMacroLibrary(config.PointMacros);
+        Check(!library.Repair());
+        Check(library.STrainTemplates.Count == 7);
+        Check(library.Collection.Select(id => library.Find(id)!.Name).SequenceEqual(new[] { "减速宏", "发车宏", "通知群广告", "转站宏" }));
+
+        // Verify default A preset and all 4 seeded custom macros pass the real chat builder.
+        var mob = Mob(line: 0);
+        var aBuilt = HuntPointChatDelivery.Build(HuntPointMacro.Expand(config.PointMacros.A, mob, "A", 101));
+        Check(aBuilt.Single().UsesFlag && aBuilt.Single().Text.Contains("女王蜂<flag>"));
+        foreach (var macro in config.PointMacros.Custom)
+        {
+            var built = HuntPointChatDelivery.Build(HuntPointMacro.Expand(macro.Text, mob, "A", 101));
+            Check(built.Count > 0 && built.All(l => l.Channel == "/sh"));
+        }
+
+        config.Save();
+        var reloaded = JsonConvert.DeserializeObject<Configuration>(store.Json)!;
+        Check(!reloaded.PointMacros.UpgradeLegacyDefaults(isFreshInstall: false));
+        Check(reloaded.PointMacros.Custom.Count == 4);
+        Check(reloaded.PointMacros.Collection.SequenceEqual(HuntPointMacroSettings.DefaultCustomCollectionIds));
+    }
+
+    private static void LegacyEmptyCustomSeedOnce()
+    {
+        const string legacyJson = """
+        {
+          "PointMacros": {
+            "A": "/sh 下一站【<服务器>】<名字><flag>",
+            "S": "/p 我的旧S宏<flag>",
+            "Custom": [],
+            "Collection": ["s", "a"],
+            "STrainTemplateOrder": ["route", "recruit-et"],
+            "DefaultsVersion": 2
+          }
+        }
+        """;
+        var config = JsonConvert.DeserializeObject<Configuration>(legacyJson)!;
+        var store = new ConfigStore();
+        config.Initialize(store);
+        Check(config.PointMacros.UpgradeLegacyDefaults(isFreshInstall: false));
+        // Existing A/S presets, S-train order, and original collection items stay intact.
+        Check(config.PointMacros.A == "/sh 下一站【<服务器>】<名字><flag>");
+        Check(config.PointMacros.S == "/p 我的旧S宏<flag>");
+        Check(config.PointMacros.STrainTemplateOrder!.SequenceEqual(new[] { "route", "recruit-et" }));
+        Check(config.PointMacros.Custom.Select(m => m.Name).SequenceEqual(new[] { "发车宏", "减速宏", "通知群广告", "转站宏" }));
+        Check(config.PointMacros.Collection.SequenceEqual(new[] { "s", "a" }.Concat(HuntPointMacroSettings.DefaultCustomCollectionIds)));
+        config.Save();
+
+        // If the player later deletes every custom macro, restarting must never re-seed them.
+        var reopened = JsonConvert.DeserializeObject<Configuration>(store.Json)!;
+        reopened.Initialize(store);
+        reopened.PointMacros.Custom.Clear();
+        reopened.PointMacros.Collection.RemoveAll(id => HuntPointMacroSettings.DefaultCustomCollectionIds.Contains(id));
+        reopened.Save();
+
+        var afterDelete = JsonConvert.DeserializeObject<Configuration>(store.Json)!;
+        Check(!afterDelete.PointMacros.UpgradeLegacyDefaults(isFreshInstall: false));
+        Check(afterDelete.PointMacros.Custom.Count == 0 && afterDelete.PointMacros.Collection.SequenceEqual(new[] { "s", "a" }));
+        Check(afterDelete.PointMacros.A == "/sh 下一站【<服务器>】<名字><flag>" && afterDelete.PointMacros.S == "/p 我的旧S宏<flag>");
     }
 }

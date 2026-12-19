@@ -9,20 +9,23 @@ internal static class CompactTrainTable
     private const float PreferredActionWidth = 50;
     private const int ActionCount = 3;
     private const float DeathWidth = 34;
-    private const float ActionHeight = 24;
+    private const float CompactActionHeight = 22;
+    private const float RelaxedActionHeight = 26;
 
-    private static float ButtonHeight(float scale) => Math.Max(ActionHeight * scale, ImGui.GetFrameHeight());
-    public static float RowHeight(float scale, bool stackedWorld = false) =>
-        Math.Max(ButtonHeight(scale), stackedWorld ? 2 * ImGui.GetTextLineHeight() + 2 * scale : 0) +
+    private static float ButtonHeight(float scale, bool compact = true) =>
+        Math.Max((compact ? CompactActionHeight : RelaxedActionHeight) * scale, ImGui.GetFrameHeight());
+    public static float RowHeight(float scale, bool stackedWorld = false, bool compact = true) =>
+        Math.Max(ButtonHeight(scale, compact), stackedWorld ? 2 * ImGui.GetTextLineHeight() + (compact ? 2 : 4) * scale : 0) +
         2 * ImGui.GetStyle().CellPadding.Y;
 
     public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount) =>
         Begin(height, monsterWidth, locationWidth, scale, rowCount, 0, out _);
 
     public static bool Begin(float height, float monsterWidth, float? locationWidth, float scale, int rowCount,
-        float worldWidth, out bool stackedWorld)
+        float worldWidth, out bool stackedWorld, bool compact = true)
     {
-        var flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY |
+        // Rows are separated by spacing and hover/selection backgrounds rather than ruled lines.
+        var flags = ImGuiTableFlags.ScrollY |
             ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoSavedSettings;
         var style = ImGui.GetStyle();
         var columns = locationWidth.HasValue ? 6 : 4;
@@ -31,7 +34,7 @@ internal static class CompactTrainTable
         var deathWidth = MathF.Ceiling(Math.Max(DeathWidth * scale, Math.Max(ImGui.CalcTextSize("死亡").X, ImGui.GetFrameHeight())));
         var fixedWidth = handles * CompactTrainColumnResize.HandleWidth * scale + deathWidth +
             (ActionCount - 1) * style.ItemSpacing.X + 2 * columns * style.CellPadding.X;
-        var contentHeight = ImGui.GetTextLineHeight() + 2 * style.CellPadding.Y + rowCount * RowHeight(scale);
+        var contentHeight = ImGui.GetTextLineHeight() + 2 * style.CellPadding.Y + rowCount * RowHeight(scale, compact: compact);
         var availableWidth = ImGui.GetContentRegionAvail().X - (contentHeight > height ? style.ScrollbarSize : 0);
         var preferredMonster = monsterWidth * scale;
         var preferredLocation = (locationWidth ?? 0) * scale;
@@ -49,7 +52,7 @@ internal static class CompactTrainTable
             {
                 minimumMonster = Math.Max(minimumMonster, worldWidth);
                 preferredMonster = Math.Max(preferredMonster, minimumMonster);
-                contentHeight += rowCount * (RowHeight(scale, true) - RowHeight(scale));
+                contentHeight += rowCount * (RowHeight(scale, true, compact) - RowHeight(scale, false, compact));
                 availableWidth = ImGui.GetContentRegionAvail().X - (contentHeight > height ? style.ScrollbarSize : 0);
             }
             else
@@ -120,7 +123,7 @@ internal static class CompactTrainTable
     }
 
     public static void DrawSName(Vector2 origin, float width, float scale, string name, string? world,
-        TriggerHit trigger, uint text, uint muted, uint accent)
+        TriggerHit trigger, uint text, uint muted, uint accent, bool strike = false)
     {
         var draw = ImGui.GetWindowDrawList();
         var line = ImGui.GetTextLineHeight();
@@ -138,6 +141,12 @@ internal static class CompactTrainTable
         var room = Math.Max(0, width - iconWidth);
         draw.PushClipRect(origin, origin + new Vector2(room, line), true);
         draw.AddText(origin, text, name);
+        if (strike)
+        {
+            // A killed record keeps its name readable but crossed out.
+            var y = MathF.Round(origin.Y + line * .55f);
+            draw.AddLine(new(origin.X, y), new(origin.X + Math.Min(room, ImGui.CalcTextSize(name).X), y), muted, Math.Max(1, scale));
+        }
         draw.PopClipRect();
         if (trigger.Position is { } icon)
             TriggerIcon(icon, line, trigger.Hovered ? ImGui.GetColorU32(ImGuiCol.Text) : accent);
@@ -154,10 +163,10 @@ internal static class CompactTrainTable
         draw.AddLine(At(.66f, .91f), At(.96f, .58f), color, stroke);
     }
 
-    public static Vector2 ActionButtonSize(float scale)
+    public static Vector2 ActionButtonSize(float scale, bool compact = true)
     {
         var width = (ImGui.GetContentRegionAvail().X - (ActionCount - 1) * ImGui.GetStyle().ItemSpacing.X) / ActionCount;
-        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ButtonHeight(scale));
+        return new(Math.Max(MinimumActionWidth(), MathF.Floor(width)), ButtonHeight(scale, compact));
     }
 
     private static float MinimumActionWidth()

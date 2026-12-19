@@ -50,6 +50,8 @@ internal static partial class SonarEventChecks
         ("Sonar S-rank killed message with Lifestream trailing line marks S dead without adding dead record", TestSRankKillSyncWithLifestream),
         ("Sonar A-rank killed message with Lifestream trailing line still marks A dead", TestARankKillSyncWithLifestream),
         ("Stale dead S-rank record revives when a fresh Sonar spawn arrives after 30 minutes", TestSRankStaleDeadRevival),
+        ("S manual recording start immediately triggers Sonar relay + Nest sync even within A shared cooldown and guards rapid clicks", SManualSyncBypassesSharedCooldownWithGuard),
+        ("S manual sync recovers prior S deaths before importing live snapshots", SManualSyncRecoversRecentKillsFirst),
     ];
     private sealed class Host : IChatGui, IGameGui
     {

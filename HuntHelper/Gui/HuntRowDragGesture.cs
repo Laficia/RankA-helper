@@ -16,6 +16,7 @@ internal sealed class HuntRowDragGesture<T> where T : class
     private List<T> _rows = new();
     private readonly List<(T Row, Vector2 Min, Vector2 Max)> _bounds = new();
     internal bool Dragging => _pressed != null && ImGui.GetTime() - _pressedAt >= .35;
+    internal bool IsDragging(T row) => ReferenceEquals(_pressed, row) && Dragging;
 
     public void Begin(string scope, IReadOnlyList<T> rows)
     {

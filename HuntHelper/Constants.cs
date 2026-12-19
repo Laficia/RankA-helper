@@ -1,4 +1,4 @@
-﻿using Dalamud.Game;
+using Dalamud.Game;
 
 namespace HuntHelper;
 
@@ -165,9 +165,13 @@ public static class Constants
     private const string GatheringRegexBase_chs = "获得了.*";
     #endregion
 
-    //ss ids
-    public const uint SS_Ker = 10615;
-    public const uint SS_Forgiven_Rebellion = 8915;
+    //ss & ss minion ids (ShB / EW / DT)
+    public const uint SS_Forgiven_Rebellion = Utilities.HuntMobMarkerPalette.SSForgivenRebellionId;
+    public const uint SS_Forgiven_Gossip = Utilities.HuntMobMarkerPalette.SSForgivenGossipId;
+    public const uint SS_Ker = Utilities.HuntMobMarkerPalette.SSKerId;
+    public const uint SS_Ker_Shroud = Utilities.HuntMobMarkerPalette.SSKerShroudId;
+    public const uint SS_Arch_Aethereater = Utilities.HuntMobMarkerPalette.SSArchAethereaterId;
+    public const uint SS_Crystal_Incarnation = Utilities.HuntMobMarkerPalette.SSCrystalIncarnationId;
 
     //minion ids
     public const uint WeeEa = 423;

@@ -9,7 +9,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      SOURCE_BRANCH: source
+      SOURCE_BRANCH: main
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

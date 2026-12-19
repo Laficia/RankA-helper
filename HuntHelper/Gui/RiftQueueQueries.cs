@@ -344,9 +344,42 @@ internal sealed class RiftQueueQueries(HuntRiftStore store, BearNarrowRiftClient
     internal string Summary(Scope scope, DateTimeOffset now) => !OpenNow(scope, now) ? "等待核实触发期"
         : now >= windows[scope].ForcedAt ? "强制期 · 待踩候选" : "触发期 · 待踩候选";
 
+    internal bool TryGetWindow(Scope scope, DateTimeOffset now, out BearRiftWindow window)
+    {
+        if (windows.TryGetValue(scope, out var found) && found.IsFresh(now))
+        {
+            window = found;
+            return true;
+        }
+        window = null!;
+        return false;
+    }
+
+    internal IReadOnlyList<(Scope Scope, BearRiftWindow Window)> GetCoolingWindows(DateTimeOffset now) =>
+        windows
+            .Where(row => row.Value.IsFresh(now) && !row.Value.IsOpen(now))
+            .OrderBy(row => row.Value.OpensAt)
+            .ThenBy(row => row.Key.WorldName, StringComparer.Ordinal)
+            .ThenBy(row => row.Key.Instance)
+            .Select(row => (row.Key, row.Value))
+            .ToArray();
+
+    internal bool TryGetBatchCounts(out int processedWorlds, out int totalWorlds)
+    {
+        if (batch is { Initialized: true } active)
+        {
+            int pending = active.Remaining.Select(s => (s.WorldId, s.WorldName)).Distinct().Count();
+            totalWorlds = active.Worlds.Count;
+            processedWorlds = Math.Clamp(totalWorlds - pending, 0, totalWorlds);
+            return totalWorlds > 0;
+        }
+        processedWorlds = totalWorlds = 0;
+        return false;
+    }
+
     internal HuntRiftStop[] Candidates(Scope scope) => OpenNow(scope, utcNow()) &&
         points.TryGetValue(scope, out var rows) && rows.Length > 0 && store.IsEligible(rows[0]) ? rows : [];
 
-    private static string Label(Scope scope) => scope.WorldName + (scope.Instance == 0 ? " · 无分线" : $" · {scope.Instance} 线");
+    private static string Label(Scope scope) => scope.Instance == 0 ? scope.WorldName : $"{scope.WorldName} {scope.Instance}";
     public void Dispose() { Close(); client.Dispose(); }
 }

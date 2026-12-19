@@ -15,7 +15,8 @@ internal sealed record NativeTrainRow(string Key, uint Territory, uint Instance,
 internal sealed record TrainLeaderView(bool Enabled, string CurrentKey, string Current, string Next,
     string Clock, string Countdown, string Progress, bool CanUndo, string Feedback, bool CanReport,
     bool CanNext = false, string CurrentTrigger = "", string NextTrigger = "", string RoutePreview = "", bool StartsCountdown = false,
-    bool CanThank = false, string ReportPreview = "", string NextPreview = "", string ThanksPreview = "", string CurrentCallPreview = "")
+    bool CanThank = false, string ReportPreview = "", string NextPreview = "", string ThanksPreview = "", string CurrentCallPreview = "",
+    int CurrentStation = 0, int TotalStations = 0, int CompletedStations = 0)
 {
     internal const string CurrentCall = HuntHelper.Utilities.HuntPointMacroSettings.DefaultCurrentCall;
 }
@@ -24,7 +25,7 @@ internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World
     bool Recording, bool Patrol, bool Moving, string Status,
     IReadOnlyList<NativeTrainTab> Worlds, IReadOnlyList<NativeTrainTab> Versions, IReadOnlyList<NativeTrainRow> Rows,
     NativeClearSnapshot? Clear = null, bool AllWorlds = false, TrainLeaderView? Leader = null, bool Verifying = false,
-    string RecordingSummary = "")
+    string RecordingSummary = "", string QueueEstimateText = "")
 {
     internal uint? SelectedVersion => Versions.FirstOrDefault(tab => tab.Selected)?.Id;
     internal bool InlineWorlds => AllWorlds && Rank == "S";
@@ -40,6 +41,27 @@ internal sealed record NativeTrainSnapshot(bool Visible, string Rank, uint World
         Visible && other.Visible && World == other.World && SelectedVersion == other.SelectedVersion &&
         AllWorlds == other.AllWorlds && Rows.Count == other.Rows.Count &&
         Rows.Select(row => row.Key).SequenceEqual(other.Rows.Select(row => row.Key));
+
+    internal bool ContentEquals(NativeTrainSnapshot? other) =>
+        other != null &&
+        Visible == other.Visible &&
+        Rank == other.Rank &&
+        World == other.World &&
+        CurrentWorld == other.CurrentWorld &&
+        NearbyPlayersText == other.NearbyPlayersText &&
+        Recording == other.Recording &&
+        Patrol == other.Patrol &&
+        Moving == other.Moving &&
+        Status == other.Status &&
+        AllWorlds == other.AllWorlds &&
+        Verifying == other.Verifying &&
+        RecordingSummary == other.RecordingSummary &&
+        QueueEstimateText == other.QueueEstimateText &&
+        Clear == other.Clear &&
+        Leader == other.Leader &&
+        Worlds.SequenceEqual(other.Worlds) &&
+        Versions.SequenceEqual(other.Versions) &&
+        Rows.SequenceEqual(other.Rows);
 }
 
 internal enum NativeTrainAction

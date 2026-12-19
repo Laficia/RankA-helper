@@ -19,6 +19,12 @@
     <Compile Include="..\..\HuntHelper\Utilities\HuntRiftStore.cs" Link="Production\HuntRiftStore.cs" />
     <Compile Include="..\..\HuntHelper\Managers\BearNarrowRiftClient.cs" Link="Production\BearNarrowRiftClient.cs" />
     <Compile Include="..\..\HuntHelper\Managers\BearRiftTimers.cs" Link="Production\BearRiftTimers.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\BucketFeedCache.cs" Link="Production\BucketFeedCache.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\NestDirectSpotService.cs" Link="Production\NestDirectSpotService.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\NarrowRiftBucketClient.cs" Link="Production\NarrowRiftBucketClient.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\AfkSpotClient.cs" Link="Production\AfkSpotClient.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\KirlirgerClient.cs" Link="Production\KirlirgerClient.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\SSMinionCatalog.cs" Link="Production\SSMinionCatalog.cs" />
     <Compile Include="..\..\HuntHelper\Gui\RiftQueueQueries.cs" Link="Production\RiftQueueQueries.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\PluginIdentityMigration.cs" Link="Production\PluginIdentityMigration.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\HuntPointChatDelivery.cs" Link="Production\HuntPointChatDelivery.cs" />
@@ -63,6 +69,7 @@
     <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolModels.cs" Link="Production\PatrolModels.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\CoverageRangeLease.cs" Link="Production\CoverageRangeLease.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\PatrolSession.cs" Link="Production\PatrolSession.cs" />
+    <Compile Include="..\..\HuntHelper\Managers\Automation\SpotArrivalState.cs" Link="Production\SpotArrivalState.cs" />
     <Compile Include="..\..\HuntHelper\Managers\Automation\HuntDeathMonitor.cs" Link="Production\HuntDeathMonitor.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(DALAMUD_HOME)\Newtonsoft.Json.dll</HintPath>
@@ -76,8 +83,11 @@
     <Compile Include="..\..\HuntHelper\Utilities\NavigationRules.cs" Link="Production\NavigationRules.cs" />
     <Compile Include="..\..\HuntHelper\Managers\ImageDownloader.cs" Link="Production\ImageDownloader.cs" />
     <Compile Include="..\..\HuntHelper\Configuration.cs" Link="Production\Configuration.cs" />
+    <Compile Include="..\..\HuntHelper\Enums.cs" Link="Production\Enums.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\HuntMobMarkerPalette.cs" Link="Production\HuntMobMarkerPalette.cs" />
     <Compile Include="..\..\HuntHelper\HuntTrainSettings.cs" Link="Production\HuntTrainSettings.cs" />
     <Compile Include="..\..\HuntHelper\Preset.cs" Link="Production\Preset.cs" />
     <Compile Include="..\..\HuntHelper\Utilities\WorldTabOrder.cs" Link="Production\WorldTabOrder.cs" />
+    <Compile Include="..\..\HuntHelper\Utilities\WorldTravelQueueModel.cs" Link="Production\WorldTravelQueueModel.cs" />
   </ItemGroup>
 </Project>

@@ -53,9 +53,9 @@ internal sealed unsafe class GameDeathRecovery
             .OrderBy(entry => entry.GilCost)
             .ThenBy(entry => entry.AetheryteId)
             .FirstOrDefault();
-        if (crystal == null) return territory == 613 ? "未解锁红玉海玉水村水晶，农怪已停止" : "原地图没有已解锁的传送水晶，农怪已停止";
+        if (crystal == null) return territory == 613 ? "未解锁红玉海玉水村水晶" : "目标地图没有已解锁的传送水晶";
         var telepo = Telepo.Instance();
         return telepo != null && telepo->Teleport(crystal.AetheryteId, crystal.SubIndex)
-            ? null : "游戏未接受传送请求，农怪已停止";
+            ? null : "游戏未接受传送请求";
     }
 }

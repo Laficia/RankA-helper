@@ -14,6 +14,7 @@ internal sealed class TabDragGesture(bool grabOnHold = false)
     private double _pressedAt;
     private bool _cancelled;
     public bool Dragging => _source.HasValue;
+    public uint? ActiveSource => _source;
     public bool SuppressClick => Dragging || _cancelled ||
         (grabOnHold && _pressed.HasValue && ImGui.GetTime() - _pressedAt >= HoldSeconds);
     public void RegisterItem(uint id)

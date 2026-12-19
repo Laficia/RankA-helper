@@ -218,6 +218,31 @@ internal sealed class HuntRiftStore
         return true;
     }
 
+    internal bool SortVisible(IReadOnlyList<HuntRiftStop> visibleOrder, Comparison<HuntRiftStop> comparison)
+    {
+        if (visibleOrder.Count <= 1) return false;
+        var visibleKeys = visibleOrder.Select(s => s.PointKey).ToHashSet();
+        var slots = Enumerable.Range(0, stops.Count)
+            .Where(i => IsEligible(stops[i]) && visibleKeys.Contains(stops[i].PointKey))
+            .ToArray();
+        if (slots.Length <= 1) return false;
+        var before = slots.Select(i => stops[i]).ToList();
+        var reordered = before.OrderBy(s => s, Comparer<HuntRiftStop>.Create(comparison)).ToList();
+        var changed = false;
+        for (int i = 0; i < before.Count; i++)
+        {
+            if (before[i].PointKey != reordered[i].PointKey) { changed = true; break; }
+        }
+        if (!changed) return false;
+        void Assign(IReadOnlyList<HuntRiftStop> rows)
+        {
+            for (int i = 0; i < slots.Length; i++) stops[slots[i]] = rows[i];
+        }
+        Assign(reordered);
+        Persist(() => Assign(before));
+        return true;
+    }
+
     private int IndexOf(HuntRiftStop stop) => stops.FindIndex(row => row.PointKey == stop.PointKey);
 
     private void Persist(Action undo)

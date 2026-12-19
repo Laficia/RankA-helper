@@ -53,6 +53,7 @@ public sealed partial class HuntPointMacroUI
             shownTemplate.TryRenderNativeText(sRecord, currentWorld, out var tip, FormatHuntName) ? tip : shownTemplate.Text;
         var toolbar = new List<NativeFormChoice> { new("legacy", "原版窗口"), new("et", "ET 换算", _etWindow.IsOpen), new("templates", TemplateLabel, _templateWindow.IsOpen, Tooltip: templateTip) };
         toolbar.Add(new("shouts", "喊话模板", _shoutWindow.IsOpen));
+        toolbar.Add(new("presets", "预填触发", _presetWindow.IsOpen, Tooltip: "维护常用触发人自定义顺序与历史记录"));
         if (busy) toolbar.Insert(0, new("cancel", "取消发送"));
         return new(true, toolbar, rows, string.Join(" · ", new[] { _status, _sendStatus() }.Where(s => s.Length > 0)));
     }
@@ -73,6 +74,7 @@ public sealed partial class HuntPointMacroUI
             case "et": ToggleEtWindow(); break;
             case "templates": ToggleTemplates(); break;
             case "shouts": ToggleShouts(); break;
+            case "presets": ToggleTriggerPresetsWindow(); break;
             case "copy-text":
                 if (_library.Find(_selected) is { CopyOnly: true } textPage)
                     _status = CopyPageText(textPage, _drafts.TryGetValue(_selected, out var textDraft) ? textDraft.Text : textPage.Text);

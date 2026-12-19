@@ -50,7 +50,7 @@ namespace HuntHelper.Managers.Automation
         public string CrystalTravelStatus => "";
         public IReadOnlyList<PatrolRoute> GetMaps(PatrolRouteMode mode) =>
             [new() { TerritoryId = 134, Expansion = 0, Points = [new()] }, new() { TerritoryId = 999, Expansion = 5, Points = [new()] }];
-        public void GetRecordedPatrolCounts(IReadOnlyList<uint> worlds, int expansion, out int hits, out int maps, out int total)
+        public void GetRecordedPatrolCounts(IReadOnlyList<uint> worlds, int expansion, out int hits, out int maps, out int total, IReadOnlySet<uint>? territories = null)
             => (hits, maps, total) = (1, 2, 3);
 
         public int QuickCalls;
@@ -64,7 +64,7 @@ namespace HuntHelper.Managers.Automation
 
         public sealed class TestSession
         {
-            public bool Active, IsReviewPass;
+            public bool Active, Paused, IsReviewPass;
             public int PatrolChecked = 2, PatrolTotal = 3, PatrolAlive = 1, PatrolMarkedDead = 1, FoundA, FoundB;
             public PatrolRouteMode RouteMode;
             public string Message = "";
@@ -74,8 +74,11 @@ namespace HuntHelper.Managers.Automation
                 Starts++;
                 RouteMode = options.RouteMode;
                 Active = true;
+                Paused = false;
             }
-            public void Stop(string reason) { Message = reason; Active = false; }
+            public bool Pause(long now) { if (!Active || Paused) return false; Paused = true; Message = "已暂停"; return true; }
+            public bool Resume(long now) { if (!Active || !Paused) return false; Paused = false; Message = "已继续"; return true; }
+            public void Stop(string reason) { Message = reason; Active = false; Paused = false; }
         }
     }
 }

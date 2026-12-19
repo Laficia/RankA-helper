@@ -6,10 +6,19 @@ using KamiToolKit.BaseTypes;
 namespace HuntHelper.Gui.Native;
 
 /// <summary>Game hides do not overwrite the user's open/closed preference.</summary>
-internal abstract partial class NativePersistentAddon(Action userClose, Func<uint> interactiveWorld, Func<long>? clock = null) : NativeAddon
+internal abstract partial class NativePersistentAddon : NativeAddon
 {
+    private readonly Action userClose;
+    private readonly Func<uint> interactiveWorld;
     private readonly NativeWindowLifetime lifetime = new();
-    private readonly Func<long> now = clock ?? (() => Environment.TickCount64);
+    private readonly Func<long> now;
+
+    protected NativePersistentAddon(Action userClose, Func<uint> interactiveWorld, Func<long>? clock = null)
+    {
+        this.userClose = userClose;
+        this.interactiveWorld = interactiveWorld;
+        now = clock ?? (() => Environment.TickCount64);
+    }
     private uint pendingCloseWorld;
     private long confirmCloseAt;
     private bool patrolInput, restoring;

@@ -13,16 +13,16 @@ internal static class NativeTrainToolbar
     {
         var result = new List<NativeToolbarSlot>();
         float x = 0, y = 0;
-        foreach (var (key, size) in new[] { ("finder", 74f), ("huntMap", 80f), ("recording", 84f), ("functions", 66f), ("more", 56f) })
+        foreach (var (key, size) in new[] { ("finder", 72f), ("huntMap", 56f), ("recording", 88f), ("functions", 56f), ("more", 56f) })
         {
             if (key == "finder" && !finder) continue;
-            if (x > 0 && x + size > width) { x = 0; y += 34; }
+            if (x > 0 && x + size > width) { x = 0; y += 30; }
             result.Add(new(key, new(x, y), size)); x += size + 4;
         }
         if (sRank)
         {
-            const float toggleWidth = 88;
-            if (x + toggleWidth > width) y += 34;
+            const float toggleWidth = 66;
+            if (x + toggleWidth > width) y += 30;
             result.Add(new("leader", new(width - toggleWidth, y), toggleWidth));
         }
         return result;

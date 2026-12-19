@@ -31,6 +31,9 @@ internal static class SmartPatrolChecks
         ("same-map teleport stops on instance change before scanning the wrong line", TeleportLine),
         ("shortcut teleport cannot continue after stop combat world change or timeout", TeleportStops),
         ("teleport cooldown prevents repeated same-map shortcuts at the next point", Cooldown),
+        ("teleport waits for settled player, retries silently swallowed casts and falls back to flying on same-map stalls", TeleportRecovery),
+        ("fast same-map teleport completes on stable crystal landing even when the loading tick is missed", FastSameMapLanding),
+        ("preset patrol waits for transient mesh readiness and skips a single unresolvable point", PresetPointTolerance),
         ("finder optimization preferences default on and persist explicit disabled choices", Preferences),
     ];
     private static readonly DateTime Now=new(2026,11,11,0,0,0,DateTimeKind.Utc);
@@ -199,6 +202,46 @@ internal static class SmartPatrolChecks
         s.Tick(3);s.Tick(4);h.Context=h.Context with{Position=new(600,0,0)};s.Tick(5);s.Tick(1005);s.Tick(1006);
         Check(h.Teleports==1 && h.Moves==2 && s.PointIndex==1);
     }
+    private static void TeleportRecovery()
+    {
+        // Wait for settled character before firing teleport.
+        var (h, s) = Start();
+        h.Plan = new(Crystal(2, 500), new(500, 0), 100, 25);
+        h.ReadyToTeleport = false;
+        s.Tick(0); s.Tick(1);
+        Check(s.State == PatrolState.PreparingMove && h.Teleports == 0);
+        h.ReadyToTeleport = true;
+        s.Tick(2);
+        Check(s.State == PatrolState.Teleporting && h.Teleports == 1);
+        // Silently swallowed same-map teleport retries every 6s up to 3 times, then falls back to flying directly.
+        s.Tick(6002); Check(h.Teleports == 2 && s.State == PatrolState.Teleporting);
+        s.Tick(12002); Check(h.Teleports == 3 && s.State == PatrolState.Teleporting);
+        s.Tick(18002); Check(h.Teleports == 4 && s.State == PatrolState.Teleporting);
+        s.Tick(24002); Check(s.State == PatrolState.PreparingMove);
+        s.Tick(24003); Check(s.State == PatrolState.Moving && h.Moves == 1);
+    }
+    private static void FastSameMapLanding()
+    {
+        var (h, s) = TeleportStart();
+        h.Context = h.Context with { Position = new(505, 0, 0) };
+        s.Tick(100); Check(s.State == PatrolState.Teleporting);
+        s.Tick(599); Check(s.State == PatrolState.Teleporting);
+        s.Tick(600); Check(s.State == PatrolState.PreparingMove);
+        s.Tick(601); Check(s.State == PatrolState.Moving && h.Moves == 1);
+    }
+    private static void PresetPointTolerance()
+    {
+        var (h, s) = Start(Route(false, 600, 900));
+        h.NextMoveError = "vnavmesh 地图网格尚未就绪";
+        s.Tick(0); s.Tick(1);
+        Check(s.Active && s.State == PatrolState.PreparingMove && s.PointIndex == 0);
+        h.NextMoveError = "预设点无法确定高度，请等待网格加载或更新 vnavmesh 后重试";
+        s.Tick(2);
+        Check(s.Active && s.State == PatrolState.PreparingMove && s.PointIndex == 1);
+        h.NextMoveError = null;
+        s.Tick(3);
+        Check(s.State == PatrolState.Moving && h.Target.X == 900);
+    }
     private static void Preferences()
     {
         var c=JsonConvert.DeserializeObject<Configuration>("{}")!;Check(c.HuntFinderSmartTeleport && c.HuntFinderAdaptiveDetection && c.HuntFinderUseRecordedHunts && c.HuntFinderTeleportSeconds==25);
@@ -209,6 +252,9 @@ internal static class SmartPatrolChecks
     {
         public PatrolContext Context{get;set;}=SmartPatrolChecks.Context;
         public bool Navigating{get;set;}
+        public bool ReadyToTeleport{get;set;}=true;
+        public bool IsTeleportCasting{get;set;}
+        public string? NextMoveError;
         public string NavigationMessage=>"停止";
         public int Scans,Moves,Teleports,Mounts,Stops;
         public Vector3 Target;
@@ -217,7 +263,11 @@ internal static class SmartPatrolChecks
         public bool Teleport(PatrolRoute r,out string error){Teleports++;error="";return true;}
         public PatrolTeleport? PlanTeleport(PatrolRoute r,PatrolPoint p,PatrolOptions o)=>Plan;
         public bool PrepareMount(bool m,bool f,out string message){Mounts++;message="";return true;}
-        public bool Move(PatrolRoute r,PatrolPoint p,out Vector3 destination,out string error){Moves++;Target=destination=p.Position!.Value;error="";Navigating=true;return true;}
+        public bool Move(PatrolRoute r,PatrolPoint p,out Vector3 destination,out string error)
+        {
+            if (NextMoveError != null) { destination = default; error = NextMoveError; return false; }
+            Moves++; Target = destination = p.Position!.Value; error = ""; Navigating = true; return true;
+        }
         public void StopNavigation(){Stops++;Navigating=false;}
         public IReadOnlyList<PatrolDetection> Scan(bool a,bool b){Scans++;return Found;}
         public IReadOnlyList<PatrolDetection> KnownDetections(bool a,bool b)=>Known;

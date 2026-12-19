@@ -1,2 +1,0 @@
-2c76bf4fba3019a1589e71ffa5112452f6b522008d19248333a7d78676152e74  latest.zip
-e7b0b62ed0f403821a76fb9c3ffdd33d8db708cd83bfef7b0f81b0fb6ee722d6  LuckyStarMOGAI-source.zip

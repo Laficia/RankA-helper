@@ -9,7 +9,7 @@ namespace HuntHelper.Managers.Automation;
 public enum PatrolState
 {
     Stopped, PreparingWorld, ChangingWorld, PreparingMap, Teleporting,
-    PreparingMove, Moving, Scanning, PausedCombat, Completed
+    PreparingMove, Moving, Scanning, PausedCombat, PausedManual, Completed
 }
 
 // A UI-thread state machine. Only normal crystal teleports and owned vnavmesh movement.
@@ -20,6 +20,9 @@ public sealed class PatrolSession
     private const float RecordedPatrolVerifyHorizontal = 45f;
     private const float RecordedPatrolArrivalVertical = 45f;
     private const float RecordedPatrolVerifyVertical = 55f;
+
+    private const int MaxTeleportRetries = 3;
+    private const long TeleportRetryIntervalMs = 6000;
 
     private readonly IPatrolHost _host;
     private List<PatrolRoute> _allRoutes = new();
@@ -35,11 +38,15 @@ public sealed class PatrolSession
     private readonly HashSet<uint> _completedTerritoriesThisWorld = new();
     private uint _world, _instance;
     private int _route;
-    private long _deadline, _scanUntil, _lastTeleportAt;
+    private long _deadline, _scanUntil, _lastTeleportAt, _teleportIssuedAt;
+    private long? _teleportStableSince;
     private bool _ownsNavigation, _travelConsidered, _forceClose, _extendedStop;
     private bool _sameMapTeleport, _teleportBusySeen;
     private PatrolTeleport? _teleportPlan;
-    private Vector3 _target, _patrolAnchor;
+    private Vector3 _target, _patrolAnchor, _teleportOrigin, _teleportStablePos;
+    private uint _teleportOriginTerritory;
+    private int _teleportRetries, _teleportStartFailures, _skippedPoints;
+    private long _nextTeleportStartRetryAt;
     private List<HuntTrainWorld> _worlds = new();
     private int _worldIndex;
     private bool _ownsWorldTravel, _worldTravelBusySeen;
@@ -69,7 +76,9 @@ public sealed class PatrolSession
     }
     public string Message { get; private set; } = "未开始找怪";
     public bool Active => State is not (PatrolState.Stopped or PatrolState.Completed);
+    public bool Paused => State == PatrolState.PausedManual;
     public bool IsReviewPass => _worldReviewed;
+    internal bool WantsFlight => _options.Mount && _options.Takeoff;
     public int PointIndex { get; private set; }
     public int CompletedPoints => _coverage?.CoveredCount ?? _visited.Count;
     public PatrolRouteMode RouteMode => _options.RouteMode;
@@ -89,7 +98,7 @@ public sealed class PatrolSession
     public DRPatrolPreview? GetDRPreview(PatrolContext context)
     {
         if (!Active || _options.RouteMode != PatrolRouteMode.DRCoverage || _coverage == null ||
-            State is PatrolState.Teleporting or PatrolState.PreparingWorld or PatrolState.ChangingWorld or PatrolState.PreparingMap or PatrolState.PausedCombat ||
+            State is PatrolState.Teleporting or PatrolState.PreparingWorld or PatrolState.ChangingWorld or PatrolState.PreparingMap or PatrolState.PausedCombat or PatrolState.PausedManual ||
             !context.LoggedIn || !context.Ready || context.World == 0 || context.World != _world ||
             CurrentRoute is not { } route || context.Territory != route.TerritoryId || context.Map != route.MapId ||
             context.Instance != _instance || !Utilities.NavigationRules.IsFinite(context.Position))
@@ -147,6 +156,7 @@ public sealed class PatrolSession
         if (worlds.Count > 80 || worlds.Any(w => w.WorldID == 0 || string.IsNullOrWhiteSpace(w.WorldName)))
         { Message = "请选择有效服务器"; return false; }
         _recordedPlan.Clear();
+        var territoryFilter = options.TerritoryFilter is { Count: > 0 } filter ? new HashSet<uint>(filter) : null;
         if (options.RouteMode == PatrolRouteMode.RecordedPatrol)
         {
             // Freeze the list before any travel, even for servers visited much later.
@@ -156,7 +166,8 @@ public sealed class PatrolSession
                 if (worldId == 0) continue;
                 var targets = _host.RecordedPatrolTargets(worldId, options.ExpansionFilter)
                     .Where(t => t.WorldId == worldId && t.TerritoryId != 0 && t.MapId != 0 && t.MobId != 0 &&
-                        (options.ExpansionFilter < 0 || t.Expansion == options.ExpansionFilter))
+                        (options.ExpansionFilter < 0 || t.Expansion == options.ExpansionFilter) &&
+                        (territoryFilter == null || territoryFilter.Contains(t.TerritoryId)))
                     .DistinctBy(t => (t.TerritoryId, t.MapId, t.Instance, t.MobId))
                     .ToArray();
                 if (targets.Length != 0) _recordedPlan.Add(worldId, targets);
@@ -245,6 +256,7 @@ public sealed class PatrolSession
             UseRecordedHunts = false,
             RecheckMissingOnce = false,
             ExpansionFilter = options.ExpansionFilter,
+            TerritoryFilter = options.TerritoryFilter is { Count: > 0 } tf ? new HashSet<uint>(tf) : null,
             TeleportSeconds = options.TeleportSeconds,
             Radius = RecordedPatrolArrivalHorizontal,
             WaitMs = Math.Clamp(options.WaitMs, 3000, 30000),
@@ -291,9 +303,78 @@ public sealed class PatrolSession
         ReleaseCoverageRange();
     }
 
+    public bool Pause(long now)
+    {
+        if (!Active || State == PatrolState.PausedManual) return false;
+        if (State != PatrolState.PausedCombat)
+            SuspendActiveMovement();
+        State = PatrolState.PausedManual;
+        _deadline = now + 120000;
+        Message = RouteMode == PatrolRouteMode.RecordedPatrol
+            ? "已暂停巡逻，点击「继续」从当前进度恢复"
+            : "已暂停找怪，点击「继续」从当前进度恢复";
+        return true;
+    }
+
+    public bool Resume(long now)
+    {
+        if (State != PatrolState.PausedManual) return false;
+        var c = _host.Context;
+        if (c.Dead || !c.LoggedIn) { Stop("角色状态无效，无法继续"); return false; }
+        if (c.InCombat)
+        {
+            State = PatrolState.PausedCombat;
+            _deadline = now + 120000;
+            Message = "仍在战斗中，脱战后自动继续";
+            return true;
+        }
+        var waitingWorld = _resumeState is PatrolState.PreparingWorld or PatrolState.ChangingWorld;
+        if (!waitingWorld && c.World != 0 && c.World != _world)
+        {
+            if (_worlds.Count > _worldIndex)
+            {
+                _resumeCoverage = false;
+                _coverage?.Stop(); _coverage = null;
+                State = PatrolState.PreparingWorld;
+                _deadline = now + 120000;
+                Message = "区服变化，正在重新切回目标服务器继续";
+                return true;
+            }
+            Stop("区服改变，已停止找怪");
+            return false;
+        }
+        var sameRoute = CurrentRoute is { } route && c.Ready &&
+            c.Territory == route.TerritoryId && c.Map == route.MapId && c.Instance == _instance;
+        if (_resumeCoverage && _coverage != null)
+        {
+            if (sameRoute)
+            {
+                _coverage.ResumeFromCombat(c, now);
+                State = _coverage.State;
+                Message = "已恢复找怪 · " + _coverage.Message;
+                _deadline = now + 180001;
+                _resumeCoverage = false;
+                return true;
+            }
+            _coverage.Stop(); _coverage = null; _resumeCoverage = false;
+            State = PatrolState.PreparingMap;
+            _deadline = now + 120000;
+            Message = "已恢复找怪，重新返回目标地图继续";
+            return true;
+        }
+
+        State = !waitingWorld && _resumeState is PatrolState.PreparingMove or PatrolState.Moving or PatrolState.Scanning && !sameRoute
+            ? PatrolState.PreparingMap
+            : _resumeState;
+        _travelConsidered = false;
+        _deadline = now + 120000;
+        Message = RouteMode == PatrolRouteMode.RecordedPatrol ? "已恢复巡逻，继续执行" : "已恢复找怪，继续执行";
+        return true;
+    }
+
     internal void AdvanceCoveragePlanning()
     {
-        if (State != PatrolState.PausedCombat && _coverage is { IsPlanning: true } coverage)
+        if (State is not (PatrolState.PausedCombat or PatrolState.PausedManual) && _coverage is { IsPlanning: true } coverage)
             coverage.AdvancePlanning(_host.Context);
     }
 
@@ -301,6 +382,7 @@ public sealed class PatrolSession
     {
         if (!Active) return;
         var c = _host.Context;
+        if (State == PatrolState.PausedManual) { TickPausedManual(c, now); return; }
         if (State == PatrolState.PausedCombat) { TickPausedCombat(c, now); return; }
         var worldTransition = State == PatrolState.ChangingWorld && (!c.LoggedIn || !c.Ready || c.World == 0);
         if (!worldTransition && c.Dead) { Stop("角色死亡，已停止找怪"); return; }
@@ -337,7 +419,7 @@ public sealed class PatrolSession
             else State = _coverage.State;
             return;
         }
-        if (State == PatrolState.Teleporting) _teleportBusySeen |= !c.Ready || c.World == 0;
+        if (State == PatrolState.Teleporting) _teleportBusySeen |= !c.Ready || c.World == 0 || _host.IsTeleportCasting;
         if (!c.Ready || c.World == 0)
         {
             // Loading/casting is not observation time. Require a fresh wait after recovery.
@@ -355,20 +437,88 @@ public sealed class PatrolSession
         // Same-map teleport cannot finish merely because the old map ID is still visible.
         if (State == PatrolState.Teleporting)
         {
-            if (c.Territory != route.TerritoryId || c.Map != route.MapId) return;
-            if (_sameMapTeleport)
+            if (c.Territory == route.TerritoryId && c.Map == route.MapId)
             {
-                if (c.Instance != _instance) { Stop("水晶传送后分线改变，已停止，避免混用分线记录"); return; }
-                if (!_teleportBusySeen || _teleportPlan?.WorldPosition is not { } crystal ||
-                    Vector2.Distance(PatrolTravelPlanner.Horizontal(c.Position), crystal) > 100) return;
-                State = PatrolState.PreparingMove; _deadline = now + 120000;
+                if (_sameMapTeleport)
+                {
+                    if (c.Instance != _instance) { Stop("水晶传送后分线改变，已停止，避免混用分线记录"); return; }
+                    if (_teleportPlan?.WorldPosition is { } crystal)
+                    {
+                        var distance = Vector2.Distance(PatrolTravelPlanner.Horizontal(c.Position), crystal);
+                        if (_teleportBusySeen)
+                        {
+                            if (distance <= 100) { State = PatrolState.PreparingMove; _deadline = now + 120000; return; }
+                        }
+                        else if (distance <= 30 && Vector2.Distance(PatrolTravelPlanner.Horizontal(_teleportOrigin), crystal) > 100)
+                        {
+                            // A fast same-map load can fall between 250ms ticks: confirm a distinct stable landing near the crystal.
+                            if (!_teleportStableSince.HasValue || Vector3.DistanceSquared(_teleportStablePos, c.Position) > 1)
+                            { _teleportStableSince = now; _teleportStablePos = c.Position; return; }
+                            if (now - _teleportStableSince.Value >= 500)
+                            { State = PatrolState.PreparingMove; _deadline = now + 120000; return; }
+                            return;
+                        }
+                        else _teleportStableSince = null;
+                    }
+                    else if (_teleportBusySeen)
+                    {
+                        State = PatrolState.PreparingMove; _deadline = now + 120000;
+                        return;
+                    }
+                }
+                else
+                {
+                    if (_options.RouteMode != PatrolRouteMode.DRCoverage)
+                    {
+                        EnterMap(c, now);
+                        return;
+                    }
+                    var nearArrival = _teleportPlan?.WorldPosition is not { } arrival ||
+                        Vector2.Distance(PatrolTravelPlanner.Horizontal(c.Position), arrival) <= 100;
+                    if (_teleportBusySeen && nearArrival)
+                    {
+                        EnterMap(c, now);
+                        return;
+                    }
+                    if (!_teleportBusySeen && _teleportOriginTerritory != route.TerritoryId &&
+                        (_teleportPlan?.WorldPosition is not { } knownCrystal ||
+                         Vector2.Distance(PatrolTravelPlanner.Horizontal(c.Position), knownCrystal) <= 30))
+                    {
+                        if (!_teleportStableSince.HasValue || Vector3.DistanceSquared(_teleportStablePos, c.Position) > 1)
+                        { _teleportStableSince = now; _teleportStablePos = c.Position; return; }
+                        if (now - _teleportStableSince.Value >= 500)
+                        { EnterMap(c, now); return; }
+                        return;
+                    }
+                    _teleportStableSince = null;
+                }
             }
-            else
+
+            // If a teleport call was silently swallowed by brief movement inertia or animation lock,
+            // auto-retry instead of stalling in Teleporting until the 120s deadline.
+            if (!_teleportBusySeen && !_host.IsTeleportCasting && _host.ReadyToTeleport &&
+                now - _teleportIssuedAt >= TeleportRetryIntervalMs)
             {
-                if (_options.RouteMode == PatrolRouteMode.DRCoverage &&
-                    (!_teleportBusySeen || _teleportPlan?.WorldPosition is { } arrival &&
-                     Vector2.Distance(PatrolTravelPlanner.Horizontal(c.Position), arrival) > 100)) return;
-                EnterMap(c, now);
+                if (_teleportRetries < MaxTeleportRetries)
+                {
+                    _teleportRetries++;
+                    _teleportIssuedAt = now;
+                    if (_host.Teleport(route, _teleportPlan, out _))
+                    {
+                        _lastTeleportAt = now;
+                        Message = $"{ReviewPrefix()}未检测到传送读条，自动重试（{_teleportRetries}/{MaxTeleportRetries}）：{_teleportPlan?.Crystal.Name ?? route.Name}";
+                    }
+                    return;
+                }
+                if (_sameMapTeleport)
+                {
+                    State = PatrolState.PreparingMove;
+                    _travelConsidered = true;
+                    _deadline = now + 120000;
+                    Message = $"{ReviewPrefix()}同图水晶传送未响应，改为直接飞往扫描点";
+                    return;
+                }
+                Stop($"传送至 {route.Name} 多次未响应，请检查角色状态和水晶解锁");
             }
             return;
         }
@@ -416,7 +566,28 @@ public sealed class PatrolSession
                 if (_detections.Count != 0 && _host.ResolvePoint(route, route.Points[PointIndex], out var resolved) && PointConfirmed(resolved))
                 { _target = resolved; BeginScan(route, c, now); return; }
                 if (!_host.Move(route, route.Points[PointIndex], out _target, out var moveError))
-                { Stop($"扫描点 {PointIndex + 1} 无法寻路：{moveError}"); return; }
+                {
+                    if (IsTransientNavigationError(moveError))
+                    {
+                        Message = $"{ReviewPrefix()}{route.Name}：等待导航就绪（{moveError}）";
+                        return;
+                    }
+                    if (_options.RouteMode == PatrolRouteMode.Preset && IsUnresolvablePresetError(moveError) &&
+                        _visited.Count + 1 < route.Points.Count)
+                    {
+                        var skippedIndex = PointIndex + 1;
+                        _visited.Add(PointIndex);
+                        _skippedPoints++;
+                        if (_skippedPoints < route.Points.Count)
+                        {
+                            ChoosePoint(route);
+                            _deadline = now + 120000;
+                            Message = $"{ReviewPrefix()}{route.Name}：扫描点 {skippedIndex} 无法定位高度，已跳过并继续下一扫描点";
+                            return;
+                        }
+                    }
+                    Stop($"扫描点 {PointIndex + 1} 无法寻路：{moveError}"); return;
+                }
                 _ownsNavigation = true; State = PatrolState.Moving; _deadline = now + 180000;
                 Message = $"{ReviewPrefix()}{route.Name}：前往扫描点 {PointIndex + 1}，已处理 {_visited.Count}/{route.Points.Count}";
                 break;
@@ -442,7 +613,7 @@ public sealed class PatrolSession
         }
     }
 
-    private void PauseForCombat(PatrolContext c, long now)
+    private void SuspendActiveMovement()
     {
         if (State == PatrolState.ChangingWorld)
         {
@@ -472,9 +643,21 @@ public sealed class PatrolSession
                 _ => PatrolState.PreparingMove,
             };
         }
+    }
+
+    private void PauseForCombat(PatrolContext c, long now)
+    {
+        SuspendActiveMovement();
         State = PatrolState.PausedCombat;
         _deadline = now + 120000;
         Message = "战斗中，已暂停找怪，脱战后自动继续";
+    }
+
+    private void TickPausedManual(PatrolContext c, long now)
+    {
+        if (c.Dead) { Stop("角色死亡，已停止找怪"); return; }
+        if (!c.LoggedIn) { Stop("角色已退出登录，已停止找怪"); return; }
+        _deadline = now + 120000;
     }
 
     private void TickPausedCombat(PatrolContext c, long now)
@@ -554,7 +737,14 @@ public sealed class PatrolSession
                 }
                 if (!_host.PrepareMount(_options.Mount, _options.Takeoff, out var prepare)) { Message = prepare; return; }
                 if (!_host.Move(route, route.Points[PointIndex], out _target, out var moveError))
-                { Stop($"巡逻点位（{target.MobName}）无法寻路：{moveError}"); return; }
+                {
+                    if (IsTransientNavigationError(moveError))
+                    {
+                        Message = $"巡逻 {route.Name}：等待导航就绪（{moveError}）";
+                        return;
+                    }
+                    Stop($"巡逻点位（{target.MobName}）无法寻路：{moveError}"); return;
+                }
                 _patrolAnchor = target.WorldPosition is { } wp && Utilities.NavigationRules.IsFinite(wp) ? wp : _target;
                 _ownsNavigation = true; State = PatrolState.Moving; _deadline = now + 180000;
                 Message = $"巡逻 {route.Name}：前往 {target.MobName}（已核对 {PatrolChecked}/{PatrolTotal}）";
@@ -810,11 +1000,49 @@ public sealed class PatrolSession
             $"{ReviewPrefix()}{route.Name}：距扫描点 {Vector3.Distance(c.Position, _target):0} 米，等待怪物加载";
     }
 
+    private static bool IsTransientNavigationError(string error) =>
+        error.Contains("网格尚未就绪") || error.Contains("正在寻路或移动") ||
+        error.Contains("正在准备坐骑") || error.Contains("等待地图加载") ||
+        error.Contains("无法读取玩家位置") || error.Contains("未接受移动请求");
+
+    private static bool IsUnresolvablePresetError(string error) =>
+        error.Contains("预设点无法确定高度") || error.Contains("可行走地面");
+
+    private static bool IsTransientTeleportError(string error) =>
+        error.Contains("水晶传送未成功") || error.Contains("角色暂时无法传送");
+
     private void BeginTeleport(PatrolRoute route, PatrolTeleport? plan, bool sameMap, long now)
     {
+        if (!_host.ReadyToTeleport)
+        {
+            if (sameMap) _travelConsidered = false;
+            Message = $"{ReviewPrefix()}等待角色停稳后传送至：{plan?.Crystal.Name ?? route.Name}";
+            return;
+        }
+        if (!sameMap && now < _nextTeleportStartRetryAt) return;
+        var c = _host.Context;
         _sameMapTeleport = sameMap; _teleportPlan = plan; _teleportBusySeen = false;
-        if (!_host.Teleport(route, plan, out var error)) { Stop(error); return; }
-        _lastTeleportAt = now; State = PatrolState.Teleporting; _deadline = now + 120000;
+        _teleportOrigin = c.Position; _teleportOriginTerritory = c.Territory;
+        _teleportStableSince = null; _teleportStablePos = c.Position;
+        _teleportRetries = 0;
+        if (!_host.Teleport(route, plan, out var error))
+        {
+            if (sameMap)
+            {
+                Message = $"{ReviewPrefix()}水晶快捷传送暂不可用，改为直接飞往扫描点";
+                return;
+            }
+            if (IsTransientTeleportError(error) && _teleportStartFailures < 4)
+            {
+                _teleportStartFailures++;
+                _nextTeleportStartRetryAt = now + 1000;
+                Message = $"{ReviewPrefix()}角色暂不可传送，稍后自动重试（{_teleportStartFailures}/4）：{plan?.Crystal.Name ?? route.Name}";
+                return;
+            }
+            Stop(error); return;
+        }
+        _teleportStartFailures = 0; _nextTeleportStartRetryAt = 0;
+        _lastTeleportAt = now; _teleportIssuedAt = now; State = PatrolState.Teleporting; _deadline = now + 120000;
         Message = plan == null ? $"{ReviewPrefix()}正在正常传送至：{route.Name}" : sameMap
             ? $"{ReviewPrefix()}传送至{plan.Crystal.Name}后继续巡点，预计节省 {plan.DirectSeconds - plan.ViaSeconds:0} 秒"
             : $"{ReviewPrefix()}正常传送至{plan.Crystal.Name}，靠近下一扫描点";
@@ -842,6 +1070,7 @@ public sealed class PatrolSession
     {
         _foundA.Clear(); _foundB.Clear(); _detections.Clear(); _visited.Clear();
         ObservedARange = 0; _travelConsidered = false; _forceClose = false; _extendedStop = false;
+        _skippedPoints = 0; _teleportStartFailures = 0; _nextTeleportStartRetryAt = 0;
     }
 
     private void NextMap(long now, string? reason = null, bool mapCompleted = false)

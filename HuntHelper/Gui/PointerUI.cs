@@ -3,6 +3,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Interface.Utility;
 using Dalamud.Plugin.Services;
 using HuntHelper.Managers.Hunts;
+using HuntHelper.Utilities;
 using System;
 using System.Numerics;
 
@@ -37,28 +38,44 @@ public class PointerUI
         }
     }
 
-    private uint GetPointerColour(HuntRank rank)
+    private uint GetPointerColour(HuntRank rank, uint nameId)
     {
-        switch (rank)
+        var enabled = rank switch
         {
-            case HuntRank.A:
-                if (_config.PointToARank) return ImGui.ColorConvertFloat4ToU32(new Vector4(.9f, .24f, .24f, 1)); //redish-pink
-                break;
-            case HuntRank.S:
-            case HuntRank.SS:
-                if (_config.PointToSRank) return ImGui.ColorConvertFloat4ToU32(new Vector4(1, .93f, .12f, 1)); //yellowish-gold
-                break;
-            case HuntRank.B:
-                if (_config.PointToBRank) return ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0.9f, 1, 1)); // blueish
-                break;
+            HuntRank.A => _config.PointToARank,
+            HuntRank.S or HuntRank.SS => _config.PointToSRank,
+            HuntRank.B => _config.PointToBRank,
+            _ => false,
+        };
+        if (!enabled) return 0;
+
+        if (_config.UseRankMobColours)
+        {
+            var kind = HuntMobMarkerPalette.Classify(nameId, rank);
+            var colour = HuntMobMarkerPalette.ResolveColour(
+                kind,
+                true,
+                _config.MobColour,
+                _config.BMobColour,
+                _config.AMobColour,
+                _config.SMobColour,
+                _config.SSMobColour,
+                _config.SSMinionMobColour);
+            return ImGui.ColorConvertFloat4ToU32(colour);
         }
 
-        return 0;
+        return rank switch
+        {
+            HuntRank.A => ImGui.ColorConvertFloat4ToU32(new Vector4(.9f, .24f, .24f, 1)), //redish-pink
+            HuntRank.S or HuntRank.SS => ImGui.ColorConvertFloat4ToU32(new Vector4(1, .93f, .12f, 1)), //yellowish-gold
+            HuntRank.B => ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0.9f, 1, 1)), // blueish
+            _ => 0,
+        };
     }
 
     private void PointToMobs(HuntRank rank, IBattleNpc mob)
     {
-        var floatingPointingIconThingyColour = GetPointerColour(rank);
+        var floatingPointingIconThingyColour = GetPointerColour(rank, mob.NameId);
         if (floatingPointingIconThingyColour == 0) return;
 
         _gameGui.WorldToScreen(mob.Position, out var pointofFocusPosition);

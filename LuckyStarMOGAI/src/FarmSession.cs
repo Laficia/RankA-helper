@@ -26,6 +26,10 @@ public interface IFarmHost
     bool NavigationReady { get; }
     bool NavigationBusy { get; }
     bool PathRunning => NavigationBusy;
+    string NavigationEngineName => "Navex / vnavmesh";
+    bool PreferHostFlight => false;
+    string? LastNavigationTermination => null;
+    bool? HasGroundLineOfSight(Vector3 from, Vector3 to) => null;
     Vector3? NavigationPoint(Vector3 candidate, bool fly) => null;
     void ReportNavigation(string message) { }
     AttackReach ProbeAttack(FarmMob mob) => AttackReach.Unknown;
@@ -86,8 +90,8 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
         if (c.Scope.Territory != profile.Territory) return Reject("请先前往对应地图：" + profile.Name);
         if (profile.Names.Length == 0) return Reject("请至少选择一种小怪");
         if (profile.Ground && c.Diving) return Reject("请先进入海底洞穴再开始洞内农怪");
-        if (!host.NavigationReady || !host.MovementAllowed) return Reject("请安装并启用 vnavmesh，等待网格就绪并允许移动");
-        if (host.NavigationBusy) return Reject("vnavmesh 正在移动，请先停止其他路线");
+        if (!host.NavigationReady || !host.MovementAllowed) return Reject($"请安装并启用 {host.NavigationEngineName}，等待网格就绪并允许移动");
+        if (host.NavigationBusy) return Reject($"{host.NavigationEngineName} 正在移动，请先停止其他路线");
         var valid = points.Where(Finite).Distinct().ToList();
         if (valid.Count == 0) return Reject("没有可用点位；红玉海请站在有两类观梦螺的洞穴陆地上");
         if (profile.Ground && profile.RequireAllTargets && profile.Names.Any(n => !host.Mobs.Any(m => m.NameId == n && m.Hp > 0 &&
@@ -284,7 +288,7 @@ public sealed class FarmSession(IFarmHost host, FarmProgress? sharedProgress = n
             if(ground is not { } point || !Finite(point)){Stop("目标旁没有可用落地点，农怪已停止");return;}
             position=point;
         }
-        if(!host.Move(position,fly)){Stop("无法提交路线，请检查 vnavmesh");return;}
+        if(!host.Move(position,fly)){Stop($"无法提交路线，请检查 {host.NavigationEngineName}");return;}
         RoutesSubmitted++;
         flightApproach=fly && target;
         _moving=true;_approachingTarget=target;_moveGoal=position;_moveAt=_progressAt=now;_lastProgress=host.Context.Position;

@@ -192,5 +192,18 @@ internal static class CombatTeleportChecks
             p.Available = false;
             Check(lfs.TeleportCrystal(207) == null && ipc.Calls == 3);
         });
+        run("Cross-world arrival retries transient crystal dispatch failure before giving up", () =>
+        {
+            var attempts = 0;
+            var provider = new Provider("Lifestream");
+            var travel = new HuntCrystalTravel(() => provider, _ => ++attempts >= 2);
+            Check(travel.Begin(Remote, 207, 100));
+            travel.Tick(102, true, true, 200);
+            Check(travel.Busy && attempts == 1 && provider.Releases == 0);
+            travel.Tick(102, true, true, 1000);
+            Check(travel.Busy && attempts == 1);
+            travel.Tick(102, true, true, 1700);
+            Check(!travel.Busy && attempts == 2 && provider.Releases == 1);
+        });
     }
 }

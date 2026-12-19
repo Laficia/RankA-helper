@@ -5,6 +5,7 @@ using HuntHelper.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 namespace HuntHelper.Managers;
 
@@ -92,6 +93,108 @@ public sealed class HuntPointMacroManager : IDisposable
     internal void SendRiftPoint(HuntRiftStore store, HuntRiftStop stop, bool requireSaved) =>
         SendTemplate(_config.RiftMacro, stop.AsMacroTarget(), "S",
             () => store.IsEligible(stop) && (!requireSaved || store.Contains(stop)));
+
+    internal void SendRiftPointDirect(HuntRiftStop stop) =>
+        SendTemplate(_config.RiftMacro, stop.AsMacroTarget(), "S");
+
+    public void SendSSMinionBroadcast(string template, uint territoryId, uint mapId, string mapName, string minionName,
+        IReadOnlyList<Vector2> points, bool echoTest = false)
+    {
+        if (Busy) { Status = "坐标宏正在发送，请稍候或取消"; return; }
+        try
+        {
+            if (!_client.IsLoggedIn || !_player.IsLoaded) throw new InvalidOperationException("请先登录并等待角色加载");
+            if (territoryId == 0 || mapId == 0 || points.Count == 0)
+                throw new InvalidOperationException("SS 前置地图或坐标无效");
+
+            var parsedLines = SSMinionCatalog.ParseLines(template, forceEcho: echoTest);
+            var worldId = _player.CurrentWorld.RowId;
+            var worldName = _player.CurrentWorld.ValueNullable?.Name.ToString();
+            if (string.IsNullOrWhiteSpace(worldName)) worldName = "本地";
+
+            var staged = new List<(HuntPointChatLine Line, HuntPointChatFlag Flag)>();
+            foreach (var parsed in parsedLines)
+            {
+                if (parsed.FlagSlot > points.Count)
+                    throw new ArgumentException($"点位编号 <flag{parsed.FlagSlot}> 超出当前地图点位数量（{points.Count}）");
+                var point = parsed.FlagSlot > 0 ? points[parsed.FlagSlot - 1] : points[0];
+                var syntheticMob = new HuntTrainMob(
+                    minionName, 0, territoryId, mapId, 0, mapName, point, DateTime.UtcNow,
+                    worldId: worldId == 0 ? 1 : worldId, worldName: worldName);
+                var built = Prepare(parsed.TemplateLine, syntheticMob, "SS");
+                HuntPointChatFlag flag = default;
+                if (built.Any(l => l.UsesFlag))
+                {
+                    var link = new MapLinkPayload(territoryId, mapId, point.X, point.Y);
+                    flag = new(territoryId, mapId, link.RawX / 1000f, link.RawY / 1000f);
+                }
+                foreach (var line in built) staged.Add((line, flag));
+            }
+            if (staged.Count == 0) throw new ArgumentException("SS 前置播报宏不能为空");
+            if (staged.Count > 15) throw new ArgumentException("SS 前置播报宏最多 15 行");
+
+            foreach (var item in staged) _queue.Enqueue((item.Line, item.Flag, null));
+            _senderWorld = worldId;
+            _nextSend = 0;
+            _waitUntil = null;
+            _completionStatus = echoTest
+                ? $"本地测试播报完成：{mapName} SS 前置（/e 仅自己可见）"
+                : $"已提交 {mapName} SS 前置播报（{staged.Count} 行）";
+            Status = echoTest
+                ? $"已准备本地测试：{mapName} SS 前置（{staged.Count} 行）"
+                : $"已准备播报：{mapName} SS 前置（{staged.Count} 行）";
+        }
+        catch (Exception ex) { Status = "SS 前置播报未发送：" + ex.Message; }
+    }
+
+    public void SendSSBossBroadcast(string template, uint territoryId, uint mapId, string mapName, string bossName,
+        Vector2 bossPoint, bool echoTest = false, bool appendIfBusy = false)
+    {
+        if (Busy && !appendIfBusy) { Status = "坐标宏正在发送，请稍候或取消"; return; }
+        try
+        {
+            if (!_client.IsLoggedIn || !_player.IsLoaded) throw new InvalidOperationException("请先登录并等待角色加载");
+            if (territoryId == 0 || mapId == 0 || !float.IsFinite(bossPoint.X) || !float.IsFinite(bossPoint.Y))
+                throw new InvalidOperationException("SS 本体地图或固定坐标无效");
+
+            var parsedLines = SSMinionCatalog.ParseLines(template, forceEcho: echoTest);
+            var worldId = _player.CurrentWorld.RowId;
+            var worldName = _player.CurrentWorld.ValueNullable?.Name.ToString();
+            if (string.IsNullOrWhiteSpace(worldName)) worldName = "本地";
+
+            var syntheticMob = new HuntTrainMob(
+                bossName, 0, territoryId, mapId, 0, mapName, bossPoint, DateTime.UtcNow,
+                worldId: worldId == 0 ? 1 : worldId, worldName: worldName);
+            var link = new MapLinkPayload(territoryId, mapId, bossPoint.X, bossPoint.Y);
+            var bossFlag = new HuntPointChatFlag(territoryId, mapId, link.RawX / 1000f, link.RawY / 1000f);
+
+            var staged = new List<(HuntPointChatLine Line, HuntPointChatFlag Flag)>();
+            foreach (var parsed in parsedLines)
+            {
+                var built = Prepare(parsed.TemplateLine, syntheticMob, "SS");
+                foreach (var line in built)
+                    staged.Add((line, line.UsesFlag ? bossFlag : default));
+            }
+            if (staged.Count == 0) throw new ArgumentException("SS 播报宏不能为空");
+            if (_queue.Count + staged.Count > 20) throw new ArgumentException("待发送宏队列已满，请稍后再试");
+
+            var wasBusy = Busy;
+            foreach (var item in staged) _queue.Enqueue((item.Line, item.Flag, null));
+            if (!wasBusy)
+            {
+                _senderWorld = worldId;
+                _nextSend = 0;
+                _waitUntil = null;
+            }
+            _completionStatus = echoTest
+                ? $"本地测试完成：{bossName}位置 {mapName} ({bossPoint.X:0.0}, {bossPoint.Y:0.0})"
+                : $"已播报 SS 本体位置：{bossName} · {mapName} ({bossPoint.X:0.0}, {bossPoint.Y:0.0})";
+            Status = echoTest
+                ? $"已准备本地测试：{bossName} · {mapName} ({bossPoint.X:0.0}, {bossPoint.Y:0.0})"
+                : $"已播报 SS 位置：{bossName} · {mapName} ({bossPoint.X:0.0}, {bossPoint.Y:0.0})";
+        }
+        catch (Exception ex) { Status = "SS 位置播报未发送：" + ex.Message; }
+    }
 
     public void SendTemplate(string template, HuntTrainMob? mob, string rank)
         => SendTemplate(template, mob, rank, null);

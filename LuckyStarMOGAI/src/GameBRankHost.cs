@@ -27,17 +27,6 @@ internal sealed partial class GameFarmHost
 
     public float HuntAttackRange => Svc.Objects.LocalPlayer?.ClassJob.Value.Role is 3 or 4 ? 24 : 2.8f;
 
-    public Vector3? ResolveHuntPoint(Vector2 point, float playerHeight)
-    {
-        var floor = Svc.PluginInterface.GetIpcSubscriber<Vector3, bool, float, Vector3?>("vnavmesh.Query.Mesh.PointOnFloor");
-        var voxel = Svc.PluginInterface.GetIpcSubscriber<Vector3, float, float, Vector3?>("vnavmesh.Query.Voxel.NearestPoint");
-        if (!floor.HasFunction || !voxel.HasFunction)
-            throw new System.InvalidOperationException("需要支持地面和飞行网格查询的国服 vnavmesh");
-        var location = new Vector3(point.X, 1024, point.Y);
-        var ground = floor.InvokeFunc(location, false, 10);
-        var candidate = ground is { } resolved ? resolved + new Vector3(0, 5, 0) : location with { Y = playerHeight };
-        var flight = voxel.InvokeFunc(candidate, 12, ground.HasValue ? 15 : 1024);
-        return flight is { } result && FarmSession.Finite(result) &&
-            Vector2.DistanceSquared(point, new(result.X, result.Z)) <= 20 * 20 ? result : null;
-    }
+    public Vector3? ResolveHuntPoint(Vector2 point, float playerHeight) =>
+        navigation.ResolveHuntPoint(point, playerHeight);
 }

@@ -375,6 +375,79 @@ public class TrainManager : IDisposable
         InsertRecordedMob(train, mob.WithWorld(world));
     }
 
+    // Explicitly adds or refreshes a live S-rank from the Point Center as if freshly scanned in game.
+    public RelayRecordResult AddManualLiveMob(HuntTrainMob mob)
+    {
+        ActionError = null;
+        if (mob == null || mob.WorldID == 0 || mob.TerritoryID == 0 || mob.MapID == 0 || !_acceptRecord(mob) ||
+            !float.IsFinite(mob.Position.X) || !float.IsFinite(mob.Position.Y))
+            return RelayRecordResult.Ignored;
+
+        if (MapHelpers.DataManager != null)
+            MapHelpers.LocaliseMobNames(new List<HuntTrainMob> { mob });
+
+        var nowUtc = DateTime.UtcNow;
+        var world = new HuntTrainWorld(mob.WorldID, mob.WorldName, mob.DataCenterName, 0);
+        var existing = GetTrainRecords(mob.WorldID)
+            .FirstOrDefault(m => m.IsSameAs(mob.MobID, mob.Instance, mob.WorldID) && m.TerritoryID == mob.TerritoryID);
+
+        if (existing != null)
+        {
+            var ok = Change("从点位中心更新 S 车记录", new[] { mob.WorldID }, () =>
+            {
+                RememberWorld(world);
+                if (existing.Dead)
+                {
+                    existing.Dead = false;
+                    existing.SonarKilledUtc = null;
+                    existing.NestKilledUtc = null;
+                    existing.DismissedSonarKill = false;
+                    existing.ClearTrigger();
+                    existing.ClearReportTimes();
+                }
+                existing.Position = mob.Position;
+                existing.WorldPosition = null;
+                existing.Source = HuntRecordSource.Scan;
+                existing.LastSeenUTC = nowUtc;
+                existing.LastObservedUtc = nowUtc;
+                existing.RecordedAtUtc ??= nowUtc;
+            });
+            return ok ? RelayRecordResult.Updated : RelayRecordResult.Ignored;
+        }
+
+        mob.Dead = false;
+        mob.Source = HuntRecordSource.Scan;
+        mob.LastSeenUTC = nowUtc;
+        mob.LastObservedUtc = nowUtc;
+        mob.RecordedAtUtc = nowUtc;
+
+        var existingOrder = !_defaultARankMapOrder && _trainsByWorld.Values.Any(t => t.Any(m => m.STrainOrder.HasValue))
+            ? GetAllTrainRecords() : null;
+        var affectedWorlds = existingOrder != null
+            ? existingOrder.Select(m => m.WorldID).Append(mob.WorldID).Distinct().ToList()
+            : new List<uint> { mob.WorldID };
+
+        var added = Change("从点位中心加入 S 车", affectedWorlds, () =>
+        {
+            RememberWorld(world);
+            var placed = mob.WithWorld(world);
+            placed.Dead = false;
+            placed.Source = HuntRecordSource.Scan;
+            placed.LastSeenUTC = nowUtc;
+            placed.LastObservedUtc = nowUtc;
+            placed.RecordedAtUtc = nowUtc;
+            InsertRecordedMob(GetOrCreateTrain(mob.WorldID), placed);
+            if (existingOrder != null)
+            {
+                var last = existingOrder.FindLastIndex(m => m.WorldID == mob.WorldID);
+                existingOrder.Insert(last < 0 ? existingOrder.Count : last + 1, placed);
+                for (var i = 0; i < existingOrder.Count; i++)
+                    existingOrder[i].STrainOrder = i;
+            }
+        });
+        return added ? RelayRecordResult.Added : RelayRecordResult.Ignored;
+    }
+
     // A snapshot only fills missing slots. Do not move a manually ordered stop, overwrite a local
     // observation, or revive a kill from an older entry that is still visible in Sonar.
     internal int AddLiveSnapshot(IEnumerable<HuntTrainMob> records)
@@ -918,7 +991,7 @@ public class TrainManager : IDisposable
     }
 
     private static List<HuntTrainMob> Clone(IEnumerable<HuntTrainMob> records) =>
-        JsonConvert.DeserializeObject<List<HuntTrainMob>>(JsonConvert.SerializeObject(records))!;
+        records.Select(mob => mob.Clone()).ToList();
 
     private void ReplaceWorlds(uint[] worlds, IEnumerable<HuntTrainMob> records)
     {
