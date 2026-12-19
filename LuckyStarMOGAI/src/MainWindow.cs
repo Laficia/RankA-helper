@@ -754,17 +754,13 @@ public sealed class MainWindow : Window, IDisposable
         }
         if (btnHovered)
         {
-            var currentDc = FarmGateSpecs.DcOfWorld(currentWorld);
-            var isCrossDc = !string.IsNullOrEmpty(currentDc) && !string.Equals(currentDc, row.Dc, StringComparison.Ordinal);
             var tip = running
                 ? "请先停止当前运行中的农怪或 B 级狩猎任务"
                 : isThisTraveling
-                    ? "点击取消当前跨服前往任务"
+                    ? "点击取消当前前往任务"
                     : isHomeWorld
                         ? $"本服直传：点击传送至 {row.Spec.TerritoryName}（{row.Spec.ChineseName}）"
-                        : isCrossDc
-                            ? $"点击自动跨大区前往「{row.WorldName}」并传送至 {row.Spec.TerritoryName}（需 Lifestream）"
-                            : $"点击自动跨服前往「{row.WorldName}」并传送至 {row.Spec.TerritoryName}（优先 Lifestream / 回退 DailyRoutines）";
+                        : $"点击自动跨服前往「{row.WorldName}」并传送至 {row.Spec.TerritoryName}（优先 DailyRoutines 快捷跨服 / 回退 Lifestream）";
             ImGui.SetTooltip(tip);
         }
         ImGui.PopID();

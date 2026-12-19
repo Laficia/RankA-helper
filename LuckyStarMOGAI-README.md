@@ -1,8 +1,15 @@
-# LuckyStarMOGAI 0.0.0.19
+# LuckyStarMOGAI 0.0.0.20
 
 基于 [NiGuangOwO/LuckyStar](https://github.com/NiGuangOwO/LuckyStar) 的独立国服 API 15 定制版。保留原作六个农怪项目，新增红玉海巨大鳐三洞循环。原作署名与 AGPL-3.0-or-later 许可证保留；完整可构建源码随发行版提供。
 
 原六项保留独立巡点控制器，沿用原有点位、三维最近邻排序、水平接近和下坐骑距离、换点及首怪刷新等待。三洞循环、分类计数和完成通知仅用于红玉海。
+
+## 0.0.0.20 更新
+
+- **修复国服 7.x 四大区互通跨服误判与 `WorldID` 解析**：
+  - 依据游戏原生 `World` 表 `DataCenter.RowId != 0` 精确解析现役服务器 ID（不再过滤国服全为 `false` 的 `IsPublic`，优先匹配当前角色所在逻辑数据中心，避开历史废弃同名行）。
+  - 对齐国服跨界传送实战习惯：**优先调用 DailyRoutines「快捷跨服」模块**（`DailyRoutines.IsModuleEnabled("FastWorldTravel")`，发送精准数字 `/pdr worldtravel <WorldID>`，原生畅通国服 28 服），未启用 DR 时**自动回退 Lifestream** 并联合检测 `CanVisitSameDC || CanVisitCrossDC`，彻底消除国服互通服被误报跨大区拦截的问题。
+- 全量 276 项回归测试通过，Release 零警告构建。
 
 ## 0.0.0.19 更新
 

@@ -153,10 +153,8 @@ public sealed unsafe class FarmController : IDisposable
 
         var spec = FarmGateSpecs.All[farmIndex];
         var obs = CaptureTravelObservation();
-        var currentDc = FarmGateSpecs.DcOfWorld(obs.CurrentWorld);
         var targetDc = FarmGateSpecs.DcOfWorld(targetWorld);
-        var isCrossDc = !string.IsNullOrEmpty(currentDc) && !string.IsNullOrEmpty(targetDc) &&
-                        !string.Equals(currentDc, targetDc, StringComparison.Ordinal);
+        var isCrossDc = travelGateway.IsDifferentGameDataCenter(targetWorld);
         var req = new TravelRequest(farmIndex, targetWorld, targetDc, spec.TerritoryId, spec.TerritoryName, spec.ChineseName, isCrossDc);
 
         var ok = travel.Start(req, obs, Environment.TickCount64, out message);
